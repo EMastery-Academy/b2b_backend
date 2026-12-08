@@ -373,6 +373,9 @@ class SimulatedBitrixAdapter:
     async def list_process_templates(self) -> list[dict[str, Any]]:
         return await self._logged("bizproc.workflow.template.list", {}, [])
 
+    async def profile(self) -> dict[str, Any]:
+        return {"ID": "216", "ADMIN": True}
+
     async def is_admin(self) -> bool:
         return True
 

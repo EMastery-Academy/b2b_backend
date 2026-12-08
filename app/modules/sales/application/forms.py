@@ -19,12 +19,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from app.core.config import Settings
+from app.modules.integrations.domain.models import EntityKind
 from app.modules.sales.domain.forms import (
     FORMS_ORIGINATOR,
     FormConfig,
     extract_contact,
     flatten,
-    form_lead_fields,
+    form_lead_draft,
     load_forms,
 )
 
@@ -101,17 +102,17 @@ class FormNotifier:
         self._sender = sender
         self._settings = settings
         self._http = http
-        self._crm = crm  # CrmPort; default: get_crm_adapter (webhook → app proxy failover)
+        self._crm = crm  # CrmProvider; default: the registry's (CRM_PROVIDER)
 
     def _crm_port(self):
         if self._crm is None:
-            from app.modules.integrations.infrastructure.bitrix.adapter import get_crm_adapter
+            from app.modules.integrations.infrastructure.registry import get_crm_provider
 
-            self._crm = get_crm_adapter(self._settings)
+            self._crm = get_crm_provider(self._settings)
         return self._crm
 
     async def sync_bitrix(self, row: dict[str, Any]) -> str:
-        """Create the Bitrix lead for a submission (idempotent). Returns created | exists | skipped | failed."""
+        """Create the CRM lead for a submission (idempotent). Returns created | exists | skipped | failed."""
         form = forms_for(self._settings).get(row["form_key"])
         if form is None or not form.bitrix_enabled:
             return "skipped"
@@ -122,10 +123,12 @@ class FormNotifier:
         origin = f"form:{submission_id}".lower()
         try:
             crm = self._crm_port()
-            lead_id = await crm.find_lead_by_origin(origin, originator=FORMS_ORIGINATOR)
+            lead_id = await crm.find_by_origin(EntityKind.LEAD, origin, originator=FORMS_ORIGINATOR)
             outcome = "exists"
             if lead_id is None:
-                lead_id = await crm.add_lead(form_lead_fields(form, submission_id.lower(), payload, extract_contact(payload)))
+                lead_id = await crm.create_lead(
+                    form_lead_draft(form, submission_id.lower(), payload, extract_contact(payload))
+                )
                 outcome = "created"
         except Exception as exc:  # noqa: BLE001 - stored and notified already; the worker retries
             logger.warning("crm_form_bitrix_failed", extra={"form": form.key, "error": str(exc)[:200]})

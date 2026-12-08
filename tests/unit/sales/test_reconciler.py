@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.unit.sales.crm_fakes import bitrix
 from app.modules.sales.application.services import CrmReconciler
 
 pytestmark = pytest.mark.anyio
@@ -53,7 +54,7 @@ class FakeStarter:
 
 async def _poll(rows, leads):
     starter = FakeStarter()
-    stats = await CrmReconciler(FakeRepo(leads), FakeCrm(rows), starter, SETTINGS).run_once()
+    stats = await CrmReconciler(FakeRepo(leads), bitrix(FakeCrm(rows)), starter, SETTINGS).run_once()
     return stats, starter.signalled
 
 

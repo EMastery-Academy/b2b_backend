@@ -7,9 +7,10 @@ import httpx
 import pytest
 
 from app.modules.sales.application.forms import FormNotifier
-from app.modules.sales.domain.forms import FORMS_ORIGINATOR, extract_contact, form_lead_fields, load_forms
+from app.modules.sales.domain.forms import FORMS_ORIGINATOR, extract_contact, form_lead_draft, load_forms
 from app.modules.integrations.infrastructure.bitrix.client import BitrixClient, BitrixError, FailoverBitrixClient
 from app.modules.sales.workflows import activities
+from tests.unit.sales.crm_fakes import bitrix, record
 
 pytestmark = pytest.mark.anyio
 
@@ -81,15 +82,21 @@ def test_team_training_mapping_matches_the_support_team_lead_php() -> None:
     form = load_forms(None, None)["team-training-48h"]
     payload = {"full_name": "سارة أحمد", "phone": "0501234567", "email": "sara@elite.sa", "company": "النخبة",
                "employees": "22", "job_title": "مديرة المبيعات", "notes": "نحتاج تدريب سريع"}
-    fields = form_lead_fields(form, "abc", payload, extract_contact(payload))
-    assert fields["TITLE"] == "النخبة" and fields["NAME"] == "سارة أحمد" and fields["POST"] == "مديرة المبيعات"
-    assert "LAST_NAME" not in fields  # whole name in NAME, not repeated
-    assert fields["UF_CRM_1763654826992"] == "22" and fields["ASSIGNED_BY_ID"] == 16
-    assert fields["COMMENTS"].startswith("نحتاج تدريب سريع")
-    assert fields["PHONE"] == [{"VALUE": "0501234567", "VALUE_TYPE": "WORK"}]
+    draft = form_lead_draft(form, "abc", payload, extract_contact(payload))
+    assert draft.title == "النخبة" and draft.first_name == "سارة أحمد" and draft.position == "مديرة المبيعات"
+    assert draft.last_name == ""  # whole name in the first name, not repeated
+    assert draft.extra == {"UF_CRM_1763654826992": "22"} and draft.assignee_id == "16"
+    assert draft.comments.startswith("نحتاج تدريب سريع")
+    assert draft.phones == ("0501234567",)
     # Unlike lead.php: a source, and an origin that makes retries idempotent.
-    assert fields["SOURCE_DESCRIPTION"].startswith("ابدأ تدريب فريقك") and fields["ORIGIN_ID"] == "form:abc"
-    assert fields["ORIGINATOR_ID"] == FORMS_ORIGINATOR
+    assert draft.source_description.startswith("ابدأ تدريب فريقك") and draft.origin_id == "form:abc"
+    assert draft.originator == FORMS_ORIGINATOR
+    # In the Bitrix dialect: the support team's lead.php fields.
+    fields = bitrix(None)._lead_fields(draft)
+    assert fields["TITLE"] == "النخبة" and fields["NAME"] == "سارة أحمد" and fields["POST"] == "مديرة المبيعات"
+    assert "LAST_NAME" not in fields and fields["ASSIGNED_BY_ID"] == 16
+    assert fields["PHONE"] == [{"VALUE": "0501234567", "VALUE_TYPE": "WORK"}]
+    assert fields["UF_CRM_1763654826992"] == "22" and fields["ORIGINATOR_ID"] == FORMS_ORIGINATOR
     assert form.public and form.allowed_origins == ("https://business.emasteryacademy.com",)
 
 
@@ -128,20 +135,20 @@ SETTINGS = SimpleNamespace(crm_forms="{}", crm_form_secrets="{}")
 
 async def test_form_lead_is_created_once() -> None:
     repo, crm = Repo(), FakeCrm()
-    assert await FormNotifier(repo, None, SETTINGS, crm=crm).sync_bitrix(ROW) == "created"
+    assert await FormNotifier(repo, None, SETTINGS, crm=bitrix(crm)).sync_bitrix(ROW) == "created"
     assert crm.added[0]["ORIGIN_ID"] == "form:aaaa-1" and repo.marks[-1]["bitrix_lead_id"] == 3500
     # Retried after a timeout that had in fact created it: found by origin, not added again.
     repo2, crm2 = Repo(), FakeCrm(existing=3500)
-    assert await FormNotifier(repo2, None, SETTINGS, crm=crm2).sync_bitrix(ROW) == "exists" and crm2.added == []
+    assert await FormNotifier(repo2, None, SETTINGS, crm=bitrix(crm2)).sync_bitrix(ROW) == "exists" and crm2.added == []
 
 
 async def test_bitrix_down_is_recorded_for_the_worker_retry() -> None:
     repo = Repo()
     crm = FakeCrm(fail=BitrixError("crm.lead.list", "FEATURE_NOT_AVAILABLE_ON_CURRENT_PLAN"))
-    assert await FormNotifier(repo, None, SETTINGS, crm=crm).sync_bitrix(ROW) == "failed"
+    assert await FormNotifier(repo, None, SETTINGS, crm=bitrix(crm)).sync_bitrix(ROW) == "failed"
     assert "FEATURE_NOT_AVAILABLE" in repo.bumps[0]
     off = {**ROW, "form_key": "unknown"}
-    assert await FormNotifier(Repo(), None, SETTINGS, crm=crm).sync_bitrix(off) == "skipped"
+    assert await FormNotifier(Repo(), None, SETTINGS, crm=bitrix(crm)).sync_bitrix(off) == "skipped"
 
 
 # ------------------------------------------------------------------ scope gaps on the app proxy
@@ -171,14 +178,14 @@ async def test_task_without_scope_becomes_a_timeline_comment_and_users_come_from
         crm_users='{"14": {"NAME": "Ebrahim", "LAST_NAME": "", "EMAIL": "ebrahim@emasteryacademy.com"}}',
         crm_manager_user_id=None, crm_assignee_user_ids="14", bitrix24_domain="crm.example.com",
     )
-    target = activities._Target(entity="lead", bitrix_id=3410, record={"ASSIGNED_BY_ID": "14"}, lead_row=None,
+    target = activities._Target(entity="lead", bitrix_id=3410, record=record("lead", {"ID": "3410", "ASSIGNED_BY_ID": "14"}), lead_row=None,
                                 customer_email=None, customer_phone=None, customer_name="سارة", company="النخبة",
                                 assigned_user_id=14)
 
     async def load_target(entity, bitrix_id, lead_id):
         return target
 
-    monkeypatch.setattr(activities, "_crm", lambda: crm)
+    monkeypatch.setattr(activities, "_crm", lambda: bitrix(crm, settings))
     monkeypatch.setattr(activities, "_settings", lambda: settings)
     monkeypatch.setattr(activities, "_load_target", load_target)
     ref = await activities._perform(

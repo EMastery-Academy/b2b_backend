@@ -10,6 +10,7 @@ from temporalio import activity
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from tests.unit.sales.crm_fakes import crm_record
 from app.modules.sales.application.marketing_automations import MarketingAutomations
 from app.modules.sales.domain import intent
 from app.modules.sales.domain.marketing_automations import (
@@ -430,7 +431,7 @@ def hooked(monkeypatch):
         return "contact:1"
 
     async def fake_user(user_id):
-        return {}
+        return None
 
     async def get_starter(settings=None):
         return starter
@@ -455,7 +456,7 @@ def _hook_settings(**overrides):
 
 def _lead_target(record=None):
     return activities._Target(
-        entity="lead", bitrix_id=3472, record=record or {}, lead_row=_row(),
+        entity="lead", bitrix_id=3472, record=crm_record("lead", record or {}, _hook_settings()), lead_row=_row(),
         customer_email="sara@elite.sa", customer_phone="0551234567", customer_name="سارة", company="النخبة",
         assigned_user_id=14,
     )

@@ -19,8 +19,10 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from app.core.config import Settings
+from app.modules.integrations.domain.models import TaskDraft
+from app.modules.sales.application.crm import int_id, record_link, ref
 from app.modules.sales.application.ports import CrmPort, WhatsAppPort, WorkflowStarterPort
-from app.modules.sales.domain.policies import BusinessCalendar, iso
+from app.modules.sales.domain.policies import BusinessCalendar
 
 if TYPE_CHECKING:
     from app.modules.sales.infrastructure.repositories import CrmRepository
@@ -144,33 +146,33 @@ class WhatsAppReplyPoller:
         if not targets:
             return
         entity, entity_id = targets[0]  # the deal when there is one: that is where the rep works
+        subject = ref(entity, entity_id)
         try:
-            record = (await self._crm.get_deal(entity_id)) if entity == "deal" else (await self._crm.get_lead(entity_id))
+            record = await self._crm.get(subject)
         except Exception:
             record = None
-        record = record or {}
         label = f"{count} رسائل" if count > 1 else "رسالة"
         try:
-            await self._crm.add_comment(
-                entity_type=entity, entity_id=entity_id, text=f"💬 ردّ العميل على واتساب ({label}): «{text}»"
-            )
+            await self._crm.add_note(subject, f"💬 ردّ العميل على واتساب ({label}): «{text}»")
         except Exception:
             logger.warning("crm_whatsapp_reply_comment_failed", extra={"entity": entity, "id": entity_id})
-        responsible = record.get("ASSIGNED_BY_ID")
-        if not str(responsible or "").isdigit():
+        responsible = int_id(record.assignee_id) if record else None
+        if responsible is None or not self._crm.capabilities.tasks:
             return
-        title = record.get("TITLE") or record.get("COMPANY_TITLE") or f"#{entity_id}"
+        title = (record.title or record.company) or f"#{entity_id}"
         try:
             await self._crm.add_task(
-                title=f"العميل ردّ على واتساب — {title}",
-                description=(
-                    f"ردّ العميل على رسالة واتساب الآلية:\n«{text}»\n\n"
-                    "توقفت رسائل المتابعة الآلية لهذه المرحلة. تابع معه شخصيًا من SendPulse أو بالاتصال.\n"
-                    f"https://{self._settings.bitrix24_domain}/crm/{entity}/details/{entity_id}/"
-                ),
-                responsible_id=int(responsible),
-                deadline_iso=iso(self._calendar.add_business_hours(datetime.now(UTC), 2)),
-                bindings=[f"{'D' if entity == 'deal' else 'L'}_{entity_id}"],
+                TaskDraft(
+                    title=f"العميل ردّ على واتساب — {title}",
+                    description=(
+                        f"ردّ العميل على رسالة واتساب الآلية:\n«{text}»\n\n"
+                        "توقفت رسائل المتابعة الآلية لهذه المرحلة. تابع معه شخصيًا من SendPulse أو بالاتصال.\n"
+                        f"{record_link(self._crm, subject)}"
+                    ),
+                    assignee_id=str(responsible),
+                    deadline=self._calendar.add_business_hours(datetime.now(UTC), 2),
+                    links=(subject,),
+                )
             )
         except Exception:
             logger.warning("crm_whatsapp_reply_task_failed", extra={"entity": entity, "id": entity_id})

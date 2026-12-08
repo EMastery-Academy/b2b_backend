@@ -36,5 +36,11 @@ class FrappeCrmProvider:
     def parse_webhook(self, payload: Any) -> list[Any]:
         return []
 
+    async def probe(self) -> dict[str, Any]:
+        return {"ok": False, "error": "not_implemented"}
+
+    def record_url(self, ref: Any) -> str | None:
+        return None
+
     def health(self) -> list[EndpointStatus]:
         return [EndpointStatus(name="frappe", available=False, detail="adapter not implemented")]

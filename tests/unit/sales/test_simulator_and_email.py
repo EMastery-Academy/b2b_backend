@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from tests.unit.sales.crm_fakes import bitrix, crm_record, lead_fields
 from app.modules.sales.domain.models import (
     BookingLead,
     LeadStage,
-    build_lead_fields,
     first_value,
     resolve_lead_stage,
 )
@@ -36,7 +36,7 @@ LEAD = BookingLead(
 
 async def test_simulated_lead_has_the_bitrix_rest_shape() -> None:
     sim = SimulatedBitrixAdapter(MemorySimStore())
-    lead_id = await sim.add_lead(build_lead_fields(LEAD, origin_id="uuid-1", assigned_user_id=14))
+    lead_id = await sim.add_lead(lead_fields(LEAD, origin_id="uuid-1", assigned_user_id=14))
     record = await sim.get_lead(lead_id)
 
     assert lead_id >= 9_000_000 and record["ID"] == str(lead_id)
@@ -50,7 +50,7 @@ async def test_simulated_lead_has_the_bitrix_rest_shape() -> None:
 
 async def test_status_changes_set_semantics_and_resolve_like_the_portal() -> None:
     sim = SimulatedBitrixAdapter(MemorySimStore())
-    lead_id = await sim.add_lead(build_lead_fields(LEAD, origin_id="uuid-2", assigned_user_id=14))
+    lead_id = await sim.add_lead(lead_fields(LEAD, origin_id="uuid-2", assigned_user_id=14))
     await sim.update_lead(lead_id, {"STATUS_ID": "JUNK"})
     record = await sim.get_lead(lead_id)
     assert record["STATUS_SEMANTIC_ID"] == "F"
@@ -60,7 +60,7 @@ async def test_status_changes_set_semantics_and_resolve_like_the_portal() -> Non
 
 async def test_conversion_creates_contact_and_deal_like_the_ui() -> None:
     sim = SimulatedBitrixAdapter(MemorySimStore())
-    lead_id = await sim.add_lead(build_lead_fields(LEAD, origin_id="uuid-3", assigned_user_id=14))
+    lead_id = await sim.add_lead(lead_fields(LEAD, origin_id="uuid-3", assigned_user_id=14))
     deal_id = await sim.convert_lead(lead_id)
 
     deal = await sim.get_deal(deal_id)
@@ -79,8 +79,8 @@ async def test_conversion_creates_contact_and_deal_like_the_ui() -> None:
 async def test_simulator_logs_calls_and_supports_duplicates_and_polling() -> None:
     store = MemorySimStore()
     sim = SimulatedBitrixAdapter(store)
-    first = await sim.add_lead(build_lead_fields(LEAD, origin_id="a", assigned_user_id=14))
-    await sim.add_lead(build_lead_fields(LEAD, origin_id="b", assigned_user_id=14))
+    first = await sim.add_lead(lead_fields(LEAD, origin_id="a", assigned_user_id=14))
+    await sim.add_lead(lead_fields(LEAD, origin_id="b", assigned_user_id=14))
     dupes = await sim.find_duplicates(emails=["SARA@elite.sa"], phones=[])
     assert len(dupes["LEAD"]) == 2
     assert [r["ID"] for r in await sim.modified_since("lead", None)][0] == str(first)
@@ -197,16 +197,17 @@ async def test_tag_is_written_once_to_db_and_bitrix_field(monkeypatch) -> None:
         crm_test_recipients="", crm_sendpulse_nurture_book_id=None, activecampaign_b2b_enabled=False,
     )
     target = activities._Target(
-        entity="lead", bitrix_id=9000001, record={"UF_CRM_SA_TAGS": ["SA-Registered"]}, lead_row={"lead_id": "L1"},
+        entity="lead", bitrix_id=9000001, record=crm_record("lead", {"UF_CRM_SA_TAGS": ["SA-Registered"]}, settings),
+        lead_row={"lead_id": "L1"},
         customer_email="sara@elite.sa", customer_phone="01023154225", customer_name="سارة", company="النخبة",
         assigned_user_id=14,
     )
     crm = _Crm()
-    ref = await activities._apply_tag(crm, {"lead_id": "L1"}, target, settings, {"tag": "SA-Booked", "row": 3})
+    ref = await activities._apply_tag(bitrix(crm, settings), {"lead_id": "L1"}, target, settings, {"tag": "SA-Booked", "row": 3})
     assert ref == "db:SA-Booked,bitrix"
     assert crm.updates == [(9000001, {"UF_CRM_SA_TAGS": ["SA-Registered", "SA-Booked"]})]
     with pytest.raises(activities._Skip, match="already_tagged"):
-        await activities._apply_tag(crm, {"lead_id": "L1"}, target, settings, {"tag": "SA-Booked", "row": 3})
+        await activities._apply_tag(bitrix(crm, settings), {"lead_id": "L1"}, target, settings, {"tag": "SA-Booked", "row": 3})
 
 
 # ------------------------------------------------------------------ Sales Academy email design

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from tests.unit.sales.crm_fakes import bitrix, crm_record
 from app.modules.sales.application.services import ensure_deal_stages
 from app.modules.sales.application.whatsapp import (
     WhatsAppReplyPoller,
@@ -199,8 +200,8 @@ def test_meeting_reschedule_picks_missed_or_postponed_by_lead_status() -> None:
     from app.modules.sales.workflows.activities import _whatsapp_key
 
     settings = SimpleNamespace(crm_lead_missed_status_ids="UC_JJYS0W")
-    missed = SimpleNamespace(record={"STATUS_ID": "UC_JJYS0W"})
-    postponed = SimpleNamespace(record={"STATUS_ID": "UC_5F367I"})
+    missed = SimpleNamespace(record=crm_record("lead", {"STATUS_ID": "UC_JJYS0W"}))
+    postponed = SimpleNamespace(record=crm_record("lead", {"STATUS_ID": "UC_5F367I"}))
     assert _whatsapp_key({"template": "meeting_reschedule"}, missed, settings) == "meeting_missed"
     assert _whatsapp_key({"template": "meeting_reschedule"}, postponed, settings) == "meeting_postponed"
     assert _whatsapp_key({"template": "meeting_confirmed", "moved": True}, postponed, settings) == "meeting_moved"
@@ -298,7 +299,7 @@ async def test_poller_reports_a_reply_once_on_the_deal_and_wakes_both_journeys()
     repo, crm, starter = _Repo([row]), _Crm(), _Starter()
     reply_at = sent + timedelta(minutes=3)
     poller = WhatsAppReplyPoller(
-        repo, _WhatsApp([_msg(2, sent), _msg(1, reply_at, "مهتم، اتصلوا بي")]), crm, starter,
+        repo, _WhatsApp([_msg(2, sent), _msg(1, reply_at, "مهتم، اتصلوا بي")]), bitrix(crm), starter,
         SimpleNamespace(bitrix24_domain="crm.example.com"),
     )
     stats = await poller.run_once(now=sent + timedelta(minutes=5))
@@ -323,7 +324,7 @@ async def test_poller_skips_a_contact_whose_messages_cannot_be_read() -> None:
             raise SendPulseError("/whatsapp/chats/messages", "HTTP_500", retryable=True)
 
     repo = _Repo([{"phone": "1", "sendpulse_contact_id": "c", "last_inbound_seen_at": None}])
-    poller = WhatsAppReplyPoller(repo, Broken(), _Crm(), _Starter(), SimpleNamespace(bitrix24_domain="x"))
+    poller = WhatsAppReplyPoller(repo, Broken(), bitrix(_Crm()), _Starter(), SimpleNamespace(bitrix24_domain="x"))
     assert await poller.run_once() == {"checked": 1, "replies": 0, "errors": 1}
     assert repo.marked == []
 
@@ -366,22 +367,22 @@ class _StageRepo:
 
 async def test_ensure_stages_creates_missing_ones_once_and_pins_their_meaning() -> None:
     crm, repo = _StageCrm(), _StageRepo()
-    preview = await ensure_deal_stages(repo, crm, dry_run=True)
+    preview = await ensure_deal_stages(repo, bitrix(crm), dry_run=True)
     assert [s["action"] for s in preview["stages"]] == ["would_create", "would_create"] and crm.added == []
 
-    first = await ensure_deal_stages(repo, crm)
+    first = await ensure_deal_stages(repo, bitrix(crm))
     assert [s["action"] for s in first["stages"]] == ["created", "created"]
     assert [(f["STATUS_ID"], f["SORT"]) for f in crm.added] == [("UC_MTGHELD", 35), ("UC_HESITANT", 55)]
     assert repo.keys == {"UC_MTGHELD": "meeting_held", "UC_HESITANT": "hesitant"}
 
-    second = await ensure_deal_stages(repo, crm)
+    second = await ensure_deal_stages(repo, bitrix(crm))
     assert [s["action"] for s in second["stages"]] == ["exists", "exists"] and len(crm.added) == 2
 
 
 async def test_ensure_stages_reuses_a_stage_created_by_hand_with_the_same_name() -> None:
     crm, repo = _StageCrm(), _StageRepo()
     crm.statuses.append({"STATUS_ID": "UC_ABC123", "NAME": "تم  الاجتماع", "SORT": 36})
-    result = await ensure_deal_stages(repo, crm)
+    result = await ensure_deal_stages(repo, bitrix(crm))
     assert result["stages"][0] == {"name": "تم الاجتماع", "status_id": "UC_ABC123", "action": "exists"}
     assert [f["STATUS_ID"] for f in crm.added] == ["UC_HESITANT"]
     assert repo.keys["UC_ABC123"] == "meeting_held"

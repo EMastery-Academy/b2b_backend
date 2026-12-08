@@ -32,6 +32,11 @@ class SalesSettings(BaseSettings):
     crm_meeting_field: str | None = None
     # Lead custom field holding the booked discovery meeting (UF_CRM_*, datetime).
     crm_lead_meeting_field: str | None = None
+    # Booking-form extras on the lead (portal list/text fields): employees band label, the band's
+    # list value and the country's list value (enum ids in domain/models.py). Empty = not sent.
+    crm_lead_band_field: str | None = "UF_CRM_1763654826992"
+    crm_lead_band_enum_field: str | None = "UF_CRM_1762884821"
+    crm_lead_country_enum_field: str | None = "UF_CRM_1762887230142"
     crm_proposal_url_field: str | None = None
     crm_loss_reason_field: str | None = None
     crm_reconcile_interval_seconds: int = Field(default=300, ge=30)

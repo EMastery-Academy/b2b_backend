@@ -176,9 +176,11 @@ class BitrixCrmAdapter:
         status = getattr(self._client, "status", None)
         return status() if callable(status) else [{"endpoint": "webhook", "available": True}]
 
+    async def profile(self) -> dict[str, Any]:
+        return await self._client.call("profile") or {}
+
     async def is_admin(self) -> bool:
-        profile = await self._client.call("profile")
-        return bool((profile or {}).get("ADMIN"))
+        return bool((await self.profile()).get("ADMIN"))
 
     async def list_statuses(self, entity_id: str) -> list[dict[str, Any]]:
         return await self._client.call(

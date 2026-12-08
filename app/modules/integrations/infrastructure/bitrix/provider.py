@@ -8,6 +8,7 @@ task bindings ``L_<id>`` / ``D_<id>``, activity owner type ids and the outbound 
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 from collections.abc import Mapping, Sequence
@@ -17,6 +18,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qsl
 
 from app.modules.integrations.domain.conventions import ORIGINATOR_ID
+from app.modules.integrations.domain.errors import CrmCapabilityUnavailable
 from app.modules.integrations.domain.models import (
     CrmCapabilities,
     CrmEvent,
@@ -46,6 +48,8 @@ SEMANTIC_GROUP = {"S": StageGroup.WON, "F": StageGroup.LOST}
 GROUP_SEMANTIC = {StageGroup.WON: "S", StageGroup.LOST: "F"}
 UTM_KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
 FIELD_TYPES = {"string": "string", "url": "url", "boolean": "boolean", "datetime": "datetime"}
+# Bitrix answers these when the endpoint lacks the scope (e.g. the app proxy is crm-only).
+SCOPE_ERRORS = frozenset({"insufficient_scope", "ACCESS_DENIED", "ERROR_METHOD_NOT_FOUND", "METHOD_NOT_FOUND"})
 
 EVENT_ACTIONS = {
     "ONCRMLEADADD": (EntityKind.LEAD, "created"),
@@ -85,25 +89,28 @@ class BitrixDialect(Protocol):
     async def modified_since(self, entity: str, since_iso: str | None) -> list[dict[str, Any]]: ...
 
 
+FIELD_SETTINGS = {
+    CustomField.MEETING_AT: "crm_lead_meeting_field",
+    CustomField.DEAL_MEETING_AT: "crm_meeting_field",
+    CustomField.MEETING_LINK: "crm_meeting_link_field",
+    CustomField.BOOKING_LINK: "crm_booking_link_field",
+    CustomField.TAGS: "crm_tags_field",
+    CustomField.REPLIED: "crm_replied_field",
+    CustomField.PROPOSAL_URL: "crm_proposal_url_field",
+    CustomField.LOSS_REASON: "crm_loss_reason_field",
+    CustomField.PARTNER_LOGO: "crm_partner_logo_field",
+}
+
+
 def field_map_from_settings(settings: Any) -> dict[CustomField, str]:
     """Neutral custom field -> Bitrix ``UF_CRM_*`` code, from the CRM_*_FIELD settings."""
-    pairs = {
-        CustomField.MEETING_AT: settings.crm_lead_meeting_field,
-        CustomField.DEAL_MEETING_AT: settings.crm_meeting_field,
-        CustomField.MEETING_LINK: settings.crm_meeting_link_field,
-        CustomField.BOOKING_LINK: settings.crm_booking_link_field,
-        CustomField.TAGS: settings.crm_tags_field,
-        CustomField.REPLIED: settings.crm_replied_field,
-        CustomField.PROPOSAL_URL: settings.crm_proposal_url_field,
-        CustomField.LOSS_REASON: settings.crm_loss_reason_field,
-        CustomField.PARTNER_LOGO: settings.crm_partner_logo_field,
-    }
+    pairs = {key: getattr(settings, name, None) for key, name in FIELD_SETTINGS.items()}
     return {key: code for key, code in pairs.items() if code}
 
 
 def known_users_from_settings(settings: Any) -> dict[str, dict[str, Any]]:
     try:
-        users = json.loads(settings.crm_users or "{}")
+        users = json.loads(getattr(settings, "crm_users", None) or "{}")
     except ValueError:
         return {}
     return {str(key): value for key, value in users.items() if isinstance(value, dict)} if isinstance(users, dict) else {}
@@ -248,6 +255,7 @@ class BitrixCrmProvider:
             emails=_multi_values(raw.get("EMAIL")),
             phones=_multi_values(raw.get("PHONE")),
             website=next(iter(_multi_values(raw.get("WEB"))), None),
+            country_code=_str_or_none(raw.get("ADDRESS_COUNTRY_CODE")),
             status=_str_or_none(raw.get(status_key)),
             stage_group=SEMANTIC_GROUP.get(str(raw.get(semantic_key) or ""), StageGroup.OPEN),
             pipeline=_str_or_none(raw.get("CATEGORY_ID")) if kind == EntityKind.DEAL else None,
@@ -401,7 +409,7 @@ class BitrixCrmProvider:
         active = raw.get("ACTIVE", True)
         return CrmUser(
             id=str(raw.get("ID") or user_id),
-            name=name or str(user_id),
+            name=name,
             email=_str_or_none(raw.get("EMAIL")),
             phone=_str_or_none(raw.get("PERSONAL_MOBILE")) or _str_or_none(raw.get("WORK_PHONE")),
             active=active if isinstance(active, bool) else _is_true(active),
@@ -409,15 +417,19 @@ class BitrixCrmProvider:
 
     async def add_task(self, task: TaskDraft) -> str:
         bindings = [f"{BINDING_PREFIX[ref.kind]}_{ref.id}" for ref in task.links]
-        return str(
-            await self._crm.add_task(
+        try:
+            task_id = await self._crm.add_task(
                 title=task.title,
                 description=task.description,
                 responsible_id=_int_id(task.assignee_id),
                 deadline_iso=task.deadline.isoformat(),
                 bindings=bindings,
             )
-        )
+        except BitrixError as exc:
+            if exc.code in SCOPE_ERRORS:
+                raise CrmCapabilityUnavailable(f"tasks unavailable: {exc.code}", code=exc.code) from None
+            raise
+        return str(task_id)
 
     async def add_note(self, ref: EntityRef, text: str) -> str:
         return str(await self._crm.add_comment(entity_type=ref.kind.value, entity_id=_int_id(ref.id), text=text))
@@ -433,11 +445,14 @@ class BitrixCrmProvider:
             owner = email.ref
             communication_ref = email.ref
         elif email.ref.kind == EntityKind.DEAL:
-            deal = await self.get(email.ref)
-            if deal is None or not deal.contact_id:
+            contact_id = email.contact_id
+            if not contact_id:
+                deal = await self.get(email.ref)
+                contact_id = deal.contact_id if deal else None
+            if not contact_id:
                 raise ValueError("deal_without_contact")
             owner = email.ref
-            communication_ref = EntityRef(EntityKind.CONTACT, deal.contact_id)
+            communication_ref = EntityRef(EntityKind.CONTACT, contact_id)
         else:
             raise ValueError("email activities attach to leads or deals")
         return str(
@@ -500,29 +515,39 @@ class BitrixCrmProvider:
             "NAME": spec.name,
             "SORT": spec.sort,
         }
+        if spec.color:
+            fields["COLOR"] = spec.color
         if spec.group in GROUP_SEMANTIC:
             fields["SEMANTICS"] = GROUP_SEMANTIC[spec.group]
         await self._crm.add_status(fields)
         return True
 
-    async def ensure_custom_field(self, kind: EntityKind, spec: FieldSpec) -> bool:
-        """Create the ``UF_CRM_*`` user field mapped to ``spec.key`` if missing. True when created."""
+    def _field_code(self, kind: EntityKind, key: str) -> str:
         if kind == EntityKind.CONTACT:
             raise ValueError("contact fields are not managed here")
-        code = self._fields.get(CustomField(spec.key))
+        code = self._fields.get(CustomField(key))
         if not code:
-            raise ValueError(f"no Bitrix field configured for {spec.key}")
-        existing = await self._crm.list_userfields(kind.value)
-        if any(str(row.get("FIELD_NAME")) == code for row in existing):
+            raise ValueError(f"no Bitrix field configured for {key}")
+        return code
+
+    async def custom_field_exists(self, kind: EntityKind, key: str) -> bool:
+        code = self._field_code(kind, key)
+        return any(str(row.get("FIELD_NAME")) == code for row in await self._crm.list_userfields(kind.value))
+
+    async def ensure_custom_field(self, kind: EntityKind, spec: FieldSpec) -> bool:
+        """Create the ``UF_CRM_*`` user field mapped to ``spec.key`` if missing. True when created."""
+        code = self._field_code(kind, spec.key)
+        if await self.custom_field_exists(kind, spec.key):
             return False
+        label: Any = dict(spec.labels) if spec.labels else spec.label
         await self._crm.add_userfield(
             kind.value,
             {
                 "FIELD_NAME": code.removeprefix("UF_CRM_"),
                 "USER_TYPE_ID": FIELD_TYPES.get(spec.type, "string"),
                 "MULTIPLE": "Y" if spec.multiple else "N",
-                "EDIT_FORM_LABEL": spec.label,
-                "LIST_COLUMN_LABEL": spec.label,
+                "EDIT_FORM_LABEL": label,
+                "LIST_COLUMN_LABEL": label,
             },
         )
         return True
@@ -545,12 +570,14 @@ class BitrixCrmProvider:
             auth = payload.get("auth") or {}
             return {
                 "event": payload.get("event"),
+                "ts": payload.get("ts"),
                 "id": (data.get("FIELDS") or {}).get("ID"),
                 "token": auth.get("application_token"),
                 "domain": auth.get("domain"),
             }
         return {
             "event": payload.get("event"),
+            "ts": payload.get("ts"),
             "id": payload.get("data[FIELDS][ID]"),
             "token": payload.get("auth[application_token]"),
             "domain": payload.get("auth[domain]"),
@@ -571,8 +598,28 @@ class BitrixCrmProvider:
         if mapped is None or entity_id is None or not entity_id.isdigit():
             return []
         kind, action = mapped
-        raw = {key: value for key, value in self._decode(payload).items() if not str(key).startswith("auth")}
-        return [CrmEvent(action=action, ref=EntityRef(kind, entity_id), raw=raw)]
+        name = str(flat.get("event")).upper()
+        # Same formula as the B2C backend, so deliveries recorded there dedupe here after cutover.
+        key = hashlib.sha256(f"bitrix:{name}:{int(entity_id)}:{flat.get('ts') or ''}".encode()).hexdigest()
+        raw = {key_: value for key_, value in self._decode(payload).items() if not str(key_).startswith("auth")}
+        return [CrmEvent(action=action, ref=EntityRef(kind, entity_id), name=name, key=key, source="bitrix24", raw=raw)]
+
+    def record_url(self, ref: EntityRef) -> str | None:
+        """Where a rep opens the record in the portal (for notes, tasks and emails)."""
+        if not self._domain:
+            return None
+        return f"https://{self._domain}/crm/{ref.kind.value}/details/{ref.id}/"
+
+    async def probe(self) -> dict[str, Any]:
+        """Which user the endpoint acts as and whether it is a portal administrator."""
+        profile_call = getattr(self._crm, "profile", None)
+        if not callable(profile_call):
+            return {"ok": True}
+        try:
+            profile = await profile_call()
+        except BitrixError as exc:
+            return {"ok": False, "error": exc.code}
+        return {"ok": True, "user_id": _str_or_none((profile or {}).get("ID")), "admin": bool((profile or {}).get("ADMIN"))}
 
     def health(self) -> list[EndpointStatus]:
         status = getattr(self._crm, "endpoint_status", None)

@@ -1,4 +1,4 @@
-"""Server-to-server CRM endpoints: lead intake (landing page), the Bitrix24 outbound webhook,
+"""Server-to-server CRM endpoints: lead intake (landing page), the CRM outbound webhook,
 ActiveCampaign automation webhooks and landing-page forms."""
 
 from __future__ import annotations
@@ -13,16 +13,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.core.errors import IntegrationUnavailableError
+from app.modules.integrations.domain.errors import CrmNotConfigured
+from app.modules.integrations.infrastructure.registry import crm_ready, get_crm_provider
 from app.modules.sales.application.services import (
-    BitrixEventService,
+    CrmEventService,
     CrmRouter,
-    InvalidBitrixEvent,
     LeadIntakeService,
-    UnauthorizedBitrixEvent,
-    parse_bitrix_event,
-    verify_bitrix_event,
 )
-from app.modules.integrations.infrastructure.bitrix.adapter import bitrix_ready, get_crm_adapter
 from app.modules.sales.infrastructure.database import get_crm_session
 from app.modules.sales.infrastructure.repositories import CrmRepository
 from app.modules.sales.infrastructure.temporal import LazyCrmStarter
@@ -114,34 +112,48 @@ async def _read_body(request: Request, max_bytes: int) -> bytes:
 
 
 @router.post(
+    "/webhooks/crm",
+    response_model=WebhookAck,
+    summary="CRM outbound webhook (the selected CRM_PROVIDER's lead/deal change events)",
+)
+@router.post(
     "/webhooks/bitrix24",
     response_model=WebhookAck,
-    summary="Bitrix24 outbound webhook (ONCRMLEAD*/ONCRMDEAL*)",
+    summary="Bitrix24 outbound webhook (ONCRMLEAD*/ONCRMDEAL*); same handler as /webhooks/crm",
 )
-async def bitrix_webhook(
+async def crm_webhook(
     request: Request,
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> WebhookAck:
     body = await _read_body(request, settings.crm_webhook_max_payload_bytes)
-    try:
-        event = parse_bitrix_event(body, request.headers.get("content-type", ""))
-        verify_bitrix_event(event, settings)
-    except UnauthorizedBitrixEvent as exc:
-        logger.warning("crm_webhook_rejected", extra={"reason": str(exc)})
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid application token") from exc
-    except InvalidBitrixEvent as exc:
-        if str(exc).startswith("unsupported event"):
-            # The portal's outbound webhook may also carry task/other events: acknowledge quietly.
-            return WebhookAck(status="ignored")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    if not settings.crm_enabled or not bitrix_ready(settings):
+    payload: object = body
+    if "application/json" in request.headers.get("content-type", ""):
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid payload")
+    if not settings.crm_enabled or not crm_ready(settings):
         return WebhookAck(status="disabled")
+    try:
+        crm = get_crm_provider(settings)
+    except (CrmNotConfigured, IntegrationUnavailableError):
+        return WebhookAck(status="disabled")
+    if not crm.verify_webhook(payload):  # type: ignore[arg-type]
+        logger.warning("crm_webhook_rejected", extra={"provider": crm.name})
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid application token")
+    events = crm.parse_webhook(payload)  # type: ignore[arg-type]
+    if not events:
+        # The portal's outbound webhook may also carry task/other events: acknowledge quietly.
+        return WebhookAck(status="ignored")
     repo = CrmRepository(session)
-    router_ = CrmRouter(repo, get_crm_adapter(settings), LazyCrmStarter(settings), settings)
-    outcome = await BitrixEventService(repo, router_).receive(event)
+    service = CrmEventService(repo, CrmRouter(repo, crm, LazyCrmStarter(settings), settings))
+    outcome = "ignored"
+    for event in events:
+        outcome = await service.receive(event)
     return WebhookAck(status=outcome)
-
 
 
 # --------------------------------------------------------------------------- ActiveCampaign signals
@@ -189,7 +201,7 @@ async def activecampaign_webhook(
     email = contact_email(payload)
     if not email:
         return WebhookAck(status="ignored")
-    if not settings.crm_enabled or not bitrix_ready(settings):
+    if not settings.crm_enabled or not crm_ready(settings):
         return WebhookAck(status="disabled")
     background.add_task(_handle_sales_signal, signal, email, payload, settings)
     return WebhookAck(status="accepted")

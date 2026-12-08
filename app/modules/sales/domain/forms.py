@@ -13,6 +13,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.modules.integrations.domain.models import LeadDraft
+
 # Forms known out of the box. CRM_FORMS (JSON) adds or overrides entries; secrets come from
 # CRM_FORM_SECRETS ({"form_key": "<Framer webhook secret>"}).
 FORMS_ORIGINATOR = "mastery-backend-forms"  # not "mastery-backend": these leads run no journey
@@ -163,40 +165,60 @@ class _Blank(dict):
         return ""
 
 
-def form_lead_fields(form: FormConfig, submission_id: str, payload: dict[str, Any], contact: dict[str, str | None]) -> dict[str, Any]:
-    """``crm.lead.add`` fields for a form submission: a generic mapping (name, phone, email,
-    company, every field in COMMENTS) overridden by the form's own templates (``{field}``)."""
+# Form field mappings (CRM_FORMS "bitrix.fields") name either a draft attribute or a CRM field
+# code; the classic lead field codes map onto the neutral draft, anything else (custom
+# fields) is passed to the CRM as-is.
+_DRAFT_FIELDS = {
+    "TITLE": "title",
+    "NAME": "first_name",
+    "LAST_NAME": "last_name",
+    "COMPANY_TITLE": "company",
+    "POST": "position",
+    "COMMENTS": "comments",
+    "SOURCE_DESCRIPTION": "source_description",
+}
+_DRAFT_FIELDS.update({value: value for value in _DRAFT_FIELDS.values()})
+
+
+def form_lead_draft(form: FormConfig, submission_id: str, payload: dict[str, Any], contact: dict[str, str | None]) -> LeadDraft:
+    """The CRM lead for a form submission: a generic mapping (name, phone, email, company,
+    every field in the comments) overridden by the form's own templates (``{field}``)."""
     name = (contact.get("full_name") or "").strip()
     first, _, last = name.partition(" ")
     who = contact.get("company") or name or contact.get("email") or contact.get("phone") or "—"
     all_fields = "\n".join(f"{k}: {v}" for k, v in flatten(payload))
-    fields: dict[str, Any] = {
-        "TITLE": f"{form.title} — {who}",
-        "NAME": first or name,
-        "SOURCE_ID": "WEB",
-        "SOURCE_DESCRIPTION": f"{form.title} (form: {form.key})",
-        "COMMENTS": f"{all_fields}\n\n(from mastery backend · {form.key})",
-        "ORIGINATOR_ID": FORMS_ORIGINATOR,
-        "ORIGIN_ID": f"form:{submission_id}",
+    values: dict[str, Any] = {
+        "title": f"{form.title} — {who}",
+        "first_name": first or name,
+        "last_name": last,
+        "company": contact.get("company") or None,
+        "position": None,
+        "comments": f"{all_fields}\n\n(from mastery backend · {form.key})",
+        "source_description": f"{form.title} (form: {form.key})",
     }
-    if last:
-        fields["LAST_NAME"] = last
-    if contact.get("company"):
-        fields["COMPANY_TITLE"] = contact["company"]
-    if contact.get("phone"):
-        fields["PHONE"] = [{"VALUE": contact["phone"], "VALUE_TYPE": "WORK"}]
-    if contact.get("email"):
-        fields["EMAIL"] = [{"VALUE": contact["email"], "VALUE_TYPE": "WORK"}]
-    values = _Blank({str(k): ("" if v is None else str(v)) for k, v in payload.items()})
-    for bitrix_field, template in form.bitrix_fields.items():
-        rendered = template.format_map(values).strip()
+    extra: dict[str, Any] = {}
+    rendered_values = _Blank({str(k): ("" if v is None else str(v)) for k, v in payload.items()})
+    for target, template in form.bitrix_fields.items():
+        rendered = template.format_map(rendered_values).strip()
         if not rendered:
             continue
-        if bitrix_field == "COMMENTS":
-            rendered = f"{rendered}\n\n—\n{fields['COMMENTS']}"
-        fields[bitrix_field] = rendered
-    if "NAME" in form.bitrix_fields and "LAST_NAME" not in form.bitrix_fields:
-        fields.pop("LAST_NAME", None)  # the form maps the whole name into NAME (like lead.php)
-    if form.bitrix_assigned_by_id:
-        fields["ASSIGNED_BY_ID"] = form.bitrix_assigned_by_id
-    return fields
+        attribute = _DRAFT_FIELDS.get(target)
+        if attribute == "comments":
+            rendered = f"{rendered}\n\n—\n{values['comments']}"
+        if attribute:
+            values[attribute] = rendered
+        else:
+            extra[target] = rendered
+    if any(_DRAFT_FIELDS.get(k) == "first_name" for k in form.bitrix_fields) and not any(
+        _DRAFT_FIELDS.get(k) == "last_name" for k in form.bitrix_fields
+    ):
+        values["last_name"] = ""  # the form maps the whole name into the first name (like lead.php)
+    return LeadDraft(
+        **values,
+        emails=tuple(e for e in [contact.get("email")] if e),
+        phones=tuple(p for p in [contact.get("phone")] if p),
+        assignee_id=str(form.bitrix_assigned_by_id) if form.bitrix_assigned_by_id else None,
+        origin_id=f"form:{submission_id}",
+        originator=FORMS_ORIGINATOR,
+        extra=extra,
+    )

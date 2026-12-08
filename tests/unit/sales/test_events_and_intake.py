@@ -5,16 +5,13 @@ from urllib.parse import urlencode
 import pytest
 from pydantic import ValidationError
 
-from app.modules.sales.application.services import (
-    InvalidBitrixEvent,
-    UnauthorizedBitrixEvent,
-    parse_bitrix_event,
-    verify_bitrix_event,
-)
+from app.modules.integrations.domain.models import EntityKind, EntityRef
 from app.modules.sales.infrastructure.emails import MESSAGES, SalesEmailContext, build_sales_email
 from app.modules.sales.presentation.schemas import LeadIntakeIn
+from tests.unit.sales.crm_fakes import bitrix
 
 SETTINGS = SimpleNamespace(bitrix24_outbound_token="tok-123", bitrix24_domain="crm.emasteryacademy.com")
+CRM = bitrix(None, SETTINGS)
 
 
 def _form(event: str = "ONCRMLEADADD", entity_id: str = "1000983", token: str = "tok-123") -> bytes:
@@ -30,48 +27,43 @@ def _form(event: str = "ONCRMLEADADD", entity_id: str = "1000983", token: str = 
 
 
 def test_parses_form_encoded_event_and_strips_auth() -> None:
-    event = parse_bitrix_event(_form(), "application/x-www-form-urlencoded")
-    assert (event.event, event.entity_type, event.entity_id) == ("ONCRMLEADADD", "lead", 1000983)
+    assert CRM.verify_webhook(_form())
+    [event] = CRM.parse_webhook(_form())
+    assert (event.name, event.action, event.ref) == ("ONCRMLEADADD", "created", EntityRef(EntityKind.LEAD, "1000983"))
+    assert event.source == "bitrix24"
     assert not any(key.startswith("auth") for key in event.raw)
-    verify_bitrix_event(event, SETTINGS)
 
 
 def test_parses_json_event() -> None:
-    body = json.dumps(
-        {
-            "event": "ONCRMDEALUPDATE",
-            "data": {"FIELDS": {"ID": "77"}},
-            "ts": "1",
-            "auth": {"domain": "crm.emasteryacademy.com", "application_token": "tok-123"},
-        }
-    ).encode()
-    event = parse_bitrix_event(body, "application/json")
-    assert (event.entity_type, event.entity_id) == ("deal", 77)
+    body = {
+        "event": "ONCRMDEALUPDATE",
+        "data": {"FIELDS": {"ID": "77"}},
+        "ts": "1",
+        "auth": {"domain": "crm.emasteryacademy.com", "application_token": "tok-123"},
+    }
+    assert CRM.verify_webhook(body)
+    [event] = CRM.parse_webhook(body)
+    assert event.ref == EntityRef(EntityKind.DEAL, "77")
     assert "auth" not in event.raw
 
 
-def test_dedupe_key_is_stable_per_event_and_timestamp() -> None:
-    a = parse_bitrix_event(_form(), "application/x-www-form-urlencoded")
-    b = parse_bitrix_event(_form(), "application/x-www-form-urlencoded")
-    assert a.dedupe_key == b.dedupe_key
+def test_dedupe_key_is_stable_per_event_and_timestamp_and_matches_b2c() -> None:
+    import hashlib
+
+    a, b = CRM.parse_webhook(_form())[0], CRM.parse_webhook(_form())[0]
+    assert a.key == b.key == hashlib.sha256(b"bitrix:ONCRMLEADADD:1000983:1764500000").hexdigest()
 
 
 def test_rejects_wrong_token_and_foreign_portal() -> None:
-    with pytest.raises(UnauthorizedBitrixEvent):
-        verify_bitrix_event(parse_bitrix_event(_form(token="nope"), ""), SETTINGS)
-    with pytest.raises(UnauthorizedBitrixEvent):
-        verify_bitrix_event(
-            parse_bitrix_event(_form(), ""), SimpleNamespace(bitrix24_outbound_token="tok-123", bitrix24_domain="other.bitrix24.com")
-        )
-    with pytest.raises(UnauthorizedBitrixEvent):
-        verify_bitrix_event(parse_bitrix_event(_form(), ""), SimpleNamespace(bitrix24_outbound_token=None, bitrix24_domain=""))
+    assert not CRM.verify_webhook(_form(token="nope"))
+    other = bitrix(None, SimpleNamespace(bitrix24_outbound_token="tok-123", bitrix24_domain="other.bitrix24.com"))
+    assert not other.verify_webhook(_form())
+    assert not bitrix(None, SimpleNamespace(bitrix24_outbound_token=None, bitrix24_domain="")).verify_webhook(_form())
 
 
-def test_rejects_unsupported_events_and_missing_ids() -> None:
-    with pytest.raises(InvalidBitrixEvent):
-        parse_bitrix_event(_form(event="ONTASKADD"), "")
-    with pytest.raises(InvalidBitrixEvent):
-        parse_bitrix_event(_form(entity_id=""), "")
+def test_unsupported_events_and_missing_ids_yield_nothing() -> None:
+    assert CRM.parse_webhook(_form(event="ONTASKADD")) == []
+    assert CRM.parse_webhook(_form(entity_id="")) == []
 
 
 BOOKING = {

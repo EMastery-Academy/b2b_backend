@@ -13,7 +13,7 @@ import logging
 from operator import attrgetter
 
 from app.core.config import Settings, get_settings
-from app.modules.integrations.infrastructure.bitrix.adapter import bitrix_ready
+from app.modules.integrations.infrastructure.registry import crm_ready
 from app.modules.sales.workflows.activities import ACTIVITIES
 from app.modules.sales.workflows.deal_workflow import DealJourneyWorkflow
 from app.modules.sales.workflows.lead_workflow import LeadJourneyWorkflow
@@ -37,14 +37,14 @@ SPEC = WorkerSpec(
         MarketingAutomationWorkflow,
     ],
     activities=ACTIVITIES,
-    max_concurrent_activities=4,  # Bitrix allows ~2 req/s per webhook
+    max_concurrent_activities=4,  # the CRM is rate limited (Bitrix: ~2 req/s per webhook)
 )
 
 
 async def run_reconciler(settings: Settings, stop: asyncio.Event) -> None:
-    """Every CRM_RECONCILE_INTERVAL_SECONDS: start stuck leads, retry failed events, poll Bitrix."""
+    """Every CRM_RECONCILE_INTERVAL_SECONDS: start stuck leads, retry failed events, poll the CRM."""
     from app.modules.sales.application.services import CrmReconciler
-    from app.modules.integrations.infrastructure.bitrix.adapter import get_crm_adapter
+    from app.modules.integrations.infrastructure.registry import get_crm_provider
     from app.modules.sales.infrastructure.database import crm_session
     from app.modules.sales.infrastructure.repositories import CrmRepository
     from app.modules.sales.infrastructure.temporal import get_crm_starter
@@ -52,11 +52,11 @@ async def run_reconciler(settings: Settings, stop: asyncio.Event) -> None:
     logger.info("crm_reconciler_started")
     while not stop.is_set():
         current = get_settings()
-        if current.crm_enabled and bitrix_ready(current):
+        if current.crm_enabled and crm_ready(current):
             try:
                 starter = await get_crm_starter(current)
                 async with crm_session() as session:
-                    reconciler = CrmReconciler(CrmRepository(session), get_crm_adapter(current), starter, current)
+                    reconciler = CrmReconciler(CrmRepository(session), get_crm_provider(current), starter, current)
                     stats = await reconciler.run_once()
                 if any(stats.values()):
                     logger.info("crm_reconcile_pass", extra=stats)
@@ -75,7 +75,7 @@ async def run_whatsapp_poller(settings: Settings, stop: asyncio.Event) -> None:
 
     Replaces a SendPulse webhook (the bot's only webhook belongs to another integration)."""
     from app.modules.sales.application.whatsapp import WhatsAppReplyPoller
-    from app.modules.integrations.infrastructure.bitrix.adapter import get_crm_adapter
+    from app.modules.integrations.infrastructure.registry import get_crm_provider
     from app.modules.sales.infrastructure.database import crm_session
     from app.modules.sales.infrastructure.repositories import CrmRepository
     from app.modules.integrations.infrastructure.sendpulse.client import get_sendpulse_client
@@ -87,7 +87,7 @@ async def run_whatsapp_poller(settings: Settings, stop: asyncio.Event) -> None:
         ready = (
             current.crm_enabled
             and current.crm_whatsapp_enabled
-            and bitrix_ready(current)
+            and crm_ready(current)
             and current.send_pulse_api_key
             and current.crm_sendpulse_bot_id
         )
@@ -98,7 +98,7 @@ async def run_whatsapp_poller(settings: Settings, stop: asyncio.Event) -> None:
                     poller = WhatsAppReplyPoller(
                         CrmRepository(session),
                         get_sendpulse_client(current),
-                        get_crm_adapter(current),
+                        get_crm_provider(current),
                         starter,
                         current,
                     )

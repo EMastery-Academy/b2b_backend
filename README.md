@@ -77,5 +77,12 @@ forges the vendor webhook (see `test_bitrix_simulator.py`).
   tests green, local E2E (simulator journey, catalog parity with B2C).
 - Done: provider-neutral ports + registry + contract suite (Bitrix provider over the simulator
   passes; Frappe is a 503 stub). 382 tests.
-- Next: move sales activities/services onto `CrmProvider` (they still call the raw Bitrix adapter), split `marketing/` out of sales with outbox events, messaging failover service,
-  staging deploy, cutover script. Plan: `~/.claude/plans/newwebsitebackend-app-modules-b2b-b2b-s-shimmying-gray.md`.
+- Done: sales runs on the neutral `CrmProvider` (activities, services, WhatsApp poller, forms,
+  webhook, reconciler, admin setup). No raw Bitrix dicts outside `integrations/infrastructure/bitrix/`
+  except the simulator admin router (Bitrix-shaped on purpose), the default Bitrix stage ids in
+  `sales/domain/models.py` and the field-code settings. DB columns and workflow inputs keep the
+  `bitrix_*` names until cutover (replay safety). Webhook: `POST /api/v1/crm/webhooks/crm`
+  (`/webhooks/bitrix24` kept as alias); status: `GET /api/v1/admin/crm/provider/status`.
+- Next: split `marketing/` out of sales with outbox events, messaging failover service
+  (`get_email_senders`), staging deploy, cutover script. Plan:
+  `~/.claude/plans/newwebsitebackend-app-modules-b2b-b2b-s-shimmying-gray.md`.

@@ -1,4 +1,4 @@
-"""Admin view of the CRM journeys: leads, their step timeline, Bitrix stage mapping, re-runs.
+"""Admin view of the CRM journeys: leads, their step timeline, CRM stage mapping, re-runs.
 
 Gated by the marketing scopes, like the B2B showcase admin.
 """
@@ -35,11 +35,11 @@ from app.modules.sales.domain.whatsapp_catalog import (
     placeholder_count,
 )
 from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
-from app.modules.integrations.infrastructure.bitrix.adapter import get_crm_adapter
-from app.modules.integrations.infrastructure.bitrix.client import (
-    BitrixError,
-    BitrixNotConfigured,
-)
+from app.core.errors import IntegrationUnavailableError
+from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured
+from app.modules.integrations.domain.models import CustomField, EntityKind, FieldSpec
+from app.modules.integrations.domain.models import StageSpec as CrmStageSpec
+from app.modules.integrations.infrastructure.registry import crm_provider_name, get_crm_provider
 from app.modules.sales.infrastructure.database import get_crm_session
 from app.modules.sales.infrastructure.repositories import CrmRepository
 from app.modules.integrations.infrastructure.sendpulse.client import (
@@ -71,10 +71,10 @@ _read = require_permissions(ADMIN_MARKETING_READ, ADMIN_MARKETING_WRITE)
 _write = require_permissions(ADMIN_MARKETING_WRITE)
 
 
-def _bitrix(settings: Settings):
+def _crm(settings: Settings):
     try:
-        return get_crm_adapter(settings)
-    except BitrixNotConfigured as exc:
+        return get_crm_provider(settings)
+    except (CrmNotConfigured, IntegrationUnavailableError) as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
 
@@ -145,8 +145,8 @@ async def sync_stages(
     """Pull lead statuses and deal stages from Bitrix; guesses a semantic key for new ones."""
     repo = CrmRepository(session)
     try:
-        await sync_stage_map(repo, _bitrix(settings), sales_category_id=settings.crm_deal_category_id)
-    except BitrixError as exc:
+        await sync_stage_map(repo, _crm(settings), sales_category_id=settings.crm_deal_category_id)
+    except CrmError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     return [StageMapOut(**row) for row in await repo.list_stage_map()]
 
@@ -181,8 +181,8 @@ async def ensure_stages(
     stage (same id or name) is reused. Defaults to ``dry_run=true``; needs an admin webhook."""
     category = settings.crm_deal_category_id or 0
     try:
-        return await ensure_deal_stages(CrmRepository(session), _bitrix(settings), category_id=category, dry_run=dry_run)
-    except BitrixError as exc:
+        return await ensure_deal_stages(CrmRepository(session), _crm(settings), category_id=category, dry_run=dry_run)
+    except CrmError as exc:
         detail = str(exc)
         if exc.code in {"ACCESS_DENIED", "insufficient_scope", "INVALID_CREDENTIALS"}:
             detail += " — creating stages needs an administrator inbound webhook (scope crm)"
@@ -430,7 +430,7 @@ async def reconcile_now(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, int]:
-    reconciler = CrmReconciler(CrmRepository(session), _bitrix(settings), LazyCrmStarter(settings), settings)
+    reconciler = CrmReconciler(CrmRepository(session), _crm(settings), LazyCrmStarter(settings), settings)
     return await reconciler.run_once()
 
 
@@ -598,7 +598,24 @@ async def webinar_campaign(
     return {"dry_run": False, "audience": len(audience), "workflow_id": workflow_id}
 
 
-MEETING_DONE_STATUS = {"ENTITY_ID": "STATUS", "STATUS_ID": "UC_MEETDONE", "NAME": "Meeting Done", "SORT": 60, "COLOR": "#2FC6F6"}
+MEETING_DONE_STAGE = CrmStageSpec(id="UC_MEETDONE", name="Meeting Done", sort=60, color="#2FC6F6")
+SETUP_FIELDS = (
+    FieldSpec(
+        key=CustomField.TAGS.value,
+        label="Sales Academy tags",
+        multiple=True,
+        labels={"en": "Sales Academy tags", "ar": "وسوم أكاديمية المبيعات"},
+    ),
+    # Ticked by the rep when the customer answered by email or phone: every hesitant-customer
+    # sequence and the nurture series stop.
+    FieldSpec(
+        key=CustomField.REPLIED.value,
+        label="Customer replied (stop follow-ups)",
+        type="boolean",
+        labels={"en": "Customer replied (stop follow-ups)", "ar": "العميل ردّ (أوقف المتابعات الآلية)"},
+    ),
+)
+SETUP_FIELD_SETTINGS = {CustomField.TAGS.value: "crm_tags_field", CustomField.REPLIED.value: "crm_replied_field"}
 
 
 @router.post("/setup/ensure")
@@ -608,48 +625,44 @@ async def ensure_matrix_setup(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """What the matrix needs in Bitrix: the lead status "Meeting Done" (attended), the SA-* tags
+    """What the matrix needs in the CRM: the lead status "Meeting Done" (attended), the SA-* tags
     field and the "customer replied" checkbox on leads and deals. Idempotent; needs an
     administrator webhook."""
-    crm = _bitrix(settings)
+    crm = _crm(settings)
     report: list[dict] = []
     try:
-        statuses = await crm.list_statuses("STATUS")
-        done = next((r for r in statuses if r.get("STATUS_ID") == "UC_MEETDONE" or str(r.get("NAME")).lower() == "meeting done"), None)
-        if done:
-            report.append({"item": "lead status Meeting Done", "action": "exists", "id": done.get("STATUS_ID")})
-        elif dry_run:
-            report.append({"item": "lead status Meeting Done", "action": "would_create"})
-        else:
-            await crm.add_status(MEETING_DONE_STATUS)
-            report.append({"item": "lead status Meeting Done", "action": "created"})
-        wanted = [
-            (settings.crm_tags_field, {"USER_TYPE_ID": "string", "MULTIPLE": "Y",
-                                       "EDIT_FORM_LABEL": {"en": "Sales Academy tags", "ar": "وسوم أكاديمية المبيعات"},
-                                       "LIST_COLUMN_LABEL": {"en": "SA tags", "ar": "وسوم SA"}}),
-            # Ticked by the rep when the customer answered by email or phone: every hesitant-customer
-            # sequence and the nurture series stop.
-            (settings.crm_replied_field, {"USER_TYPE_ID": "boolean", "MULTIPLE": "N",
-                                          "EDIT_FORM_LABEL": {"en": "Customer replied (stop follow-ups)",
-                                                              "ar": "العميل ردّ (أوقف المتابعات الآلية)"},
-                                          "LIST_COLUMN_LABEL": {"en": "Replied", "ar": "ردّ العميل"}}),
-        ]
-        for field, definition in wanted:
-            if not field:
+        if crm.capabilities.custom_stages:
+            statuses = await crm.list_stages(EntityKind.LEAD)
+            done = next(
+                (s for s in statuses if s.id == MEETING_DONE_STAGE.id or s.name.lower() == MEETING_DONE_STAGE.name.lower()),
+                None,
+            )
+            if done:
+                report.append({"item": "lead status Meeting Done", "action": "exists", "id": done.id})
+            elif dry_run:
+                report.append({"item": "lead status Meeting Done", "action": "would_create"})
+            else:
+                await crm.ensure_stage(EntityKind.LEAD, MEETING_DONE_STAGE)
+                report.append({"item": "lead status Meeting Done", "action": "created"})
+        for spec in SETUP_FIELDS if crm.capabilities.custom_fields else ():
+            code = getattr(settings, SETUP_FIELD_SETTINGS[spec.key], None)
+            if not code:
                 continue
-            for entity in ("lead", "deal"):
-                existing = await crm.list_userfields(entity)
-                if any(r.get("FIELD_NAME") == field for r in existing):
-                    report.append({"item": f"{entity} field {field}", "action": "exists"})
+            for kind in (EntityKind.LEAD, EntityKind.DEAL):
+                item = f"{kind.value} field {code}"
+                if await crm.custom_field_exists(kind, spec.key):
+                    report.append({"item": item, "action": "exists"})
                 elif dry_run:
-                    report.append({"item": f"{entity} field {field}", "action": "would_create"})
+                    report.append({"item": item, "action": "would_create"})
                 else:
-                    await crm.add_userfield(entity, {"FIELD_NAME": field.removeprefix("UF_CRM_"), **definition})
-                    report.append({"item": f"{entity} field {field}", "action": "created"})
+                    await crm.ensure_custom_field(kind, spec)
+                    report.append({"item": item, "action": "created"})
         if not dry_run:
             await sync_stage_map(CrmRepository(session), crm, sales_category_id=settings.crm_deal_category_id)
-            await CrmRepository(session).set_stage_key(entity_type="lead", bitrix_stage_id="UC_MEETDONE", semantic_key="attended")
-    except BitrixError as exc:
+            await CrmRepository(session).set_stage_key(
+                entity_type="lead", bitrix_stage_id=MEETING_DONE_STAGE.id, semantic_key="attended"
+            )
+    except CrmError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     return {"dry_run": dry_run, "items": report}
 
@@ -717,25 +730,21 @@ async def resend_form_notification(
 
 
 
-@router.get("/bitrix/status")
-async def bitrix_status(_: AdminUser = Depends(_read), settings: Settings = Depends(get_settings)) -> dict:
-    """Which Bitrix endpoint answers (webhook vs the app-proxy fallback), probed with ``profile``."""
-    from app.modules.integrations.infrastructure.bitrix.adapter import bitrix_endpoints, bitrix_simulated
-
-    if bitrix_simulated(settings):
-        return {"mode": "simulate", "endpoints": []}
-    crm = _bitrix(settings)
-    probe: dict = {}
-    try:
-        profile = await crm._client.call("profile")
-        probe = {"ok": True, "user_id": (profile or {}).get("ID"), "admin": bool((profile or {}).get("ADMIN"))}
-    except BitrixError as exc:
-        probe = {"ok": False, "error": exc.code}
+@router.get("/provider/status")
+@router.get("/bitrix/status", include_in_schema=False)  # B2C path, kept for the cutover
+async def crm_provider_status(_: AdminUser = Depends(_read), settings: Settings = Depends(get_settings)) -> dict:
+    """Which CRM provider is selected, which endpoints answer (webhook vs fallback) and a live probe."""
+    name = crm_provider_name(settings)
+    if name == "simulator":
+        return {"provider": name, "mode": "simulate", "endpoints": []}
+    crm = _crm(settings)
     return {
+        "provider": crm.name,
         "mode": "live",
-        "configured": len(bitrix_endpoints(settings)),
-        "probe": probe,
-        "endpoints": crm.endpoint_status(),
+        "probe": await crm.probe(),
+        "endpoints": [
+            {"endpoint": item.name, "available": item.available, "detail": item.detail} for item in crm.health()
+        ],
     }
 
 

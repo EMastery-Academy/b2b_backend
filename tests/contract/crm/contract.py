@@ -110,6 +110,14 @@ class CrmProviderContract:
         statuses = harness.provider.health()
         assert statuses and all(isinstance(item, EndpointStatus) for item in statuses)
 
+    async def test_probe_answers_without_raising(self, harness: CrmHarness) -> None:
+        result = await harness.provider.probe()
+        assert result.get("ok") is True
+
+    def test_record_url_points_at_the_record(self, harness: CrmHarness) -> None:
+        url = harness.provider.record_url(EntityRef(EntityKind.DEAL, "4242"))
+        assert url is None or "4242" in url
+
     # ------------------------------------------------------------------ records
 
     async def test_created_lead_reads_back_in_neutral_terms(self, harness: CrmHarness) -> None:
@@ -265,9 +273,12 @@ class CrmProviderContract:
         assert sent and await provider.find_email_by_origin(origin) == sent
 
         deal_id = await harness.rep_converts(lead_id)
-        deal_origin = uuid4().hex
-        deal_email = EmailActivity(**{**email.__dict__, "ref": EntityRef(EntityKind.DEAL, deal_id), "origin_id": deal_origin})
-        assert await provider.send_email(deal_email)
+        deal = await provider.get(EntityRef(EntityKind.DEAL, deal_id))
+        for contact_id in (None, deal.contact_id):  # looked up by the provider, or given by the caller
+            deal_email = EmailActivity(
+                **{**email.__dict__, "ref": deal.ref, "origin_id": uuid4().hex, "contact_id": contact_id}
+            )
+            assert await provider.send_email(deal_email)
 
     # ------------------------------------------------------------------ configuration
 
@@ -298,10 +309,12 @@ class CrmProviderContract:
         provider = harness.provider
         if not provider.capabilities.custom_fields:
             pytest.skip("provider has fixed fields")
-        spec = FieldSpec(key=CustomField.REPLIED.value, label="Customer replied", type="boolean")
-        first = await provider.ensure_custom_field(EntityKind.LEAD, spec)
-        assert await provider.ensure_custom_field(EntityKind.LEAD, spec) is False
-        assert first in (True, False)
+        spec = FieldSpec(key=CustomField.REPLIED.value, label="Customer replied", type="boolean",
+                         labels={"en": "Customer replied", "ar": "العميل ردّ"})
+        existed = await provider.custom_field_exists(EntityKind.DEAL, spec.key)
+        assert await provider.ensure_custom_field(EntityKind.DEAL, spec) is (not existed)
+        assert await provider.custom_field_exists(EntityKind.DEAL, spec.key) is True
+        assert await provider.ensure_custom_field(EntityKind.DEAL, spec) is False
 
     # ------------------------------------------------------------------ inbound
 
@@ -315,4 +328,6 @@ class CrmProviderContract:
             assert provider.verify_webhook(payload) is True
             events = provider.parse_webhook(payload)
             assert [(e.action, e.ref) for e in events] == [(action, EntityRef(kind, "4242"))]
+            assert events[0].key and events[0].key == provider.parse_webhook(payload)[0].key  # stable dedupe key
+            assert events[0].source
         assert provider.verify_webhook(harness.webhook(EntityKind.LEAD, "updated", "4242", authentic=False)) is False

@@ -68,6 +68,7 @@ class CrmRecord:
     emails: tuple[str, ...] = ()
     phones: tuple[str, ...] = ()
     website: str | None = None
+    country_code: str | None = None
     status: str | None = None  # lead status / deal stage, provider id
     stage_group: StageGroup = StageGroup.OPEN
     pipeline: str | None = None  # deal pipeline/category id
@@ -176,6 +177,7 @@ class StageSpec:
     sort: int
     group: StageGroup = StageGroup.OPEN
     pipeline: str | None = None
+    color: str | None = None  # "#RRGGBB", a UI hint
 
 
 @dataclass(frozen=True)
@@ -186,6 +188,7 @@ class FieldSpec:
     label: str
     type: str = "string"  # string | boolean | datetime | url
     multiple: bool = False
+    labels: Mapping[str, str] = field(default_factory=dict)  # language -> label (overrides ``label``)
 
 
 @dataclass(frozen=True)
@@ -203,10 +206,16 @@ class RecordChange:
 
 @dataclass(frozen=True)
 class CrmEvent:
-    """A provider webhook, normalised. ``action``: created | updated | deleted."""
+    """A provider webhook, normalised. ``action``: created | updated | deleted.
+
+    ``name`` is the vendor's event name (stored for the admin view) and ``key`` a stable
+    dedupe key: the same delivery retried by the CRM gets the same key."""
 
     action: str
     ref: EntityRef
+    name: str = ""
+    key: str = ""
+    source: str = ""  # inbound-event source label stored with the event (Bitrix: "bitrix24")
     raw: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -222,6 +231,7 @@ class EmailActivity:
     subject: str
     html: str
     origin_id: str  # idempotency key: look it up before sending again
+    contact_id: str | None = None  # for a deal: the contact addressed (else the provider looks it up)
 
 
 @dataclass(frozen=True)

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from app.modules.integrations.domain.models import LeadDraft
 from app.modules.integrations.domain.conventions import (  # noqa: F401 - re-exported
     _COMPOUND_HEADS,
     BACKEND_TAG,
@@ -69,9 +70,16 @@ DEFAULT_DEAL_STAGES: dict[str, DealStage] = {
 }
 
 
+def _semantics(value: Any) -> str | None:
+    """Provider stage group (``won``/``lost``, a StageGroup) or stored semantics (``S``/``F``)."""
+    text = str(value or "")
+    return {"won": "S", "lost": "F", "S": "S", "F": "F"}.get(text)
+
+
 def resolve_lead_stage(
-    status_id: str | None, mapping: dict[str, str], semantics: str | None = None
+    status_id: str | None, mapping: dict[str, str], semantics: Any = None
 ) -> LeadStage | None:
+    semantics = _semantics(semantics)
     if not status_id:
         return None
     if status_id in mapping:
@@ -87,8 +95,9 @@ def resolve_lead_stage(
 
 
 def resolve_deal_stage(
-    stage_id: str | None, mapping: dict[str, str], semantics: str | None = None
+    stage_id: str | None, mapping: dict[str, str], semantics: Any = None
 ) -> DealStage | None:
+    semantics = _semantics(semantics)
     if not stage_id:
         return None
     if stage_id in mapping:
@@ -199,64 +208,74 @@ class BookingLead:
 
 
 
-def build_lead_fields(
+@dataclass(frozen=True)
+class LeadFieldCodes:
+    """CRM field codes for the booking form extras (portal configuration, from settings)."""
+
+    employees_band: str | None = None  # text: the band label
+    employees_band_enum: str | None = None  # list field: EmployeeRange.enum_id
+    country_enum: str | None = None  # list field: CRM_COUNTRY_ENUM
+    segment: dict[str, str] = field(default_factory=dict)  # CRM_LEAD_SEGMENT_FIELDS: key -> code
+
+
+def build_lead_draft(
     lead: BookingLead,
     *,
     origin_id: str,
     assigned_user_id: int | None,
     segment: Any = None,
-    segment_fields: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """``crm.lead.add`` fields; same mapping as demo1's ``buildLeadFields`` plus origin + UTM.
+    codes: LeadFieldCodes | None = None,
+) -> LeadDraft:
+    """The CRM lead for a booking; same mapping as demo1's ``buildLeadFields`` plus origin + UTM.
 
-    ``segment`` (domain/segmentation.LeadSegment) adds the job title (POST), the segmentation
-    brief to COMMENTS and, through ``segment_fields`` (CRM_LEAD_SEGMENT_FIELDS: key -> UF code),
-    plain values to custom lead fields the portal admin created."""
+    ``segment`` (domain/segmentation.LeadSegment) adds the job title, the segmentation brief to
+    the comments and, through ``codes.segment``, plain values to custom lead fields the portal
+    admin created."""
+    codes = codes or LeadFieldCodes()
     first, last = split_full_name(lead.full_name)
     band = EMPLOYEE_RANGE_BY_VALUE.get(lead.employees_band)
-    fields: dict[str, Any] = {
-        "TITLE": lead.company,
-        "NAME": first,
-        "COMPANY_TITLE": lead.company,
-        "PHONE": [{"VALUE": lead.phone, "VALUE_TYPE": "WORK"}],
-        "EMAIL": [{"VALUE": lead.email, "VALUE_TYPE": "WORK"}],
-        "SOURCE_ID": "WEB",
-        "SOURCE_DESCRIPTION": LEAD_SOURCE_LABELS.get(lead.source, LEAD_SOURCE_LABELS["booking_form"]),
-        "ADDRESS_COUNTRY": lead.country_name,
-        "ADDRESS_COUNTRY_CODE": lead.country_code,
-        "UF_CRM_1763654826992": band.label if band else "",
-        "COMMENTS": f"عدد موظفي المبيعات في الشركة: {lead.sales_employees}\n({BACKEND_TAG})",
-        "ORIGINATOR_ID": ORIGINATOR_ID,
-        "ORIGIN_ID": origin_id,
-    }
-    if last:
-        fields["LAST_NAME"] = last
-    if band and band.enum_id:
-        fields["UF_CRM_1762884821"] = band.enum_id
-    if lead.country_code in CRM_COUNTRY_ENUM:
-        fields["UF_CRM_1762887230142"] = CRM_COUNTRY_ENUM[lead.country_code]
-    if lead.website:
-        fields["WEB"] = [{"VALUE": lead.website, "VALUE_TYPE": "OTHER"}]
-    if assigned_user_id:
-        fields["ASSIGNED_BY_ID"] = assigned_user_id
-    attribution = lead.attribution
-    for key in ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"):
-        value = getattr(attribution, key)
-        if value:
-            fields[key.upper()] = value[:200]
+    comments = f"عدد موظفي المبيعات في الشركة: {lead.sales_employees}\n({BACKEND_TAG})"
+    position = None
+    extra: dict[str, Any] = {}
+    if codes.employees_band:
+        extra[codes.employees_band] = band.label if band else ""
+    if codes.employees_band_enum and band and band.enum_id:
+        extra[codes.employees_band_enum] = band.enum_id
+    if codes.country_enum and lead.country_code in CRM_COUNTRY_ENUM:
+        extra[codes.country_enum] = CRM_COUNTRY_ENUM[lead.country_code]
     if segment is not None:
         if segment.role:
-            fields["POST"] = dict(segment.brief()).get("المسمى", "")
-        fields["COMMENTS"] = (
-            f"عدد موظفي المبيعات في الشركة: {lead.sales_employees}\n\n{segment.brief_text()}\n({BACKEND_TAG})"
-        )
+            position = dict(segment.brief()).get("المسمى", "") or None
+        comments = f"عدد موظفي المبيعات في الشركة: {lead.sales_employees}\n\n{segment.brief_text()}\n({BACKEND_TAG})"
         values = segment.bitrix_values()
-        for key, uf in (segment_fields or {}).items():
-            if uf and values.get(key):
-                fields[uf] = values[key][:1000]
-    return fields
-
-
+        for key, code in codes.segment.items():
+            if code and values.get(key):
+                extra[code] = values[key][:1000]
+    attribution = lead.attribution
+    utm = {
+        key: value[:200]
+        for key in ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
+        if (value := getattr(attribution, key))
+    }
+    return LeadDraft(
+        title=lead.company,
+        first_name=first,
+        last_name=last or "",
+        company=lead.company,
+        position=position,
+        emails=(lead.email,),
+        phones=(lead.phone,),
+        website=lead.website or None,
+        country_code=lead.country_code,
+        country_name=lead.country_name,
+        comments=comments,
+        assignee_id=str(assigned_user_id) if assigned_user_id else None,
+        source_description=LEAD_SOURCE_LABELS.get(lead.source, LEAD_SOURCE_LABELS["booking_form"]),
+        origin_id=origin_id,
+        originator=ORIGINATOR_ID,
+        utm=utm,
+        extra=extra,
+    )
 
 
 def pick_assignee(user_ids: list[int], key: str) -> int | None:

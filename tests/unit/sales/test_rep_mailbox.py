@@ -8,6 +8,7 @@ from app.modules.integrations.infrastructure.bitrix.client import BitrixError
 from app.modules.sales.infrastructure.emails import SalesEmailContext
 from app.modules.sales.workflows import activities
 from app.modules.sales.workflows.activities import _RepMailboxUnavailable, _send_from_rep_mailbox, _Target
+from tests.unit.sales.crm_fakes import bitrix, crm_record, user as crm_user
 
 pytestmark = pytest.mark.anyio
 
@@ -47,7 +48,7 @@ class FakeCrm:
 
 def _target(entity="lead", record=None, assigned=14):
     return _Target(
-        entity=entity, bitrix_id=3386, record=record or {}, lead_row=None,
+        entity=entity, bitrix_id=3386, record=crm_record(entity, {"ID": "3386", **(record or {})}), lead_row=None,
         customer_email="sara@elite.sa", customer_phone=None, customer_name="سارة",
         company="النخبة", assigned_user_id=assigned,
     )
@@ -56,14 +57,14 @@ def _target(entity="lead", record=None, assigned=14):
 @pytest.fixture(autouse=True)
 def _rep(monkeypatch):
     async def user(user_id):
-        return {"NAME": "Ebrahim", "LAST_NAME": "A", "EMAIL": "ebrahim@emasteryacademy.com"} if user_id == 14 else {}
+        return crm_user("Ebrahim A", "ebrahim@emasteryacademy.com") if user_id == 14 else None
 
     monkeypatch.setattr(activities, "_user", user)
 
 
 async def test_lead_email_goes_out_from_the_rep_mailbox() -> None:
     crm = FakeCrm()
-    assert await _send_from_rep_mailbox(crm, CMD, _target(), SETTINGS, "lead_welcome", CTX) == 501
+    assert await _send_from_rep_mailbox(bitrix(crm), CMD, _target(), SETTINGS, "lead_welcome", CTX) == "501"
     sent = crm.sent[0]
     assert sent["message_from"] == "Ebrahim A <ebrahim@emasteryacademy.com>"
     assert sent["owner_type_id"] == 1 and sent["responsible_id"] == 14
@@ -73,29 +74,29 @@ async def test_lead_email_goes_out_from_the_rep_mailbox() -> None:
 
 async def test_already_sent_email_is_not_sent_again() -> None:
     crm = FakeCrm(existing=33)
-    assert await _send_from_rep_mailbox(crm, CMD, _target(), SETTINGS, "lead_welcome", CTX) == 33
+    assert await _send_from_rep_mailbox(bitrix(crm), CMD, _target(), SETTINGS, "lead_welcome", CTX) == "33"
     assert crm.sent == []
 
 
 async def test_error_after_bitrix_sent_it_does_not_fall_back() -> None:
     crm = FakeCrm(fail=BitrixError("crm.activity.add", "NETWORK", retryable=True), created_on_fail=True)
-    assert await _send_from_rep_mailbox(crm, CMD, _target(), SETTINGS, "lead_welcome", CTX) == 77
+    assert await _send_from_rep_mailbox(bitrix(crm), CMD, _target(), SETTINGS, "lead_welcome", CTX) == "77"
 
 
 async def test_bitrix_refusal_falls_back_to_central_sender() -> None:
     crm = FakeCrm(fail=BitrixError("crm.activity.add", "ERROR_CORE", "sender not allowed"))
     with pytest.raises(_RepMailboxUnavailable, match="ERROR_CORE"):
-        await _send_from_rep_mailbox(crm, CMD, _target(), SETTINGS, "lead_welcome", CTX)
+        await _send_from_rep_mailbox(bitrix(crm), CMD, _target(), SETTINGS, "lead_welcome", CTX)
 
 
 async def test_rep_without_email_falls_back() -> None:
     with pytest.raises(_RepMailboxUnavailable, match="no_rep_email"):
-        await _send_from_rep_mailbox(FakeCrm(), CMD, _target(assigned=99), SETTINGS, "lead_welcome", CTX)
+        await _send_from_rep_mailbox(bitrix(FakeCrm()), CMD, _target(assigned=99), SETTINGS, "lead_welcome", CTX)
 
 
 async def test_deal_uses_its_contact_or_falls_back() -> None:
     crm = FakeCrm()
-    await _send_from_rep_mailbox(crm, CMD, _target("deal", {"CONTACT_ID": "812"}), SETTINGS, "proposal_sent", CTX)
+    await _send_from_rep_mailbox(bitrix(crm), CMD, _target("deal", {"CONTACT_ID": "812"}), SETTINGS, "proposal_sent", CTX)
     assert crm.sent[0]["owner_type_id"] == 2 and crm.sent[0]["communication"]["ENTITY_ID"] == 812
     with pytest.raises(_RepMailboxUnavailable, match="deal_without_contact"):
-        await _send_from_rep_mailbox(FakeCrm(), CMD, _target("deal", {}), SETTINGS, "proposal_sent", CTX)
+        await _send_from_rep_mailbox(bitrix(FakeCrm()), CMD, _target("deal", {}), SETTINGS, "proposal_sent", CTX)

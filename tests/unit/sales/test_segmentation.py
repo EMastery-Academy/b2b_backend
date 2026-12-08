@@ -10,10 +10,11 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from tests.unit.sales.crm_fakes import crm_record, lead_fields, user as crm_user
 from app.core.config import get_settings
 from app.modules.sales.application.marketing import KnownVisitorService
 from app.modules.sales.domain.marketing import CONTACT_FIELDS, SALES_SIGNALS, MarketingEvent
-from app.modules.sales.domain.models import Attribution, BookingLead, build_lead_fields
+from app.modules.sales.domain.models import Attribution, BookingLead
 from app.modules.sales.domain.segmentation import (
     classify_channel,
     classify_pains,
@@ -204,14 +205,14 @@ def test_bitrix_lead_fields_carry_the_brief() -> None:
         employees_band="101-500", sales_employees=100, country_code="SA", country_name="Saudi Arabia",
         attribution=Attribution(utm_source="facebook"),
     )
-    fields = build_lead_fields(
+    fields = lead_fields(
         lead, origin_id="L1", assigned_user_id=14, segment=lead_segment(_row()),
         segment_fields={"heat": "UF_CRM_HEAT", "segment": "UF_CRM_SEG"},
     )
     assert fields["POST"] == "مدير عام"
     assert "ملخص التقسيم" in fields["COMMENTS"] and "باقة ريادة" in fields["COMMENTS"]
     assert fields["UF_CRM_HEAT"] == "hot" and fields["UF_CRM_SEG"] == "S01,S05"
-    plain = build_lead_fields(lead, origin_id="L1", assigned_user_id=14)
+    plain = lead_fields(lead, origin_id="L1", assigned_user_id=14)
     assert "POST" not in plain and "ملخص" not in plain["COMMENTS"]
 
 
@@ -274,7 +275,7 @@ def calls(monkeypatch):
         return "contact:77"
 
     async def fake_user(user_id):
-        return {"NAME": "Ebrahim"} if user_id else {}
+        return crm_user("Ebrahim") if user_id else None
 
     monkeypatch.setattr(activities, "crm_session", session)
     monkeypatch.setattr(activities, "CrmRepository", _Repo)
@@ -285,7 +286,7 @@ def calls(monkeypatch):
 
 def _target(record=None) -> activities._Target:
     return activities._Target(
-        entity="lead", bitrix_id=3472, record=record or {}, lead_row=_row(),
+        entity="lead", bitrix_id=3472, record=crm_record("lead", record or {}, _settings()), lead_row=_row(),
         customer_email="sara@elite.sa", customer_phone="0551234567", customer_name="سارة", company="النخبة",
         assigned_user_id=14,
     )

@@ -1,10 +1,10 @@
 from datetime import datetime, timezone
 
+from tests.unit.sales.crm_fakes import lead_fields
 from app.modules.sales.domain.models import (
     BookingLead,
     DealStage,
     LeadStage,
-    build_lead_fields,
     guess_semantic_key,
     pick_assignee,
     resolve_deal_stage,
@@ -39,7 +39,7 @@ def test_split_full_name_keeps_arabic_compound_first_names() -> None:
 
 
 def test_build_lead_fields_matches_landing_mapping_and_tags_origin() -> None:
-    fields = build_lead_fields(_lead(website="https://elite.sa"), origin_id="uuid-1", assigned_user_id=14)
+    fields = lead_fields(_lead(website="https://elite.sa"), origin_id="uuid-1", assigned_user_id=14)
     assert fields["TITLE"] == fields["COMPANY_TITLE"] == "شركة النخبة"
     assert fields["NAME"] == "عبد الله" and fields["LAST_NAME"] == "محمد الشهري"
     assert fields["UF_CRM_1762884821"] == "294"
@@ -51,7 +51,7 @@ def test_build_lead_fields_matches_landing_mapping_and_tags_origin() -> None:
 
 
 def test_small_band_has_no_enum_and_other_countries_no_country_enum() -> None:
-    fields = build_lead_fields(_lead(employees_band="1-10", country_code="EG"), origin_id="x", assigned_user_id=None)
+    fields = lead_fields(_lead(employees_band="1-10", country_code="EG"), origin_id="x", assigned_user_id=None)
     assert "UF_CRM_1762884821" not in fields
     assert "UF_CRM_1762887230142" not in fields
     assert "ASSIGNED_BY_ID" not in fields
@@ -103,5 +103,5 @@ def test_same_phone_matches_local_and_international_formats() -> None:
 
 
 def test_backend_tag_marks_created_leads() -> None:
-    fields = build_lead_fields(_lead(), origin_id="x", assigned_user_id=None)
+    fields = lead_fields(_lead(), origin_id="x", assigned_user_id=None)
     assert "from mastery backend" in fields["COMMENTS"]

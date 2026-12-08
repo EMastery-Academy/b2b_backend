@@ -20,14 +20,11 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.config import Settings, get_settings
 from app.modules.identity import AdminUser, require_permissions
 from app.modules.identity.domain.scopes import SALES_READ as ADMIN_MARKETING_READ, SALES_WRITE as ADMIN_MARKETING_WRITE
+from app.modules.integrations.infrastructure.bitrix.provider import BitrixCrmProvider
+from app.modules.integrations.infrastructure.registry import crm_provider_name, get_crm_provider
 from app.modules.sales.application.services import (
-    BitrixEventService,
+    CrmEventService,
     CrmRouter,
-    parse_bitrix_event,
-)
-from app.modules.integrations.infrastructure.bitrix.adapter import (
-    bitrix_simulated,
-    get_crm_adapter,
 )
 from app.modules.integrations.infrastructure.bitrix.client import BitrixError
 from app.modules.integrations.infrastructure.bitrix.simulator import (
@@ -68,12 +65,17 @@ class FieldsIn(BaseModel):
     fields: dict[str, Any]
 
 
+def _provider(settings: Settings) -> BitrixCrmProvider:
+    """The simulator-backed provider; this router plays the Bitrix portal, so it is Bitrix-shaped."""
+    if crm_provider_name(settings) != "simulator":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CRM simulator is off (CRM_PROVIDER)")
+    provider = get_crm_provider(settings)
+    assert isinstance(provider, BitrixCrmProvider) and isinstance(provider.dialect, SimulatedBitrixAdapter)
+    return provider
+
+
 def _sim(settings: Settings) -> SimulatedBitrixAdapter:
-    if not bitrix_simulated(settings):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bitrix simulator is off (CRM_BITRIX_MODE)")
-    adapter = get_crm_adapter(settings)
-    assert isinstance(adapter, SimulatedBitrixAdapter)
-    return adapter
+    return _provider(settings).dialect  # type: ignore[return-value]
 
 
 async def _emit(session: AsyncSession, settings: Settings, event: str, entity_id: int) -> str:
@@ -87,12 +89,15 @@ async def _emit(session: AsyncSession, settings: Settings, event: str, entity_id
             "auth[application_token]": settings.bitrix24_outbound_token or "simulated",
         }
     ).encode()
-    parsed = parse_bitrix_event(body, "application/x-www-form-urlencoded")
     if not settings.crm_enabled:
         return "disabled"
+    provider = _provider(settings)
+    events = provider.parse_webhook(body)
+    if not events:
+        return "ignored"
     repo = CrmRepository(session)
-    crm_router = CrmRouter(repo, _sim(settings), LazyCrmStarter(settings), settings)
-    return await BitrixEventService(repo, crm_router).receive(parsed)
+    crm_router = CrmRouter(repo, provider, LazyCrmStarter(settings), settings)
+    return await CrmEventService(repo, crm_router).receive(events[0])
 
 
 async def _lead_or_404(sim: SimulatedBitrixAdapter, lead_id: int) -> dict[str, Any]:

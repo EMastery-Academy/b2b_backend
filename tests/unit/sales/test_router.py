@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.unit.sales.crm_fakes import bitrix
 from app.modules.sales.application.services import CrmRouter
 
 pytestmark = pytest.mark.anyio
@@ -61,21 +62,21 @@ FALLBACK = {
 
 async def test_known_lead_is_signalled() -> None:
     starter = FakeStarter()
-    router = CrmRouter(FakeRepo(by_bitrix={5: {"lead_id": "L5"}}), FakeCrm(None), starter, SETTINGS)
+    router = CrmRouter(FakeRepo(by_bitrix={5: {"lead_id": "L5"}}), bitrix(FakeCrm(None)), starter, SETTINGS)
     assert await router.route("lead", 5, "ONCRMLEADUPDATE") == "signalled"
     assert starter.signalled == ["L5"]
 
 
 async def test_fallback_lead_is_adopted() -> None:
     repo, starter = FakeRepo(), FakeStarter()
-    assert await CrmRouter(repo, FakeCrm(FALLBACK), starter, SETTINGS).route("lead", 9, "ONCRMLEADADD") == "signalled"
+    assert await CrmRouter(repo, bitrix(FakeCrm(FALLBACK)), starter, SETTINGS).route("lead", 9, "ONCRMLEADADD") == "signalled"
     assert repo.adopted[0][1]["source"] == "fallback"
     assert starter.signalled == ["adopted-1"]
 
 
 async def test_fallback_twin_of_a_stored_lead_is_not_adopted() -> None:
     repo, crm, starter = FakeRepo(recent={"lead_id": "L1", "bitrix_lead_id": 3382}), FakeCrm(FALLBACK), FakeStarter()
-    assert await CrmRouter(repo, crm, starter, SETTINGS).route("lead", 3383, "ONCRMLEADADD") == "ignored"
+    assert await CrmRouter(repo, bitrix(crm), starter, SETTINGS).route("lead", 3383, "ONCRMLEADADD") == "ignored"
     assert repo.adopted == [] and starter.signalled == []
     assert crm.comments and "3382" in crm.comments[0][1]
 
@@ -83,14 +84,14 @@ async def test_fallback_twin_of_a_stored_lead_is_not_adopted() -> None:
 async def test_other_portal_leads_are_ignored() -> None:
     repo, starter = FakeRepo(), FakeStarter()
     record = {"SOURCE_DESCRIPTION": "Website chat", "EMAIL": []}
-    assert await CrmRouter(repo, FakeCrm(record), starter, SETTINGS).route("lead", 11, "ONCRMLEADADD") == "ignored"
+    assert await CrmRouter(repo, bitrix(FakeCrm(record)), starter, SETTINGS).route("lead", 11, "ONCRMLEADADD") == "ignored"
     assert repo.adopted == []
 
 
 async def test_adoption_can_be_switched_off() -> None:
     repo, starter = FakeRepo(), FakeStarter()
     off = SimpleNamespace(crm_deal_category_id=None, crm_adopt_bitrix_leads=False)
-    assert await CrmRouter(repo, FakeCrm(FALLBACK), starter, off).route("lead", 9, "ONCRMLEADADD") == "ignored"
+    assert await CrmRouter(repo, bitrix(FakeCrm(FALLBACK)), starter, off).route("lead", 9, "ONCRMLEADADD") == "ignored"
     assert repo.adopted == []
 
 
@@ -118,7 +119,7 @@ async def test_stage_sync_gives_sales_meanings_only_to_the_sales_pipeline() -> N
             self.rows[(row["entity_type"], row["bitrix_stage_id"])] = row["guessed_key"]
 
     repo = Repo()
-    await sync_stage_map(repo, Crm(), sales_category_id=0)
+    await sync_stage_map(repo, bitrix(Crm()), sales_category_id=0)
     assert repo.rows[("lead", "NEW")] == "new"
     assert repo.rows[("deal", "NEW")] == "new"
     assert repo.rows[("deal", "C2:NEW")] is None

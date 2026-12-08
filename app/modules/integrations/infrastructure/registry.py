@@ -25,6 +25,18 @@ def crm_provider_name(settings: Settings) -> str:
     return name
 
 
+def crm_ready(settings: Settings) -> bool:
+    """The selected CRM can be called (credentials present). False for the Frappe stub."""
+    name = crm_provider_name(settings)
+    if name == "simulator":
+        return settings.environment.lower() not in {"production", "prod"}
+    if name == "bitrix":
+        from app.modules.integrations.infrastructure.bitrix.adapter import bitrix_endpoints
+
+        return bool(bitrix_endpoints(settings))
+    return False
+
+
 def get_crm_provider(settings: Settings | None = None, *, dialect=None) -> CrmProvider:  # noqa: ANN001
     """``dialect`` overrides the raw Bitrix adapter (tests inject a ``SimulatedBitrixAdapter``)."""
     resolved = settings or get_settings()

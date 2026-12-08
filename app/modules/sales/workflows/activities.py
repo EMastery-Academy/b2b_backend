@@ -1,6 +1,7 @@
 """Temporal activities for the CRM journeys. They own every side effect.
 
-Each activity re-reads Bitrix (the source of truth for stages) and every side
+Each activity re-reads the CRM (the source of truth for stages, through the neutral
+``CrmProvider`` port: no vendor fields here) and every side
 effect goes through ``crm.workflow_steps``: a step that already succeeded for this
 workflow id is never repeated, so retries, replays and new runs of the same
 journey cannot send an email, a WhatsApp message or a task twice.
@@ -21,12 +22,12 @@ from temporalio.exceptions import ApplicationError
 from app.core.config import Settings, get_settings
 from app.modules.sales.domain.models import (
     LEAD_TERMINAL,
+    ORIGINATOR_ID,
     Attribution,
     BookingLead,
     DealStage,
     LeadStage,
-    build_lead_fields,
-    first_value,
+    build_lead_draft,
     pick_assignee,
     resolve_deal_stage,
     resolve_lead_stage,
@@ -61,10 +62,31 @@ from app.modules.integrations.infrastructure.activecampaign.client import (
     sync_b2b_contact,
 )
 from app.modules.integrations.infrastructure.activecampaign.client import parse_tags as parse_ac_tags
-from app.modules.integrations.infrastructure.bitrix.adapter import get_crm_adapter
-from app.modules.integrations.infrastructure.bitrix.client import (
-    BitrixError,
-    BitrixNotConfigured,
+from app.core.errors import IntegrationUnavailableError
+from app.modules.integrations.application.ports import CrmProvider
+from app.modules.integrations.domain.errors import CrmCapabilityUnavailable, CrmError, CrmNotConfigured
+from app.modules.integrations.domain.models import (
+    CrmRecord,
+    CrmUser,
+    CustomField,
+    EmailActivity,
+    EntityKind,
+    EntityRef,
+    RecordChanges,
+    TaskDraft,
+)
+from app.modules.integrations.infrastructure.registry import get_crm_provider
+from app.modules.sales.application.crm import (
+    custom_list,
+    custom_text,
+    custom_value,
+    deal_ref,
+    int_id,
+    is_truthy,
+    lead_field_codes,
+    lead_ref,
+    record_link,
+    ref,
 )
 from app.modules.sales.infrastructure.database import crm_session
 from app.modules.sales.infrastructure.emails import (
@@ -100,10 +122,10 @@ def _settings() -> Settings:
     return get_settings()
 
 
-def _crm():
+def _crm() -> CrmProvider:
     try:
-        return get_crm_adapter(_settings())
-    except BitrixNotConfigured as exc:
+        return get_crm_provider(_settings())
+    except (CrmNotConfigured, IntegrationUnavailableError) as exc:
         raise ApplicationError(str(exc), type="CrmNotConfigured", non_retryable=True) from None
 
 
@@ -135,11 +157,17 @@ def _test_recipient_allowed(settings: Settings, value: str | None) -> bool:
     return any(same_phone(item, value) for item in allowed if "@" not in item)
 
 
-def _crm_url(settings: Settings, entity: str, entity_id: int) -> str:
-    return f"https://{settings.bitrix24_domain}/crm/{entity}/details/{entity_id}/"
+def _crm_url(entity: str, entity_id: int | str) -> str:
+    return record_link(_crm(), ref(entity, entity_id))
 
 
-def _parse_bitrix_datetime(value: Any) -> datetime | None:
+def _parse_crm_datetime(value: Any) -> datetime | None:
+    """A CRM date-time (ISO, or the portal's dd.mm.yyyy) in UTC; naive values are Riyadh time."""
+    if isinstance(value, datetime):
+        parsed = value if value.tzinfo else value.replace(tzinfo=BusinessCalendar().tz)
+        return parsed.astimezone(timezone.utc)
+    if isinstance(value, (list, tuple)):
+        value = next((item for item in value if item), None)
     if not value or not isinstance(value, str):
         return None
     try:
@@ -164,18 +192,6 @@ def _iso_or_none(value: datetime | None) -> str | None:
 
 def _riyadh(value: datetime | None) -> str | None:
     return None if value is None else value.astimezone(BusinessCalendar().tz).strftime("%Y-%m-%d %H:%M")
-
-
-def _uf_text(record: dict[str, Any], field: str | None) -> str | None:
-    if not field:
-        return None
-    value = record.get(field)
-    if isinstance(value, list):
-        value = next((item for item in value if item), None)
-    if isinstance(value, dict):
-        value = value.get("VALUE") or value.get("value")
-    text = str(value).strip() if value not in (None, "", False) else ""
-    return text or None
 
 
 async def _stage_map(entity: str) -> dict[str, str]:
@@ -223,22 +239,13 @@ def _segment(settings: Settings, row: dict[str, Any] | None) -> LeadSegment | No
         return None
 
 
-def _segment_fields_map(settings: Settings) -> dict[str, str]:
-    try:
-        raw = json.loads(getattr(settings, "crm_lead_segment_fields", "") or "{}")
-    except ValueError:
-        logger.warning("crm_lead_segment_fields_invalid_json")
-        return {}
-    return {str(k): str(v) for k, v in raw.items() if str(v).upper().startswith("UF_CRM_")} if isinstance(raw, dict) else {}
-
-
 def _senior_ids(settings: Settings) -> list[int]:
     return [int(part) for part in re.split(r"[,\s]+", getattr(settings, "crm_senior_user_ids", "") or "") if part.strip().isdigit()]
 
 
 @activity.defn
 async def crm_load_lead(lead_id: str) -> dict:
-    """Make sure the lead exists in Bitrix (create it once), then return its snapshot."""
+    """Make sure the lead exists in the CRM (create it once), then return its snapshot."""
     settings = _settings()
     crm = _crm()
     async with crm_session() as session:
@@ -251,30 +258,34 @@ async def crm_load_lead(lead_id: str) -> dict:
         created = False
         if bitrix_id is None:
             # Idempotent across retries: a previous attempt may have created it already.
-            bitrix_id = await crm.find_lead_by_origin(lead_id)
+            found = await crm.find_by_origin(EntityKind.LEAD, lead_id, originator=ORIGINATOR_ID)
+            bitrix_id = int(found) if found else None
             if bitrix_id is None:
                 # S05: «ريادة» (100+) leads go to the senior advisors when CRM_SENIOR_USER_IDS is set.
                 pool = (_senior_ids(settings) if segment and segment.plan == "lead" else []) or _assignees(settings)
                 assignee = pick_assignee(pool, lead_id)
-                bitrix_id = await crm.add_lead(
-                    build_lead_fields(
-                        _booking_from_row(row),
-                        origin_id=lead_id,
-                        assigned_user_id=assignee,
-                        segment=segment,
-                        segment_fields=_segment_fields_map(settings),
+                bitrix_id = int(
+                    await crm.create_lead(
+                        build_lead_draft(
+                            _booking_from_row(row),
+                            origin_id=lead_id,
+                            assigned_user_id=assignee,
+                            segment=segment,
+                            codes=lead_field_codes(settings),
+                        )
                     )
                 )
                 created = True
                 if segment is not None:
                     try:  # A01 step 5: the rep sees the segment on the timeline right away
-                        await crm.add_comment(entity_type="lead", entity_id=int(bitrix_id), text=segment.brief_text())
-                    except BitrixError as exc:
+                        await crm.add_note(lead_ref(bitrix_id), segment.brief_text())
+                    except CrmError as exc:
                         logger.warning("crm_segment_comment_failed", extra={"error": str(exc)[:200]})
             await repo.update_lead(lead_id, bitrix_lead_id=bitrix_id)
-        record = await crm.get_lead(int(bitrix_id)) or {}
-        stage = resolve_lead_stage(record.get("STATUS_ID"), await repo.stage_map("lead"), record.get("STATUS_SEMANTIC_ID"))
-        assigned = int(record["ASSIGNED_BY_ID"]) if str(record.get("ASSIGNED_BY_ID") or "").isdigit() else None
+        record = await crm.get(lead_ref(bitrix_id))
+        status_id = record.status if record else None
+        stage = resolve_lead_stage(status_id, await repo.stage_map("lead"), record.stage_group if record else None)
+        assigned = int_id(record.assignee_id) if record else None
         await repo.update_lead(
             lead_id,
             status="running",
@@ -288,7 +299,7 @@ async def crm_load_lead(lead_id: str) -> dict:
             lead_id=lead_id,
             bitrix_entity_id=int(bitrix_id),
             stage=stage.value if stage else None,
-            bitrix_stage_id=record.get("STATUS_ID"),
+            bitrix_stage_id=status_id,
             current_step="loaded",
         )
     return {
@@ -296,9 +307,9 @@ async def crm_load_lead(lead_id: str) -> dict:
         "bitrix_lead_id": int(bitrix_id),
         "created": created,
         "stage": stage.value if stage else None,
-        "status_id": record.get("STATUS_ID"),
+        "status_id": status_id,
         "assigned_user_id": assigned,
-        "has_email": bool(first_value(record, "EMAIL") or row["email"]),
+        "has_email": bool((record.email if record else None) or row["email"]),
         **_journey_config(settings),
         **_segment_config(segment),
     }
@@ -329,40 +340,33 @@ def _journey_config(settings: Settings) -> dict[str, Any]:
 
 @activity.defn
 async def crm_sync_lead(lead_id: str) -> dict:
-    """Current stage from Bitrix; also refreshes the local projection."""
+    """Current stage from the CRM; also refreshes the local projection."""
     crm = _crm()
     async with crm_session() as session:
         repo = CrmRepository(session)
         row = await repo.get_lead(lead_id)
         if row is None or row["bitrix_lead_id"] is None:
             raise ApplicationError(f"CRM lead not linked: {lead_id}", type="CrmLeadNotFound", non_retryable=True)
-        record = await crm.get_lead(int(row["bitrix_lead_id"]))
+        record = await crm.get(lead_ref(row["bitrix_lead_id"]))
         if record is None:
-            # Deleted in Bitrix: treat as junk so the journey stops.
+            # Deleted in the CRM: treat as junk so the journey stops.
             stage: LeadStage | None = LeadStage.JUNK
         else:
-            stage = resolve_lead_stage(
-                record.get("STATUS_ID"), await repo.stage_map("lead"), record.get("STATUS_SEMANTIC_ID")
-            )
-        assigned = (record or {}).get("ASSIGNED_BY_ID")
+            stage = resolve_lead_stage(record.status, await repo.stage_map("lead"), record.stage_group)
+        status_id = record.status if record else None
         await repo.update_lead(
             lead_id,
             stage=stage.value if stage else None,
-            assigned_user_id=int(assigned) if str(assigned or "").isdigit() else None,
+            assigned_user_id=int_id(record.assignee_id) if record else None,
         )
         await repo.upsert_execution(
             lead_workflow_id(lead_id),
             kind="lead",
             stage=stage.value if stage else None,
-            bitrix_stage_id=(record or {}).get("STATUS_ID"),
+            bitrix_stage_id=status_id,
         )
     settings = _settings()
-    meeting_at = (
-        _parse_bitrix_datetime((record or {}).get(settings.crm_lead_meeting_field))
-        if settings.crm_lead_meeting_field
-        else None
-    )
-    status_id = (record or {}).get("STATUS_ID")
+    meeting_at = _parse_crm_datetime(custom_value(record, CustomField.MEETING_AT))
     return {
         "stage": stage.value if stage else None,
         "status_id": status_id,
@@ -373,17 +377,17 @@ async def crm_sync_lead(lead_id: str) -> dict:
 
 @activity.defn
 async def crm_lead_converted(lead_id: str) -> int | None:
-    """Link the deal Bitrix created on conversion and make sure its journey runs."""
+    """Link the deal the CRM created on conversion and make sure its journey runs."""
     crm = _crm()
     async with crm_session() as session:
         repo = CrmRepository(session)
         row = await repo.get_lead(lead_id)
         if row is None or row["bitrix_lead_id"] is None:
             return None
-        deals = await crm.deals_for_lead(int(row["bitrix_lead_id"]))
+        deals = await crm.deals_for_lead(str(row["bitrix_lead_id"]))
         if not deals:
             return None
-        deal_id = int(deals[0]["ID"])
+        deal_id = int(deals[0].ref.id)
         await repo.update_lead(lead_id, bitrix_deal_id=deal_id)
     starter = await get_crm_starter(_settings())
     await starter.signal_deal_journey(deal_id)
@@ -422,21 +426,21 @@ async def crm_mark_execution(workflow_id: str, kind: str, values: dict) -> None:
 async def crm_sync_deal(bitrix_deal_id: int) -> dict:
     settings = _settings()
     crm = _crm()
-    record = await crm.get_deal(int(bitrix_deal_id))
+    record = await crm.get(deal_ref(bitrix_deal_id))
     if record is None:
         return {"exists": False, "tracked": False, "stage": None}
-    category = int(record.get("CATEGORY_ID") or 0)
+    category = int(record.pipeline) if str(record.pipeline or "").isdigit() else 0
     async with crm_session() as session:
         repo = CrmRepository(session)
-        stage = resolve_deal_stage(record.get("STAGE_ID"), await repo.stage_map("deal"), record.get("STAGE_SEMANTIC_ID"))
+        stage = resolve_deal_stage(record.status, await repo.stage_map("deal"), record.stage_group)
         lead_row = None
-        if str(record.get("LEAD_ID") or "").isdigit():
-            lead_row = await repo.get_lead_by_bitrix(int(record["LEAD_ID"]))
+        if int_id(record.lead_id):
+            lead_row = await repo.get_lead_by_bitrix(int(record.lead_id))
             if lead_row is not None and lead_row["bitrix_deal_id"] is None:
                 await repo.update_lead(lead_row["lead_id"], bitrix_deal_id=int(bitrix_deal_id))
         if lead_row is None:
             lead_row = await repo.get_lead_by_deal(int(bitrix_deal_id))
-        # Bitrix is shared: follow the Sales Academy pipeline, or (with no pipeline
+        # The CRM is shared: follow the Sales Academy pipeline, or (with no pipeline
         # configured) only deals converted from our own leads.
         if settings.crm_deal_category_id is not None:
             tracked = category == settings.crm_deal_category_id
@@ -448,21 +452,21 @@ async def crm_sync_deal(bitrix_deal_id: int) -> dict:
                 kind="deal",
                 lead_id=str(lead_row["lead_id"]) if lead_row else None,
                 bitrix_entity_id=int(bitrix_deal_id),
-                bitrix_stage_id=record.get("STAGE_ID"),
+                bitrix_stage_id=record.status,
             )
-    meeting_at = _parse_bitrix_datetime(record.get(settings.crm_meeting_field)) if settings.crm_meeting_field else None
+    meeting_at = _parse_crm_datetime(custom_value(record, CustomField.DEAL_MEETING_AT))
     return {
         "exists": True,
         "tracked": tracked,
         "stage": stage.value if stage else None,
-        "stage_id": record.get("STAGE_ID"),
+        "stage_id": record.status,
         "meeting_at": meeting_at.isoformat() if meeting_at else None,
-        "proposal_url": _uf_text(record, settings.crm_proposal_url_field),
-        "loss_reason": _uf_text(record, settings.crm_loss_reason_field),
+        "proposal_url": custom_text(record, CustomField.PROPOSAL_URL),
+        "loss_reason": custom_text(record, CustomField.LOSS_REASON),
         "lead_id": str(lead_row["lead_id"]) if lead_row else None,
         "meeting_field": settings.crm_meeting_field,
         "loss_field": settings.crm_loss_reason_field,
-        "stage_moved_at": _iso_or_none(_parse_bitrix_datetime(record.get("MOVED_TIME") or record.get("DATE_CREATE"))),
+        "stage_moved_at": _iso_or_none(_parse_crm_datetime(record.stage_changed_at or record.created_at)),
         **_journey_config(settings),
     }
 
@@ -473,8 +477,8 @@ async def crm_sync_deal(bitrix_deal_id: int) -> dict:
 @dataclass
 class _Target:
     entity: str  # "lead" | "deal"
-    bitrix_id: int
-    record: dict[str, Any]
+    bitrix_id: int  # the CRM record id (column names kept from the B2C backend)
+    record: CrmRecord | None
     lead_row: dict[str, Any] | None
     customer_email: str | None
     customer_phone: str | None
@@ -489,25 +493,24 @@ async def _load_target(entity: str, bitrix_id: int, lead_id: str | None) -> _Tar
         repo = CrmRepository(session)
         lead_row = await repo.get_lead(lead_id) if lead_id else None
         if entity == "lead":
-            record = await crm.get_lead(bitrix_id) or {}
+            record = await crm.get(lead_ref(bitrix_id))
             if lead_row is None:
                 lead_row = await repo.get_lead_by_bitrix(bitrix_id)
-            email = first_value(record, "EMAIL") or (lead_row or {}).get("email")
-            phone = first_value(record, "PHONE") or (lead_row or {}).get("phone")
-            name = record.get("NAME") or (lead_row or {}).get("full_name") or ""
-            company = record.get("COMPANY_TITLE") or record.get("TITLE") or (lead_row or {}).get("company")
+            email = (record.email if record else None) or (lead_row or {}).get("email")
+            phone = (record.phone if record else None) or (lead_row or {}).get("phone")
+            name = (record.first_name if record else None) or (lead_row or {}).get("full_name") or ""
+            company = (record.company or record.title if record else None) or (lead_row or {}).get("company")
         else:
-            record = await crm.get_deal(bitrix_id) or {}
+            record = await crm.get(deal_ref(bitrix_id))
             if lead_row is None:
                 lead_row = await repo.get_lead_by_deal(bitrix_id)
             contact = None
-            if str(record.get("CONTACT_ID") or "").isdigit() and int(record["CONTACT_ID"]) > 0:
-                contact = await crm.get_contact(int(record["CONTACT_ID"]))
-            email = first_value(contact, "EMAIL") or (lead_row or {}).get("email")
-            phone = first_value(contact, "PHONE") or (lead_row or {}).get("phone")
-            name = (contact or {}).get("NAME") or (lead_row or {}).get("full_name") or ""
-            company = (lead_row or {}).get("company") or record.get("TITLE")
-    assigned = record.get("ASSIGNED_BY_ID")
+            if record is not None and int_id(record.contact_id):
+                contact = await crm.get(EntityRef(EntityKind.CONTACT, str(record.contact_id)))
+            email = (contact.email if contact else None) or (lead_row or {}).get("email")
+            phone = (contact.phone if contact else None) or (lead_row or {}).get("phone")
+            name = (contact.first_name if contact else None) or (lead_row or {}).get("full_name") or ""
+            company = (lead_row or {}).get("company") or (record.title if record else None)
     first_name = str(name).split()[0] if str(name).split() else "بك"
     return _Target(
         entity=entity,
@@ -518,34 +521,27 @@ async def _load_target(entity: str, bitrix_id: int, lead_id: str | None) -> _Tar
         customer_phone=phone,
         customer_name=first_name,
         company=company,
-        assigned_user_id=int(assigned) if str(assigned or "").isdigit() else None,
+        assigned_user_id=int_id(record.assignee_id) if record else None,
     )
 
 
-def _user_directory(settings: Settings) -> dict[str, dict[str, Any]]:
-    try:
-        raw = json.loads(settings.crm_users or "{}")
-    except ValueError:
-        return {}
-    return {str(k): v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
-
-
-async def _user(user_id: int | None) -> dict[str, Any]:
-    """Bitrix user; CRM_USERS when user.get is refused (the app proxy has no ``user`` scope)."""
+async def _user(user_id: int | None) -> CrmUser | None:
+    """A CRM user (the provider falls back to CRM_USERS when the endpoint cannot read users)."""
     if not user_id:
-        return {}
+        return None
     try:
-        found = await _crm().get_user(user_id)
-        if found:
-            return found
-    except BitrixError as exc:
+        return await _crm().get_user(str(user_id))
+    except CrmError as exc:
         logger.warning("crm_user_lookup_failed", extra={"user_id": user_id, "code": exc.code})
-    return dict(_user_directory(_settings()).get(str(user_id), {}))
+        return None
 
 
-def _user_name(user: dict[str, Any]) -> str | None:
-    name = " ".join(part for part in (user.get("NAME"), user.get("LAST_NAME")) if part).strip()
-    return name or None
+def _user_name(user: CrmUser | None) -> str | None:
+    return (user.name or "").strip() or None if user else None
+
+
+def _user_email(user: CrmUser | None) -> str | None:
+    return (user.email or "").strip() or None if user else None
 
 
 async def _email_context(target: _Target, settings: Settings, extra: dict[str, Any]) -> SalesEmailContext:
@@ -556,8 +552,8 @@ async def _email_context(target: _Target, settings: Settings, extra: dict[str, A
         recipient_name=target.customer_name,
         company=target.company,
         rep_name=_user_name(rep),
-        rep_email=rep.get("EMAIL") or None,
-        rep_phone=rep.get("WORK_PHONE") or rep.get("PERSONAL_MOBILE") or None,
+        rep_email=_user_email(rep),
+        rep_phone=(rep.phone if rep else None) or None,
         employees_band=row.get("employees_band"),
         sales_employees=row.get("sales_employees"),
         country=row.get("country_name") or row.get("country_code"),
@@ -572,10 +568,10 @@ async def _email_context(target: _Target, settings: Settings, extra: dict[str, A
         proposal_url=extra.get("proposal_url"),
         booking_url=_tracked(_booking_url(target, settings), "email", extra.get("template")),
         links={k: _tracked(v, "email", extra.get("template"), k) or v for k, v in _content_links(settings).items()},
-        crm_url=_crm_url(settings, target.entity, target.bitrix_id),
+        crm_url=_crm_url(target.entity, target.bitrix_id),
         source=row.get("source"),
         utm_campaign=row.get("utm_campaign"),
-        extra={**extra, "segment_rows": (seg.brief() if (seg := _segment(settings, row)) else []), "first_contact_hours": seg.first_contact_hours if seg and seg.heat else None, "contact_name": " ".join(filter(None, [target.record.get("NAME"), target.record.get("LAST_NAME")])) or row.get("full_name")},
+        extra={**extra, "segment_rows": (seg.brief() if (seg := _segment(settings, row)) else []), "first_contact_hours": seg.first_contact_hours if seg and seg.heat else None, "contact_name": (target.record.full_name if target.record else "") or row.get("full_name")},
         videos=video_links(settings),
         unsubscribe_url=_unsubscribe_url(settings, extra.get("template"), target.customer_email),
     )
@@ -617,12 +613,12 @@ def _riyadh_dt(meeting: str) -> datetime:
 def _partner_logo(target: "_Target", settings: Settings) -> str | None:
     if target.entity != "deal":
         return None
-    url = _uf_text(target.record, settings.crm_partner_logo_field)
+    url = custom_text(target.record, CustomField.PARTNER_LOGO)
     return url if url and url.startswith("https://") else None
 
 
 def _meeting_link(target: "_Target", settings: Settings) -> str | None:
-    link = _uf_text(target.record, settings.crm_meeting_link_field)
+    link = custom_text(target.record, CustomField.MEETING_LINK)
     return link if link and link.startswith(("http://", "https://")) else None
 
 
@@ -648,8 +644,8 @@ def _calendar_url(meeting: str | None, settings: Settings, link: str | None) -> 
 
 def _booking_url(target: "_Target", settings: Settings) -> str | None:
     """The lead's own booking link (e.g. "Personalized_link") when filled, else CRM_BOOKING_URL."""
-    if target.entity == "lead" and settings.crm_booking_link_field:
-        link = _uf_text(target.record, settings.crm_booking_link_field)
+    if target.entity == "lead":
+        link = custom_text(target.record, CustomField.BOOKING_LINK)
         if link and link.startswith(("http://", "https://")):
             return link
     return settings.crm_booking_url or None
@@ -662,10 +658,6 @@ def _content_links(settings: Settings) -> dict[str, str]:
         logger.warning("crm_content_links_invalid_json")
         return {}
     return {str(k): str(v) for k, v in raw.items() if str(v).startswith(("http://", "https://"))}
-
-
-def _binding(entity: str, bitrix_id: int) -> str:
-    return f"{'L' if entity == 'lead' else 'D'}_{bitrix_id}"
 
 
 async def _send_email(settings: Settings, to_email: str, key: str, ctx: SalesEmailContext) -> str:
@@ -681,60 +673,51 @@ async def _send_email(settings: Settings, to_email: str, key: str, ctx: SalesEma
 
 
 class _RepMailboxUnavailable(Exception):
-    """The email cannot go out from the rep's Bitrix mailbox; use the central sender."""
+    """The email cannot go out from the rep's CRM mailbox; use the central sender."""
 
 
 async def _send_from_rep_mailbox(
-    crm, cmd: dict[str, Any], target: "_Target", settings: Settings, key: str, ctx: SalesEmailContext
-) -> int:
-    """Send a customer email as a Bitrix CRM email from the responsible rep's mailbox.
+    crm: CrmProvider, cmd: dict[str, Any], target: "_Target", settings: Settings, key: str, ctx: SalesEmailContext
+) -> str:
+    """Send a customer email from the responsible rep's mailbox connected to the CRM, logged
+    on the record's timeline.
 
-    Idempotent: the activity carries ORIGIN_ID = hash(workflow, step); it is looked up before
-    sending and again after any error, so a timeout never produces a second email.
+    Idempotent: the email carries origin = hash(workflow, step); it is looked up before sending
+    and again after any error, so a timeout never produces a second email.
     """
     import hashlib
 
+    if not crm.capabilities.rep_mailbox_email:
+        raise _RepMailboxUnavailable("provider_has_no_rep_mailbox")
     rep = await _user(target.assigned_user_id)
-    rep_email = (rep.get("EMAIL") or "").strip()
+    rep_email = _user_email(rep) or ""
     if not target.assigned_user_id or not rep_email:
         raise _RepMailboxUnavailable("no_rep_email")
-    if target.entity == "lead":
-        owner_type_id, communication = 1, {
-            "VALUE": target.customer_email,
-            "ENTITY_ID": target.bitrix_id,
-            "ENTITY_TYPE_ID": 1,
-            "TYPE_ID": "EMAIL",
-        }
-    else:
-        contact_id = str(target.record.get("CONTACT_ID") or "")
-        if not contact_id.isdigit() or int(contact_id) <= 0:
-            raise _RepMailboxUnavailable("deal_without_contact")
-        owner_type_id, communication = 2, {
-            "VALUE": target.customer_email,
-            "ENTITY_ID": int(contact_id),
-            "ENTITY_TYPE_ID": 3,
-            "TYPE_ID": "EMAIL",
-        }
+    if target.entity == "deal" and not int_id(target.record.contact_id if target.record else None):
+        raise _RepMailboxUnavailable("deal_without_contact")
     origin = hashlib.sha1(f"{cmd['workflow_id']}|{cmd['step_key']}".encode()).hexdigest()
-    existing = await crm.find_activity_by_origin(origin)
+    existing = await crm.find_email_by_origin(origin)
     if existing:
         return existing
     email = build_sales_email(settings, key, to_email=target.customer_email, ctx=ctx)
     name = _user_name(rep) or rep_email
     try:
-        return await crm.send_email_activity(
-            owner_type_id=owner_type_id,
-            owner_id=target.bitrix_id,
-            communication=communication,
-            responsible_id=int(target.assigned_user_id),
-            message_from=f"{name} <{rep_email}>",
-            subject=email.subject,
-            html=email.html,
-            origin_id=origin,
+        return await crm.send_email(
+            EmailActivity(
+                ref=ref(target.entity, target.bitrix_id),
+                to_email=target.customer_email or "",
+                to_name=target.customer_name,
+                from_user_id=str(target.assigned_user_id),
+                from_address=f"{name} <{rep_email}>",
+                subject=email.subject,
+                html=email.html,
+                origin_id=origin,
+                contact_id=target.record.contact_id if target.record and target.entity == "deal" else None,
+            )
         )
-    except BitrixError as exc:
-        # Bitrix may have created (and sent) it before failing: never send a second copy.
-        existing = await crm.find_activity_by_origin(origin)
+    except CrmError as exc:
+        # The CRM may have created (and sent) it before failing: never send a second copy.
+        existing = await crm.find_email_by_origin(origin)
         if existing:
             return existing
         raise _RepMailboxUnavailable(f"{exc.code}: {str(exc)[:160]}") from None
@@ -756,7 +739,7 @@ def _missed_status_ids(settings: Settings) -> set[str]:
 def _whatsapp_key(params: dict[str, Any], target: "_Target", settings: Settings) -> str:
     key = str(params["template"])
     if key == "meeting_reschedule":
-        missed = str(target.record.get("STATUS_ID") or "") in _missed_status_ids(settings)
+        missed = str((target.record.status if target.record else None) or "") in _missed_status_ids(settings)
         return "meeting_missed" if missed else "meeting_postponed"
     if key == "meeting_confirmed" and params.get("moved"):
         return "meeting_moved"
@@ -766,8 +749,8 @@ def _whatsapp_key(params: dict[str, Any], target: "_Target", settings: Settings)
 def _meeting_from(target: "_Target", settings: Settings, params: dict[str, Any]) -> datetime | None:
     if params.get("meeting_at"):
         return datetime.fromisoformat(str(params["meeting_at"]))
-    field = settings.crm_lead_meeting_field if target.entity == "lead" else settings.crm_meeting_field
-    return _parse_bitrix_datetime(target.record.get(field)) if field else None
+    key = CustomField.MEETING_AT if target.entity == "lead" else CustomField.DEAL_MEETING_AT
+    return _parse_crm_datetime(custom_value(target.record, key))
 
 
 async def _whatsapp_values(target: "_Target", settings: Settings, params: dict[str, Any]) -> dict[str, str | None]:
@@ -791,7 +774,7 @@ async def _whatsapp_values(target: "_Target", settings: Settings, params: dict[s
     return values
 
 
-async def _send_whatsapp(crm, target: "_Target", settings: Settings, params: dict[str, Any]) -> str:
+async def _send_whatsapp(crm: CrmProvider, target: "_Target", settings: Settings, params: dict[str, Any]) -> str:
     """Send one approved template through the SendPulse API (no retry: never twice)."""
     if not settings.crm_whatsapp_enabled:
         raise _Skip("whatsapp_disabled")
@@ -858,29 +841,27 @@ async def _send_whatsapp(crm, target: "_Target", settings: Settings, params: dic
         # The message is out; failing here would mark the step failed and hide that.
         logger.exception("crm_whatsapp_watch_record_failed", extra={"entity": target.entity, "id": target.bitrix_id})
     try:
-        await crm.add_comment(
-            entity_type=target.entity,
-            entity_id=target.bitrix_id,
-            text=f"💬 أُرسلت رسالة واتساب «{entry.name}» ({key}) إلى {phone} عبر SendPulse.",
+        await crm.add_note(
+            ref(target.entity, target.bitrix_id),
+            f"💬 أُرسلت رسالة واتساب «{entry.name}» ({key}) إلى {phone} عبر SendPulse.",
         )
-    except BitrixError:
+    except CrmError:
         logger.warning("crm_whatsapp_comment_failed", extra={"entity": target.entity, "id": target.bitrix_id})
     return f"sendpulse:{message_id or contact_id or 'sent'}"
 
 
-async def _ask_for_meeting_link(crm, target: "_Target", settings: Settings, key: str) -> None:
+async def _ask_for_meeting_link(crm: CrmProvider, target: "_Target", settings: Settings, key: str) -> None:
     """A meeting WhatsApp could not go out because the lead/deal has no Meet link: tell the rep."""
     field = settings.crm_meeting_link_field or "(CRM_MEETING_LINK_FIELD غير مضبوط)"
     try:
-        await crm.add_comment(
-            entity_type=target.entity,
-            entity_id=target.bitrix_id,
-            text=(
+        await crm.add_note(
+            ref(target.entity, target.bitrix_id),
+            (
                 f"📌 لم تُرسل رسالة الواتساب «{key}» لأن رابط الاجتماع غير موجود. أضف رابط Google Meet في "
                 f"الحقل {field} لتصل الرسائل القادمة للعميل."
             ),
         )
-    except BitrixError:
+    except CrmError:
         logger.warning("crm_meeting_link_comment_failed", extra={"entity": target.entity, "id": target.bitrix_id})
 
 
@@ -909,9 +890,6 @@ async def _subscribe_nurture(target: "_Target", settings: Settings) -> str:
         raise _Skip("no_sendpulse_contact_or_list")
     return ",".join(done)
 
-
-
-TASK_SCOPE_ERRORS = frozenset({"insufficient_scope", "ACCESS_DENIED", "ERROR_METHOD_NOT_FOUND", "METHOD_NOT_FOUND"})
 
 
 class _Skip(Exception):
@@ -955,9 +933,9 @@ def _nurture3_content(settings: Settings) -> dict[str, Any] | None:
     return content if isinstance(content, dict) and content.get("subject") and content.get("lines") else None
 
 
-async def _apply_tag(crm, cmd: dict[str, Any], target: "_Target", settings: Settings, params: dict[str, Any]) -> str:
+async def _apply_tag(crm: CrmProvider, cmd: dict[str, Any], target: "_Target", settings: Settings, params: dict[str, Any]) -> str:
     """SA-* tag: backend DB (always; also the once-per-customer guard), then the SendPulse contact
-    and the Bitrix tags field. ``already_tagged`` (skipped) tells the journey the milestone was
+    and the CRM tags field. ``already_tagged`` (skipped) tells the journey the milestone was
     already handled, e.g. by the other journey."""
     tag = str(params["tag"])
     lead_row = target.lead_row or {}
@@ -1000,19 +978,14 @@ async def _apply_tag(crm, cmd: dict[str, Any], target: "_Target", settings: Sett
             done.append("activecampaign")
     if await _marketing_hook(settings, target, tag, cmd):
         done.append("automations")
-    field = settings.crm_tags_field
-    if field:
-        current = target.record.get(field)
-        values = [str(v) for v in current] if isinstance(current, list) else [v for v in str(current or "").split(",") if v]
+    if settings.crm_tags_field:  # the CRM tags field is configured on this portal
+        values = custom_list(target.record, CustomField.TAGS)
         if tag not in values:
             values.append(tag)
             try:
-                if target.entity == "lead":
-                    await crm.update_lead(target.bitrix_id, {field: values})
-                else:
-                    await crm.update_deal(target.bitrix_id, {field: values})
-                done.append("bitrix")
-            except BitrixError as exc:
+                await crm.update(ref(target.entity, target.bitrix_id), RecordChanges(custom={CustomField.TAGS.value: values}))
+                done.append(crm.name)
+            except CrmError as exc:
                 logger.warning("crm_tag_bitrix_failed", extra={"tag": tag, "error": str(exc)[:200]})
     return ",".join(done)
 
@@ -1053,16 +1026,15 @@ FORM_TAG = {"booking_form": "booking", "direct_form": "direct", "fallback": "boo
 
 def _meeting_text(target: "_Target", settings: Settings) -> str | None:
     """The booked meeting (Riyadh time) for the B2B_MEETING_AT field; None when unknown."""
-    name = "crm_lead_meeting_field" if target.entity == "lead" else "crm_meeting_field"
-    field = getattr(settings, name, None)
-    meeting = _parse_bitrix_datetime(target.record.get(field)) if field else None
+    key = CustomField.MEETING_AT if target.entity == "lead" else CustomField.DEAL_MEETING_AT
+    meeting = _parse_crm_datetime(custom_value(target.record, key))
     return _riyadh(meeting) if meeting else None
 
 
 async def _sync_invitee(settings: Settings, target: "_Target", segment: LeadSegment, event: MarketingEvent) -> None:
     """A05 / S10: the decision maker the lead invited gets their own ActiveCampaign contact (tag
     invite:dm), named after the inviter, so an AC automation can send one personal invitation.
-    No Bitrix lead and no sales journey for them. Best effort."""
+    No CRM lead and no sales journey for them. Best effort."""
     email = segment.invite_email
     if not email or not _test_recipient_allowed(settings, email):
         return
@@ -1099,9 +1071,12 @@ async def _sync_activecampaign(
     segment: LeadSegment | None = None,
 ) -> bool:
     lead_row = target.lead_row or {}
-    deal_value = target.record.get("OPPORTUNITY") if target.entity == "deal" else None
+    record = target.record
+    deal_value = (
+        str(record.amount) if target.entity == "deal" and record is not None and record.amount is not None else None
+    )
     loss_reason = (
-        _uf_text(target.record, settings.crm_loss_reason_field)
+        custom_text(record, CustomField.LOSS_REASON)
         if event == MarketingEvent.DEAL_LOST and target.entity == "deal"
         else None
     )
@@ -1126,7 +1101,7 @@ async def _sync_activecampaign(
         )
         if segment is not None:
             fields = {**segment.fields(), **fields}
-            # Leads born in Bitrix carry no first-touch channel of their own: keep the form's.
+            # Leads born in the CRM carry no first-touch channel of their own: keep the form's.
             if lead_row.get("source") == "bitrix" and not segment.utm:
                 fields.pop("B2B_CHANNEL", None)
         data = event_data(
@@ -1135,7 +1110,7 @@ async def _sync_activecampaign(
             deal_id=target.bitrix_id if target.entity == "deal" else lead_row.get("bitrix_deal_id"),
             lead_id=target.bitrix_id if target.entity == "lead" else lead_row.get("bitrix_lead_id"),
             value=fields.get("B2B_DEAL_VALUE"),
-            currency=target.record.get("CURRENCY_ID") if deal_value else None,
+            currency=(record.currency if record else None) if deal_value else None,
             owner=owner,
             reason=loss_reason,
             segment=",".join(segment.segments) if segment else None,
@@ -1225,8 +1200,9 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         raise _Skip("activecampaign_owns_marketing")
     crm = _crm()
 
+    subject = ref(entity, bitrix_id)
     if action == "comment":
-        return str(await crm.add_comment(entity_type=entity, entity_id=bitrix_id, text=params["text"]))
+        return str(await crm.add_note(subject, params["text"]))
 
     if action == "set_lead_stage":
         target_stage = LeadStage(params["stage"])
@@ -1235,31 +1211,38 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         status_id = status_id or DEFAULT_STATUS_FOR.get(target_stage)
         if not status_id:
             raise _Skip(f"no_status_for_{target_stage.value}")
-        current = await crm.get_lead(bitrix_id) or {}
-        current_stage = resolve_lead_stage(current.get("STATUS_ID"), mapping, current.get("STATUS_SEMANTIC_ID"))
+        current = await crm.get(subject)
+        current_stage = resolve_lead_stage(
+            current.status if current else None, mapping, current.stage_group if current else None
+        )
         # Never move a lead the rep has already advanced.
         if current_stage not in (None, LeadStage.NEW):
             raise _Skip(f"already_{current_stage.value}")
-        await crm.update_lead(bitrix_id, {"STATUS_ID": status_id})
+        await crm.update(subject, RecordChanges(status=status_id))
         return status_id
 
     target = await _load_target(entity, bitrix_id, cmd.get("lead_id"))
 
     if action == "duplicate_check":
+        if not crm.capabilities.duplicate_search:
+            raise _Skip("provider_has_no_duplicate_search")
         found = await crm.find_duplicates(
-            emails=[target.customer_email or ""], phones=[target.customer_phone or ""]
+            emails=[e for e in [target.customer_email] if e], phones=[p for p in [target.customer_phone] if p]
         )
-        others = {kind: [i for i in ids if not (kind == "LEAD" and i == bitrix_id)] for kind, ids in found.items()}
+        others = {
+            kind: [i for i in ids if not (kind == EntityKind.LEAD and entity == "lead" and i == str(bitrix_id))]
+            for kind, ids in found.items()
+        }
         others = {kind: ids for kind, ids in others.items() if ids}
         if not others:
             raise _Skip("no_duplicates")
         links = [
-            f"{kind.title()} #{item}: {_crm_url(settings, kind.lower(), item)}"
+            f"{kind.value.title()} #{item}: {record_link(crm, EntityRef(kind, item))}"
             for kind, ids in others.items()
             for item in ids[:5]
         ]
         text = "⚠️ سجلات مطابقة بالبريد أو الهاتف (Possible duplicates):\n" + "\n".join(links)
-        await crm.add_comment(entity_type=entity, entity_id=bitrix_id, text=text)
+        await crm.add_note(subject, text)
         if (
             settings.activecampaign_b2b_enabled
             and target.customer_email
@@ -1270,7 +1253,7 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
             except (ActiveCampaignError, ActiveCampaignNotConfigured) as exc:
                 logger.warning("crm_duplicate_flag_failed", extra={"error": str(exc)[:200]})
         await _marketing_tags(settings, target.customer_email, ["flag:duplicate"])
-        return ",".join(f"{k}:{len(v)}" for k, v in others.items())
+        return ",".join(f"{k.value.upper()}:{len(v)}" for k, v in others.items())
 
     if action == "tag":
         return await _apply_tag(crm, cmd, target, settings, params)
@@ -1302,24 +1285,23 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         fallback_reason = None
         if provider == "sendpulse":
             try:
-                ref = await _send_via_sendpulse(settings, target.customer_email, params["template"], ctx)
+                sent = await _send_via_sendpulse(settings, target.customer_email, params["template"], ctx)
             except _ProviderUnavailable as exc:
                 fallback_reason = str(exc)
                 logger.warning("crm_sendpulse_email_fallback", extra={"entity": entity, "reason": fallback_reason})
             else:
                 try:
-                    await crm.add_comment(
-                        entity_type=entity,
-                        entity_id=bitrix_id,
-                        text=f"✉️ أُرسل البريد «{params['template']}» إلى {target.customer_email} عبر SendPulse ({ref}).",
+                    await crm.add_note(
+                        subject,
+                        f"✉️ أُرسل البريد «{params['template']}» إلى {target.customer_email} عبر SendPulse ({sent}).",
                     )
-                except BitrixError:
+                except CrmError:
                     logger.warning("crm_email_comment_failed", extra={"entity": entity, "id": bitrix_id})
-                return ref
+                return sent
         if settings.crm_email_via_bitrix and provider == "bitrix":
             try:
                 activity_id = await _send_from_rep_mailbox(crm, cmd, target, settings, params["template"], ctx)
-                return f"bitrix-activity:{activity_id}"
+                return f"{crm.name}-activity:{activity_id}"
             except _RepMailboxUnavailable as exc:
                 fallback_reason = str(exc)
                 logger.warning(
@@ -1329,19 +1311,17 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         message_id = await _send_email(settings, target.customer_email, params["template"], ctx)
         note = f" — primary sender unavailable: {fallback_reason}" if fallback_reason else ""
         try:
-            await crm.add_comment(
-                entity_type=entity,
-                entity_id=bitrix_id,
-                text=f"✉️ أُرسل البريد «{params['template']}» إلى {target.customer_email} من العنوان المركزي (Resend {message_id}){note}",
+            await crm.add_note(
+                subject,
+                f"✉️ أُرسل البريد «{params['template']}» إلى {target.customer_email} من العنوان المركزي (Resend {message_id}){note}",
             )
-        except BitrixError:
+        except CrmError:
             logger.warning("crm_email_comment_failed", extra={"entity": entity, "id": bitrix_id})
         return f"resend:{message_id}" + (" (fallback)" if fallback_reason else "")
 
     if action == "internal_email":
         user_id = settings.crm_manager_user_id if params.get("to") == "manager" else target.assigned_user_id
-        user = await _user(user_id)
-        to_email = user.get("EMAIL")
+        to_email = _user_email(await _user(user_id))
         if not to_email:
             raise _Skip("no_internal_recipient")
         ctx = await _email_context(target, settings, params)
@@ -1360,27 +1340,25 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
             raise _Skip("no_responsible_user")
         title = params["title"].format(company=target.company or "—")
         description = (params.get("description") or "").format(company=target.company or "—")
-        try:
-            task_id = await crm.add_task(
-                title=title,
-                description=description + f"\n\n{_crm_url(settings, entity, bitrix_id)}",
-                responsible_id=int(responsible),
-                deadline_iso=params["deadline"],
-                bindings=[_binding(entity, bitrix_id)],
-            )
-            return str(task_id)
-        except BitrixError as exc:
-            if exc.code not in TASK_SCOPE_ERRORS:
-                raise
-        # No task scope on the reachable endpoint (the app proxy is crm-only): leave the to-do on
-        # the CRM timeline instead, where the responsible rep sees it.
+        if crm.capabilities.tasks:
+            try:
+                task_id = await crm.add_task(
+                    TaskDraft(
+                        title=title,
+                        description=description + f"\n\n{record_link(crm, subject)}",
+                        assignee_id=str(responsible),
+                        deadline=datetime.fromisoformat(params["deadline"]),
+                        links=(subject,),
+                    )
+                )
+                return str(task_id)
+            except CrmCapabilityUnavailable:
+                pass
+        # No tasks on the reachable endpoint (e.g. a crm-only app proxy): leave the to-do on the
+        # CRM timeline instead, where the responsible rep sees it.
         rep = _user_name(await _user(int(responsible))) or f"#{responsible}"
         deadline = _riyadh(datetime.fromisoformat(params["deadline"])) if params.get("deadline") else "—"
-        comment_id = await crm.add_comment(
-            entity_type=entity,
-            entity_id=bitrix_id,
-            text=f"📌 مهمة لـ {rep} (حتى {deadline}): {title}\n{description}",
-        )
+        comment_id = await crm.add_note(subject, f"📌 مهمة لـ {rep} (حتى {deadline}): {title}\n{description}")
         return f"comment:{comment_id} (task scope unavailable)"
 
     raise ApplicationError(f"Unknown CRM action: {action}", type="CrmUnknownAction", non_retryable=True)
@@ -1405,7 +1383,7 @@ async def crm_step(cmd: dict) -> dict:
         async with crm_session() as session:
             await CrmRepository(session).finish_step(workflow_id, step_key, status="skipped", detail=str(skip))
         return {"status": "skipped", "ref": None, "detail": str(skip)}
-    except BitrixNotConfigured as exc:
+    except CrmNotConfigured as exc:
         raise ApplicationError(str(exc), type="CrmNotConfigured", non_retryable=True) from None
     except Exception as exc:
         async with crm_session() as session:
@@ -1452,17 +1430,11 @@ def _ksa_day(value: datetime) -> Any:
     return value.astimezone(BusinessCalendar().tz).date()
 
 
-def _truthy(value: Any) -> bool:
-    if isinstance(value, list):
-        value = next((v for v in value if v not in (None, "")), None)
-    return str(value or "").strip().upper() in {"Y", "1", "TRUE", "YES"}
-
-
 ALLOWED_NOBOOKING_STAGES = frozenset({LeadStage.NEW, LeadStage.CONTACT_ATTEMPT})
 QUOTE_DONE = frozenset({DealStage.NEGOTIATION, DealStage.WON, DealStage.LOST})
 
 
-async def _gate_reason(cmd: dict[str, Any], settings: Settings, crm, now: datetime) -> tuple[str | None, str | None]:
+async def _gate_reason(cmd: dict[str, Any], settings: Settings, crm: CrmProvider, now: datetime) -> tuple[str | None, str | None]:
     """(stop reason, phone) for one sequence row; None = go on. ``nurture`` gets the generic checks only."""
     sequence = str(cmd["sequence"])
     started = datetime.fromisoformat(cmd["started_at"])
@@ -1475,21 +1447,21 @@ async def _gate_reason(cmd: dict[str, Any], settings: Settings, crm, now: dateti
     bitrix_lead_id = cmd.get("bitrix_lead_id") or (lead_row or {}).get("bitrix_lead_id")
     deal_id = cmd.get("deal_id") or (lead_row or {}).get("bitrix_deal_id")
 
-    lead = await crm.get_lead(int(bitrix_lead_id)) if bitrix_lead_id else None
-    deal = await crm.get_deal(int(deal_id)) if deal_id else None
+    lead = await crm.get(lead_ref(bitrix_lead_id)) if bitrix_lead_id else None
+    deal = await crm.get(deal_ref(deal_id)) if deal_id else None
     if bitrix_lead_id and lead is None and not deal:
         return "lead_deleted", None
 
-    email = first_value(lead, "EMAIL") or (lead_row or {}).get("email")
-    phone = first_value(lead, "PHONE") or (lead_row or {}).get("phone")
-    if deal and not (email and phone) and str(deal.get("CONTACT_ID") or "").isdigit() and int(deal["CONTACT_ID"]) > 0:
-        contact = await crm.get_contact(int(deal["CONTACT_ID"]))
-        email = email or first_value(contact, "EMAIL")
-        phone = phone or first_value(contact, "PHONE")
+    email = (lead.email if lead else None) or (lead_row or {}).get("email")
+    phone = (lead.phone if lead else None) or (lead_row or {}).get("phone")
+    if deal and not (email and phone) and int_id(deal.contact_id):
+        contact = await crm.get(EntityRef(EntityKind.CONTACT, str(deal.contact_id)))
+        email = email or (contact.email if contact else None)
+        phone = phone or (contact.phone if contact else None)
 
     if await _unsubscribed(email):
         return "unsubscribed", phone
-    if settings.crm_replied_field and any(_truthy((r or {}).get(settings.crm_replied_field)) for r in (lead, deal)):
+    if any(is_truthy(custom_value(r, CustomField.REPLIED)) for r in (lead, deal) if r is not None):
         return "replied_marked", phone
     normalized = normalize_phone(phone)
     if normalized:
@@ -1501,9 +1473,9 @@ async def _gate_reason(cmd: dict[str, Any], settings: Settings, crm, now: dateti
             if inbound >= started:
                 return "replied_whatsapp", phone
 
-    lead_stage = resolve_lead_stage(lead.get("STATUS_ID"), lead_map, lead.get("STATUS_SEMANTIC_ID")) if lead else None
-    deal_stage = resolve_deal_stage(deal.get("STAGE_ID"), deal_map, deal.get("STAGE_SEMANTIC_ID")) if deal else None
-    meeting = _parse_bitrix_datetime(lead.get(settings.crm_lead_meeting_field)) if lead and settings.crm_lead_meeting_field else None
+    lead_stage = resolve_lead_stage(lead.status, lead_map, lead.stage_group) if lead else None
+    deal_stage = resolve_deal_stage(deal.status, deal_map, deal.stage_group) if deal else None
+    meeting = _parse_crm_datetime(custom_value(lead, CustomField.MEETING_AT))
 
     if sequence == Sequence.NO_BOOKING:
         if meeting is not None:
@@ -1512,11 +1484,11 @@ async def _gate_reason(cmd: dict[str, Any], settings: Settings, crm, now: dateti
             return "converted", phone
         # The rep's first calls (New ↔ Call attempts) do not end the sequence; any other move does.
         if lead_stage not in ALLOWED_NOBOOKING_STAGES:
-            return f"stage:{lead_stage.value if lead_stage else lead.get('STATUS_ID') if lead else 'none'}", phone
+            return f"stage:{lead_stage.value if lead_stage else lead.status if lead else 'none'}", phone
     elif sequence == Sequence.NOSHOW:
         if lead_stage in (LeadStage.CONVERTED, LeadStage.ATTENDED, LeadStage.JUNK, LeadStage.NURTURE):
             return f"stage:{lead_stage.value}", phone
-        missed = str((lead or {}).get("STATUS_ID") or "") in _missed_status_ids(settings)
+        missed = str((lead.status if lead else None) or "") in _missed_status_ids(settings)
         missed_meeting = datetime.fromisoformat(cmd["ref_meeting"]) if cmd.get("ref_meeting") else None
         if meeting is not None and meeting > now and meeting.replace(second=0, microsecond=0) != missed_meeting:
             return "rebooked", phone
@@ -1531,7 +1503,7 @@ async def _gate_reason(cmd: dict[str, Any], settings: Settings, crm, now: dateti
         if deal is None:
             return "deal_deleted", phone
         if deal_stage != DealStage.PROPOSAL:
-            return f"deal:{deal_stage.value if deal_stage else deal.get('STAGE_ID')}", phone
+            return f"deal:{deal_stage.value if deal_stage else deal.status}", phone
     return None, phone
 
 
@@ -1736,7 +1708,7 @@ async def _marketing_comment(settings: Settings, lead_row: dict[str, Any] | None
     if not bitrix_id:
         return
     try:
-        await _crm().add_comment(entity_type=entity, entity_id=int(bitrix_id), text=text)
+        await _crm().add_note(ref(entity, int(bitrix_id)), text)
     except Exception as exc:  # noqa: BLE001
         logger.warning("crm_marketing_comment_failed", extra={"error": str(exc)[:200]})
 
@@ -1760,7 +1732,7 @@ async def _marketing_signal(settings: Settings, params: dict[str, Any]) -> str:
 
 
 async def _lead_closed(lead_row: dict[str, Any] | None, automation: str) -> str | None:
-    """Bitrix says the lead is junk / the deal is lost (no SA tag for those): stop the automation."""
+    """The CRM says the lead is junk / the deal is lost (no SA tag for those): stop the automation."""
     if not lead_row:
         return None
     crm = _crm()
@@ -1769,18 +1741,18 @@ async def _lead_closed(lead_row: dict[str, Any] | None, automation: str) -> str 
         lead_map = await repo.stage_map("lead")
         deal_map = await repo.stage_map("deal")
     if lead_row.get("bitrix_deal_id"):
-        deal = await crm.get_deal(int(lead_row["bitrix_deal_id"]))
-        stage = resolve_deal_stage(deal.get("STAGE_ID"), deal_map, deal.get("STAGE_SEMANTIC_ID")) if deal else None
+        deal = await crm.get(deal_ref(lead_row["bitrix_deal_id"]))
+        stage = resolve_deal_stage(deal.status, deal_map, deal.stage_group) if deal else None
         if deal is None:
             return "deal_deleted"
         if stage == DealStage.LOST:
             return "deal:lost"
         return None
     if lead_row.get("bitrix_lead_id"):
-        lead = await crm.get_lead(int(lead_row["bitrix_lead_id"]))
+        lead = await crm.get(lead_ref(lead_row["bitrix_lead_id"]))
         if lead is None:
             return "lead_deleted"
-        stage = resolve_lead_stage(lead.get("STATUS_ID"), lead_map, lead.get("STATUS_SEMANTIC_ID"))
+        stage = resolve_lead_stage(lead.status, lead_map, lead.stage_group)
         if stage == LeadStage.JUNK:
             return "stage:junk"
     return None
@@ -1818,7 +1790,7 @@ async def crm_marketing_gate(cmd: dict) -> dict:
     if reason is None and automation.lead_only and settings.crm_enabled:
         try:
             reason = await _lead_closed(lead_row, automation.key)
-        except BitrixNotConfigured:
+        except (CrmNotConfigured, ApplicationError):
             reason = None
     if reason:
         logger.info("crm_marketing_stopped", extra={"automation": automation.key, "row": cmd.get("row"), "reason": reason})

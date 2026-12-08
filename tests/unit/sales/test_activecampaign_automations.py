@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from tests.unit.sales.crm_fakes import crm_record, user as crm_user
 from app.core.config import get_settings
 from app.modules.sales.application.forms import FormNotifier
 from app.modules.sales.application.marketing import SalesSignalService, contact_email
@@ -222,7 +223,8 @@ class _Repo:
 
 def _target(entity="lead", record=None, **lead_row) -> activities._Target:
     return activities._Target(
-        entity=entity, bitrix_id=1152 if entity == "deal" else 3472, record=record or {},
+        entity=entity, bitrix_id=1152 if entity == "deal" else 3472,
+        record=crm_record(entity, record or {}, _journey_settings()),
         lead_row={"lead_id": "L1", "company": "النخبة", "source": "booking_form", **lead_row},
         customer_email="sara@elite.sa", customer_phone="0551234567", customer_name="سارة", company="النخبة",
         assigned_user_id=14,
@@ -252,7 +254,7 @@ def journey(monkeypatch):
         return "contact:77"
 
     async def fake_user(user_id):
-        return {"NAME": "Ebrahim", "LAST_NAME": ""} if user_id else {}
+        return crm_user("Ebrahim") if user_id else None
 
     monkeypatch.setattr(activities, "crm_session", session)
     monkeypatch.setattr(activities, "CrmRepository", _Repo)
@@ -400,7 +402,7 @@ def webhook_app(monkeypatch):
         received.append((signal, email))
 
     monkeypatch.setattr(crm_router, "_handle_sales_signal", fake_handle)
-    monkeypatch.setattr(crm_router, "bitrix_ready", lambda settings: True)
+    monkeypatch.setattr(crm_router, "crm_ready", lambda settings: True)
     settings = SimpleNamespace(
         activecampaign_b2b_webhook_token="t" * 32, crm_enabled=True, crm_webhook_max_payload_bytes=65536
     )

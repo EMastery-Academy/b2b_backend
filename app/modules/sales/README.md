@@ -265,7 +265,7 @@ that still works. It has two parts:
 - A TEST submission on the browser endpoint was stored, notified, and created **lead 3412** through the proxy. Lead 3412 has source "ابدأ تدريب فريقك خلال 48 ساعة (form: team-training-48h)", is assigned to 16, and has POST and employee count set.
 - The page's fallback order was verified in Chromium with mocked endpoints.
 
-**Status:** `GET /api/v1/admin/crm/bitrix/status` shows which endpoint answers, each endpoint's last error, and its cooldown.
+**Status:** `GET /api/v1/admin/crm/provider/status` (alias `/bitrix/status`) shows the active provider, a probe, and which endpoint answers, each endpoint's last error, and its cooldown.
 
 ---
 
@@ -337,7 +337,7 @@ Lifecycle events. Each one reaches AC as the tag `evt:<event>` **and** the custo
   (B2B-05 / ENG-02). The backend finds our lead by `contact[email]` and gives its rep a Bitrix
   task (comment when the endpoint has no task scope) on the deal, else the lead. At most one per
   signal, lead and day (`crm.inbound_events`, source `activecampaign`; the Bitrix retry loop
-  only replays `source = bitrix24`). Non-Sales-Academy contacts are ignored.
+  only replays CRM events, `source <> activecampaign`). Non-Sales-Academy contacts are ignored.
 
 
 ## 0f. Segmentation (2026-12-06)
@@ -465,7 +465,7 @@ flowchart LR
     LJ -->|Resend| EM[Email]
     LJ -->|SendPulse API| WA[WhatsApp templates]
     WA -. replies polled .-> LJ
-    BX -->|outbound webhook| WH[POST /api/v1/crm/webhooks/bitrix24]
+    BX -->|outbound webhook| WH[POST /api/v1/crm/webhooks/crm]
     FB -.-> BX
     WH -->|signal| LJ
     WH -->|signal| DJ[DealJourneyWorkflow<br/>crm-deal-id]

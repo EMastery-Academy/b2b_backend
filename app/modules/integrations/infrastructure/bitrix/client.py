@@ -14,13 +14,15 @@ from typing import Any
 
 import httpx
 
+from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured
+
 logger = logging.getLogger("app.crm.bitrix")
 
 # Bitrix answers these when the portal throttles or is briefly unavailable.
 _RETRYABLE_ERRORS = frozenset({"QUERY_LIMIT_EXCEEDED", "INTERNAL_SERVER_ERROR", "OPERATION_TIME_LIMIT"})
 
 
-class BitrixError(RuntimeError):
+class BitrixError(CrmError):
     def __init__(self, method: str, code: str, description: str = "", *, retryable: bool = False) -> None:
         super().__init__(f"Bitrix24 {method} failed: {code} {description}".strip())
         self.method = method
@@ -28,7 +30,7 @@ class BitrixError(RuntimeError):
         self.retryable = retryable
 
 
-class BitrixNotConfigured(RuntimeError):
+class BitrixNotConfigured(CrmNotConfigured):
     """BITRIX24_WEBHOOK_URL is missing."""
 
 

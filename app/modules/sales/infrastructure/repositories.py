@@ -278,7 +278,7 @@ class CrmRepository:
             SELECT TOP (:limit) event_id, event_type, entity_type, entity_id, attempts
             FROM crm.inbound_events
             WHERE status IN (N'received', N'failed') AND attempts < :max_attempts
-              AND source = N'bitrix24'
+              AND source <> N'activecampaign'  -- CRM webhooks (bitrix24, …); AC signals are not replayed
               AND received_at < DATEADD(second, -60, SYSUTCDATETIME())
             ORDER BY received_at
             """,

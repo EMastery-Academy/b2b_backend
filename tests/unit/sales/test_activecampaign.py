@@ -162,7 +162,7 @@ class _Repo:
 
 def _target(**lead_row) -> activities._Target:
     return activities._Target(
-        entity="lead", bitrix_id=9000001, record={}, lead_row={"lead_id": "L1", **lead_row},
+        entity="lead", bitrix_id=9000001, record=None, lead_row={"lead_id": "L1", **lead_row},
         customer_email="sara@elite.sa", customer_phone="0551234567", customer_name="سارة", company="النخبة",
         assigned_user_id=14,
     )
