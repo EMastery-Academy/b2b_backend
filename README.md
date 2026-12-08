@@ -21,8 +21,9 @@ app/
   modules/
     identity/        admin users, scopes, JWT sessions, service API keys, audit log  (schema iam)
     temporal/        Temporal client, WorkerSpec, run_temporal_workers
-    integrations/    provider adapters: bitrix/ (client, adapter, simulator), activecampaign/,
-                     sendpulse/; shared conventions                                   (no tables)
+    integrations/    provider-neutral ports (application/ports.py) + neutral DTOs (domain/models.py);
+                     adapters bitrix/ (provider, client, simulator), activecampaign/, sendpulse/,
+                     resend/, frappe/ (stub); registry.py picks them from settings   (no tables)
     sales/           lead/deal journeys, intake, webhooks, reconciler, forms, marketing
                      automations (to be split into marketing/)                        (schema crm)
     messaging/       outbound email model, templates, Resend sender
@@ -50,6 +51,20 @@ uv run --group dev pytest -q       # unit + contract tests (no services needed)
 On this Mac the host ODBC driver cannot load OpenSSL, so run DB scripts inside the image as above.
 `CRM_BITRIX_MODE=simulate` runs the journeys against the in-DB Bitrix simulator (`/admin/crm/sim/*`).
 
+## Swapping a vendor
+
+Business code asks `app/modules/integrations/infrastructure/registry.py` for a port
+(`get_crm_provider`, `get_marketing_platform`, `get_whatsapp_sender`, `get_email_senders`) and
+speaks only the neutral model (`CrmRecord`, `EntityRef`, `CustomField`, `StageGroup`…); it
+degrades on `CrmCapabilities`, never on vendor names. Settings:
+`CRM_PROVIDER=bitrix|simulator|frappe` (`CRM_BITRIX_MODE=simulate` still means simulator),
+`MARKETING_PROVIDER=activecampaign|none`, `WHATSAPP_PROVIDER=sendpulse|none`,
+`EMAIL_PROVIDERS=sendpulse,resend` (failover order).
+
+A new CRM adapter is done when it passes `tests/contract/crm/contract.py`: subclass
+`CrmProviderContract` with a harness that builds the provider, plays the rep (move, convert) and
+forges the vendor webhook (see `test_bitrix_simulator.py`).
+
 ## Migrations
 
 `migrations/YYYYMMDD_*.sql`, idempotent T-SQL with `OBJECT_ID(...) IS NULL` guards, recorded in
@@ -60,6 +75,7 @@ On this Mac the host ODBC driver cannot load OpenSSL, so run DB scripts inside t
 
 - Done: platform skeleton, identity, outbox, crm → `sales` and b2b → `catalog` ported with all 341
   tests green, local E2E (simulator journey, catalog parity with B2C).
-- Next: provider-neutral ports + registry in `integrations` (CRM_PROVIDER), move sales activities
-  onto them, split `marketing/` out of sales with outbox events, messaging failover service,
+- Done: provider-neutral ports + registry + contract suite (Bitrix provider over the simulator
+  passes; Frappe is a 503 stub). 382 tests.
+- Next: move sales activities/services onto `CrmProvider` (they still call the raw Bitrix adapter), split `marketing/` out of sales with outbox events, messaging failover service,
   staging deploy, cutover script. Plan: `~/.claude/plans/newwebsitebackend-app-modules-b2b-b2b-s-shimmying-gray.md`.
