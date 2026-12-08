@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit + contract tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Run tests
+        run: |
+          uv sync --frozen --group dev
+          uv run pytest -q -m "not integration"
+
+  docker-build:
+    name: Image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build -f Dockerfile -t mastery-b2b-backend:ci .
+      - name: Unified worker entrypoint resolves
+        run: docker run --rm mastery-b2b-backend:ci python -m app.worker --help

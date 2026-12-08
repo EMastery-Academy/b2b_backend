@@ -1,0 +1,64 @@
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+*.pem
+*.bak
+ansible/.backups/
+scripts/e2e/.token
+.playwright-cli/
+# Legacy admin API snapshots (production PII and integration secrets)
+data/legacy_admin_snapshots/
+
+
+payment_gatways/tamara
+# Local runtime settings secrets (development file backend)
+.runtime-secrets.json
+.runtime-secrets-*
+
+# Load-test artefacts (tokens are live prod JWTs; results can hold intent ids)
+loadtest/results/
+!loadtest/results/.gitkeep
+loadtest/k6/tokens.json
+loadtest/bin/
+loadtest/chaos/node_modules/
+loadtest/chaos/package-lock.json
+
+# Local DB snapshots (.bak, production PII)
+data/snapshots/
+infrastructure/db-snapshots/mastery_b2c_prod_2026-11-11.bak.sha256
+
+# Hetzner Terraform state and local overrides
+infrastructure/hetzner/terraform/.terraform/
+infrastructure/hetzner/terraform/*.tfstate
+infrastructure/hetzner/terraform/*.tfstate.*
+infrastructure/hetzner/terraform/tfplan
+infrastructure/hetzner/terraform/terraform.tfvars
+
+# Grafana Cloud Terraform state and local overrides
+infrastructure/observability/grafana/terraform/.terraform/
+infrastructure/observability/grafana/terraform/*.tfstate
+infrastructure/observability/grafana/terraform/*.tfstate.*
+infrastructure/observability/grafana/terraform/terraform.tfvars
+
+# Workers AI eval outputs (scripts/eval)
+.cf_eval/
+
+# Snyk scan artefacts (raw reports contain package inventory and file paths)
+security-reports/
+
+# Terraform state and plans anywhere under infrastructure/
+infrastructure/**/*.tfstate
+infrastructure/**/*.tfstate.*
+infrastructure/**/tfplan
+infrastructure/**/.terraform/

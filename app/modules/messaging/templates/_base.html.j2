@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{{ subject }}</title>
+</head>
+<body dir="rtl" style="margin:0;padding:0;background:#fffeeb;color:#17161b;font-family:'IBM Plex Sans Arabic',Arial,Helvetica,sans-serif;direction:rtl;text-align:right;">
+  <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#fffeeb;padding:24px 12px;direction:rtl;">
+    <tr>
+      <td align="center">
+        <table role="presentation" dir="rtl" width="600" cellpadding="0" cellspacing="0" border="0" style="direction:rtl;text-align:right;width:100%;max-width:600px;background:#ffffff;border:1px solid rgba(23,22,27,0.12);border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="padding:22px 30px 18px;background:#ffffff;">
+              <img src="{{ logo_url }}" alt="Mastery Academy · ماستري أكاديمي" height="30" style="height:30px;display:block;">
+            </td>
+          </tr>
+          <tr>
+            <td style="height:4px;line-height:4px;font-size:0;background:#ff6555;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td dir="rtl" align="right" style="padding:34px 30px;direction:rtl;text-align:right;">
+              {% block content %}{% endblock %}
+            </td>
+          </tr>
+          <tr>
+            <td dir="rtl" align="right" style="direction:rtl;text-align:right;padding:22px 30px;background:#fffeeb;border-top:1px solid rgba(23,22,27,0.12);font-size:12px;line-height:1.7;color:rgba(23,22,27,0.64);">
+              <div style="font-weight:700;color:#17161b;">ماستري أكاديمي · Mastery Academy</div>
+              <div style="direction:ltr;text-align:right;"><a href="{{ base_url }}" style="color:#17161b;text-decoration:none;">{{ website }}</a> · <a href="mailto:{{ support_email }}" style="color:#17161b;text-decoration:none;">{{ support_email }}</a></div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

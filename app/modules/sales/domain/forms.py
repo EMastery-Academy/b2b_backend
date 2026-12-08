@@ -1,0 +1,202 @@
+"""Landing-page forms (Framer) that post straight to the backend instead of Bitrix/Zapier.
+
+Pure domain code: form configuration, Framer signature verification and best-effort contact
+extraction from free-form field names (Arabic or English).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+# Forms known out of the box. CRM_FORMS (JSON) adds or overrides entries; secrets come from
+# CRM_FORM_SECRETS ({"form_key": "<Framer webhook secret>"}).
+FORMS_ORIGINATOR = "mastery-backend-forms"  # not "mastery-backend": these leads run no journey
+
+DEFAULT_FORMS: dict[str, dict[str, Any]] = {
+    "integrated-marketing": {
+        "title": "صفحة التسويق المتكامل",
+        "notify": ["ebrahim@emasteryacademy.com"],
+        "fallback": ["b.saleh@emasteryacademy.com"],
+        "forward_url": None,  # e.g. the old Zapier hook, once Bitrix behind it works again
+        "bitrix": {"enabled": True},
+    },
+    # b2b_sales_academy/emastry.html — the support team's page (business.emasteryacademy.com).
+    # Same lead mapping as their Hostinger lead.php, plus a source so the leads can be told apart.
+    "team-training-48h": {
+        "title": "ابدأ تدريب فريقك خلال 48 ساعة",
+        "notify": ["ebrahim@emasteryacademy.com"],
+        "fallback": ["b.saleh@emasteryacademy.com"],
+        "public": True,
+        "allowed_origins": ["https://business.emasteryacademy.com"],
+        "bitrix": {
+            "enabled": True,
+            "assigned_by_id": 16,
+            "fields": {
+                "TITLE": "{company}",
+                "NAME": "{full_name}",
+                "POST": "{job_title}",
+                "COMMENTS": "{notes}",
+                "UF_CRM_1763654826992": "{employees}",
+            },
+        },
+    },
+}
+
+
+@dataclass(frozen=True)
+class FormConfig:
+    key: str
+    title: str
+    notify: tuple[str, ...]
+    fallback: tuple[str, ...] = ()
+    forward_url: str | None = None
+    secret: str | None = field(default=None, repr=False)
+    public: bool = False  # browser posts allowed (no Framer signature): origin allowlist + rate limit
+    allowed_origins: tuple[str, ...] = ()
+    bitrix_enabled: bool = False
+    bitrix_assigned_by_id: int | None = None
+    bitrix_fields: dict[str, str] = field(default_factory=dict)
+
+
+def _emails(value: Any) -> tuple[str, ...]:
+    items = value if isinstance(value, list) else str(value or "").split(",")
+    return tuple(item.strip() for item in items if isinstance(item, str) and "@" in item)
+
+
+def load_forms(raw_forms: str | None, raw_secrets: str | None) -> dict[str, FormConfig]:
+    forms = {key: dict(value) for key, value in DEFAULT_FORMS.items()}
+    try:
+        extra = json.loads(raw_forms or "{}")
+    except ValueError:
+        extra = {}
+    if isinstance(extra, dict):
+        for key, value in extra.items():
+            if isinstance(value, dict):
+                forms[str(key)] = {**forms.get(str(key), {}), **value}
+    try:
+        secrets = json.loads(raw_secrets or "{}")
+    except ValueError:
+        secrets = {}
+    out: dict[str, FormConfig] = {}
+    for key, value in forms.items():
+        forward = value.get("forward_url")
+        bitrix = value.get("bitrix") if isinstance(value.get("bitrix"), dict) else {}
+        assigned = bitrix.get("assigned_by_id")
+        origins = value.get("allowed_origins") or []
+        out[key] = FormConfig(
+            key=key,
+            title=str(value.get("title") or key),
+            notify=_emails(value.get("notify")),
+            fallback=_emails(value.get("fallback")),
+            forward_url=forward if isinstance(forward, str) and forward.startswith("https://") else None,
+            secret=str(secrets.get(key)) if isinstance(secrets, dict) and secrets.get(key) else None,
+            public=bool(value.get("public")),
+            allowed_origins=tuple(str(o).rstrip("/") for o in origins if str(o).startswith("https://")),
+            bitrix_enabled=bool(bitrix.get("enabled")),
+            bitrix_assigned_by_id=int(assigned) if str(assigned or "").isdigit() else None,
+            bitrix_fields={str(k): str(v) for k, v in (bitrix.get("fields") or {}).items()},
+        )
+    return out
+
+
+def framer_signature(secret: str, body: bytes, submission_id: str) -> str:
+    """``sha256=`` + HMAC-SHA256(secret, raw body + submission id) — Framer form webhooks."""
+    digest = hmac.new(secret.encode(), body + submission_id.encode(), hashlib.sha256).hexdigest()
+    return f"sha256={digest}"
+
+
+def verify_framer_signature(secret: str, body: bytes, submission_id: str, header: str | None) -> bool:
+    if not header or not submission_id:
+        return False
+    return hmac.compare_digest(framer_signature(secret, body, submission_id), header.strip())
+
+
+_FIELD_HINTS: dict[str, tuple[str, ...]] = {
+    "email": ("email", "e-mail", "mail", "بريد", "ايميل", "إيميل", "الإيميل"),
+    "phone": ("phone", "mobile", "whatsapp", "tel", "جوال", "هاتف", "موبايل", "واتساب", "رقم"),
+    "company": ("company", "organization", "organisation", "business", "شركة", "الشركة", "المنشأة", "الجهة"),
+    "full_name": ("full name", "fullname", "name", "الاسم", "اسم"),
+}
+
+
+def _norm(key: str) -> str:
+    return re.sub(r"[_\-]+", " ", key).strip().lower()
+
+
+def extract_contact(payload: dict[str, Any]) -> dict[str, str | None]:
+    """Best guess of name / email / phone / company from the form's own field names."""
+    found: dict[str, str | None] = {"full_name": None, "email": None, "phone": None, "company": None}
+    for key, value in payload.items():
+        text = str(value).strip() if value not in (None, "") and not isinstance(value, (dict, list)) else ""
+        if not text:
+            continue
+        name = _norm(str(key))
+        if found["email"] is None and ("@" in text and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", text)):
+            found["email"] = text[:320]
+            continue
+        for slot in ("email", "phone", "company", "full_name"):
+            if found[slot] is None and any(hint in name for hint in _FIELD_HINTS[slot]):
+                if slot == "full_name" and any(h in name for h in _FIELD_HINTS["company"]):
+                    continue  # "company name" is the company, not the person
+                found[slot] = text[:320 if slot == "email" else 200]
+                break
+    return found
+
+
+def flatten(payload: dict[str, Any]) -> list[tuple[str, str]]:
+    """Field rows for the notification email (form order)."""
+    rows = []
+    for key, value in payload.items():
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False)
+        rows.append((str(key), "—" if value in (None, "") else str(value)))
+    return rows
+
+
+class _Blank(dict):
+    def __missing__(self, key: str) -> str:
+        return ""
+
+
+def form_lead_fields(form: FormConfig, submission_id: str, payload: dict[str, Any], contact: dict[str, str | None]) -> dict[str, Any]:
+    """``crm.lead.add`` fields for a form submission: a generic mapping (name, phone, email,
+    company, every field in COMMENTS) overridden by the form's own templates (``{field}``)."""
+    name = (contact.get("full_name") or "").strip()
+    first, _, last = name.partition(" ")
+    who = contact.get("company") or name or contact.get("email") or contact.get("phone") or "—"
+    all_fields = "\n".join(f"{k}: {v}" for k, v in flatten(payload))
+    fields: dict[str, Any] = {
+        "TITLE": f"{form.title} — {who}",
+        "NAME": first or name,
+        "SOURCE_ID": "WEB",
+        "SOURCE_DESCRIPTION": f"{form.title} (form: {form.key})",
+        "COMMENTS": f"{all_fields}\n\n(from mastery backend · {form.key})",
+        "ORIGINATOR_ID": FORMS_ORIGINATOR,
+        "ORIGIN_ID": f"form:{submission_id}",
+    }
+    if last:
+        fields["LAST_NAME"] = last
+    if contact.get("company"):
+        fields["COMPANY_TITLE"] = contact["company"]
+    if contact.get("phone"):
+        fields["PHONE"] = [{"VALUE": contact["phone"], "VALUE_TYPE": "WORK"}]
+    if contact.get("email"):
+        fields["EMAIL"] = [{"VALUE": contact["email"], "VALUE_TYPE": "WORK"}]
+    values = _Blank({str(k): ("" if v is None else str(v)) for k, v in payload.items()})
+    for bitrix_field, template in form.bitrix_fields.items():
+        rendered = template.format_map(values).strip()
+        if not rendered:
+            continue
+        if bitrix_field == "COMMENTS":
+            rendered = f"{rendered}\n\n—\n{fields['COMMENTS']}"
+        fields[bitrix_field] = rendered
+    if "NAME" in form.bitrix_fields and "LAST_NAME" not in form.bitrix_fields:
+        fields.pop("LAST_NAME", None)  # the form maps the whole name into NAME (like lead.php)
+    if form.bitrix_assigned_by_id:
+        fields["ASSIGNED_BY_ID"] = form.bitrix_assigned_by_id
+    return fields

@@ -1,0 +1,874 @@
+"""Admin view of the CRM journeys: leads, their step timeline, Bitrix stage mapping, re-runs.
+
+Gated by the marketing scopes, like the B2B showcase admin.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.core.config import Settings, get_settings
+from app.modules.identity import AdminUser, require_permissions
+from app.modules.identity.domain.scopes import SALES_READ as ADMIN_MARKETING_READ, SALES_WRITE as ADMIN_MARKETING_WRITE
+from app.modules.sales.application.services import (
+    CrmReconciler,
+    ensure_deal_stages,
+    sync_stage_map,
+)
+from app.modules.sales.application.whatsapp import message_text
+from app.modules.sales.domain.models import same_phone
+from app.modules.sales.domain.whatsapp_catalog import CATALOG as WHATSAPP_CATALOG
+from app.modules.sales.domain.whatsapp_catalog import (
+    SENDPULSE_TAG,
+    TemplateNotUsable,
+    WhatsAppTemplate,
+    build_components,
+    draft_payload,
+    dynamic_url_button,
+    parse_links,
+    parse_overrides,
+    placeholder_count,
+)
+from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
+from app.modules.integrations.infrastructure.bitrix.adapter import get_crm_adapter
+from app.modules.integrations.infrastructure.bitrix.client import (
+    BitrixError,
+    BitrixNotConfigured,
+)
+from app.modules.sales.infrastructure.database import get_crm_session
+from app.modules.sales.infrastructure.repositories import CrmRepository
+from app.modules.integrations.infrastructure.sendpulse.client import (
+    SendPulseError,
+    SendPulseNotConfigured,
+    get_sendpulse_client,
+    normalize_phone,
+)
+from app.modules.sales.infrastructure.temporal import LazyCrmStarter, lead_workflow_id
+from app.modules.sales.presentation.schemas import (
+    CrmExecutionOut,
+    CrmLeadDetail,
+    CrmLeadOut,
+    CrmLeadPage,
+    CrmStepOut,
+    MarketingTemplateIn,
+    StageKeyIn,
+    StageMapOut,
+    WebinarCampaignIn,
+    WhatsAppSubmitIn,
+    WhatsAppTestIn,
+)
+
+logger = logging.getLogger("app.crm.admin")
+
+router = APIRouter(prefix="/admin/crm", tags=["Admin CRM"])
+
+_read = require_permissions(ADMIN_MARKETING_READ, ADMIN_MARKETING_WRITE)
+_write = require_permissions(ADMIN_MARKETING_WRITE)
+
+
+def _bitrix(settings: Settings):
+    try:
+        return get_crm_adapter(settings)
+    except BitrixNotConfigured as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@router.get("/leads", response_model=CrmLeadPage)
+async def list_leads(
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    stage: str | None = None,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> CrmLeadPage:
+    rows, total = await CrmRepository(session).list_leads(limit=limit, offset=offset, stage=stage)
+    return CrmLeadPage(items=[CrmLeadOut(**row) for row in rows], total=total, limit=limit, offset=offset)
+
+
+@router.get("/leads/{lead_id}", response_model=CrmLeadDetail)
+async def get_lead(
+    lead_id: UUID,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> CrmLeadDetail:
+    repo = CrmRepository(session)
+    row = await repo.get_lead(lead_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    executions = await repo.executions_for_lead(str(lead_id), row["bitrix_deal_id"])
+    steps = await repo.list_steps([item["workflow_id"] for item in executions] or [lead_workflow_id(str(lead_id))])
+    return CrmLeadDetail(
+        lead=CrmLeadOut(**row),
+        executions=[CrmExecutionOut(**item) for item in executions],
+        steps=[CrmStepOut(**item) for item in steps],
+    )
+
+
+@router.post("/leads/{lead_id}/wake", status_code=status.HTTP_202_ACCEPTED)
+async def wake_lead(
+    lead_id: UUID,
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    """Start the journey if it never started, or make it re-read Bitrix now."""
+    repo = CrmRepository(session)
+    row = await repo.get_lead(lead_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    starter = LazyCrmStarter(settings)
+    await starter.signal_lead_journey(str(lead_id))
+    if row["status"] == "pending_start":
+        await repo.update_lead(lead_id, status="running")
+    return {"workflow_id": lead_workflow_id(str(lead_id))}
+
+
+@router.get("/stages", response_model=list[StageMapOut])
+async def list_stages(
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> list[StageMapOut]:
+    return [StageMapOut(**row) for row in await CrmRepository(session).list_stage_map()]
+
+
+@router.post("/stages/sync", response_model=list[StageMapOut])
+async def sync_stages(
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> list[StageMapOut]:
+    """Pull lead statuses and deal stages from Bitrix; guesses a semantic key for new ones."""
+    repo = CrmRepository(session)
+    try:
+        await sync_stage_map(repo, _bitrix(settings), sales_category_id=settings.crm_deal_category_id)
+    except BitrixError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    return [StageMapOut(**row) for row in await repo.list_stage_map()]
+
+
+@router.put("/stages/{entity_type}/{bitrix_stage_id}", response_model=list[StageMapOut])
+async def set_stage_key(
+    entity_type: Literal["lead", "deal"],
+    bitrix_stage_id: str,
+    body: StageKeyIn = Body(...),
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+) -> list[StageMapOut]:
+    try:
+        key = body.validate_for(entity_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    repo = CrmRepository(session)
+    if not await repo.set_stage_key(entity_type=entity_type, bitrix_stage_id=bitrix_stage_id, semantic_key=key):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stage not synced yet")
+    return [StageMapOut(**row) for row in await repo.list_stage_map()]
+
+
+@router.post("/stages/ensure")
+async def ensure_stages(
+    dry_run: bool = Query(default=True),
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Create the sales-pipeline stages the journeys need (تم الاجتماع, متردد / نيرتشر) when
+    missing, then re-sync the stage map and pin their meanings. Safe to repeat: an existing
+    stage (same id or name) is reused. Defaults to ``dry_run=true``; needs an admin webhook."""
+    category = settings.crm_deal_category_id or 0
+    try:
+        return await ensure_deal_stages(CrmRepository(session), _bitrix(settings), category_id=category, dry_run=dry_run)
+    except BitrixError as exc:
+        detail = str(exc)
+        if exc.code in {"ACCESS_DENIED", "insufficient_scope", "INVALID_CREDENTIALS"}:
+            detail += " — creating stages needs an administrator inbound webhook (scope crm)"
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail) from exc
+
+
+# --------------------------------------------------------------------------- WhatsApp (SendPulse)
+
+
+def _sendpulse(settings: Settings):
+    try:
+        return get_sendpulse_client(settings)
+    except SendPulseNotConfigured as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+def _bad_gateway(exc: SendPulseError) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+
+def _template_row(entry: WhatsAppTemplate, live: dict | None) -> dict:
+    body = next((c for c in (live or {}).get("components") or [] if str(c.get("type", "")).upper() == "BODY"), {})
+    live_params = placeholder_count(body.get("text")) if live else None
+    problems = []
+    if live is None:
+        problems.append("missing: submit the draft" if entry.draft else "missing on the bot")
+    else:
+        state = str(live.get("status") or "").upper()
+        if state != "APPROVED":
+            problems.append(f"status {state}" + (f": {live.get('rejected_reason')}" if live.get("rejected_reason") else ""))
+        if live_params != len(entry.body_params):
+            problems.append(f"template has {live_params} variables, catalog fills {len(entry.body_params)}")
+        if dynamic_url_button(live) and not entry.button_param:
+            problems.append("template has a dynamic URL button the catalog does not fill")
+    return {
+        "message": entry.key,
+        "template": entry.name,
+        "language": entry.language,
+        "category": entry.category,
+        "status": (live or {}).get("status"),
+        "variables": list(entry.body_params),
+        "button": entry.button_param,
+        "has_draft": bool(entry.draft),
+        "ready": not problems,
+        "problems": problems,
+    }
+
+
+@router.get("/whatsapp/status")
+async def whatsapp_status(
+    _: AdminUser = Depends(_read),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """API key works, the bot, plan balance/free conversations, kill switch and test filter."""
+    client = _sendpulse(settings)
+    try:
+        bots = await client.bots()
+        account = await client.account()
+    except SendPulseError as exc:
+        raise _bad_gateway(exc) from exc
+    bot = next((b for b in bots if str(b.get("id")) == client.bot_id), None)
+    return {
+        "enabled": settings.crm_whatsapp_enabled,
+        "bot_id": client.bot_id,
+        "bot_found": bot is not None,
+        "bot_name": (bot or {}).get("name"),
+        "bot_status": (bot or {}).get("status"),
+        "bot_phone": ((bot or {}).get("channel_data") or {}).get("phone"),
+        "account": account,
+        "test_recipients_only": settings.environment.lower() not in {"production", "prod"},
+        "poll_seconds": settings.crm_whatsapp_poll_seconds,
+        "nurture_book_id": settings.crm_sendpulse_nurture_book_id,
+    }
+
+
+@router.get("/whatsapp/templates")
+async def whatsapp_templates(
+    refresh: bool = Query(default=True),
+    _: AdminUser = Depends(_read),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Every journey message with its template, approval status and variable check.
+    ``ready=false`` messages are skipped (logged) until fixed."""
+    client = _sendpulse(settings)
+    try:
+        live = await client.templates_by_key(refresh=refresh)
+    except SendPulseError as exc:
+        raise _bad_gateway(exc) from exc
+    overrides = parse_overrides(settings.crm_whatsapp_templates)
+    rows = []
+    used: set[tuple[str, str]] = set()
+    for key in WHATSAPP_CATALOG:
+        entry = resolve_whatsapp(key, overrides)
+        if entry is None:
+            continue
+        used.add((entry.name, entry.language))
+        rows.append(_template_row(entry, live.get((entry.name, entry.language))))
+    other = [
+        {"template": name, "language": language, "status": row.get("status"), "category": row.get("category")}
+        for (name, language), row in sorted(live.items())
+        if (name, language) not in used
+    ]
+    return {
+        "messages": rows,
+        "ready": sum(1 for row in rows if row["ready"]),
+        "total": len(rows),
+        "other_templates_on_bot": other,
+    }
+
+
+@router.post("/whatsapp/templates/submit")
+async def submit_whatsapp_templates(
+    body: WhatsAppSubmitIn = Body(default_factory=WhatsAppSubmitIn),
+    _: AdminUser = Depends(_write),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Send catalog drafts that are not on the bot yet to SendPulse for Meta approval.
+
+    Existing names are never resubmitted. ``dry_run`` (default) returns the payloads only.
+    Approval is asynchronous (minutes to 24 h); check ``GET /whatsapp/templates``."""
+    client = _sendpulse(settings)
+    try:
+        live = await client.templates_by_key(refresh=True)
+    except SendPulseError as exc:
+        raise _bad_gateway(exc) from exc
+    unknown = [key for key in body.messages if key not in WHATSAPP_CATALOG]
+    if unknown:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Unknown messages: {unknown}")
+    overrides = parse_overrides(settings.crm_whatsapp_templates)
+    results = []
+    for key in body.messages or list(WHATSAPP_CATALOG):
+        entry = resolve_whatsapp(key, overrides)
+        if entry is None or not entry.draft:
+            continue
+        if (entry.name, entry.language) in live:
+            results.append({"message": key, "template": entry.name, "action": "exists", "status": live[(entry.name, entry.language)].get("status")})
+            continue
+        try:
+            payload = draft_payload(entry)
+        except ValueError as exc:
+            results.append({"message": key, "template": entry.name, "action": "manual", "detail": str(exc)})
+            continue
+        if body.dry_run:
+            results.append({"message": key, "template": entry.name, "action": "would_submit", "payload": payload})
+            continue
+        try:
+            created = await client.create_template(payload)
+        except SendPulseError as exc:
+            results.append({"message": key, "template": entry.name, "action": "failed", "error": str(exc)})
+            continue
+        results.append({"message": key, "template": entry.name, "action": "submitted", "status": created.get("status"), "id": created.get("id")})
+    return {"dry_run": body.dry_run, "results": results}
+
+
+@router.post("/whatsapp/test")
+async def send_whatsapp_test(
+    body: WhatsAppTestIn,
+    admin: AdminUser = Depends(_write),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Send one catalog message with sample values. Only to phones listed in
+    CRM_TEST_RECIPIENTS, in every environment."""
+    allowed = [item for item in (settings.crm_test_recipients or "").split(",") if item.strip() and "@" not in item]
+    if not any(same_phone(item, body.phone) for item in allowed):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Phone is not in CRM_TEST_RECIPIENTS")
+    phone = normalize_phone(body.phone)
+    entry = resolve_whatsapp(body.message, parse_overrides(settings.crm_whatsapp_templates))
+    if entry is None or phone is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown message or invalid phone")
+    client = _sendpulse(settings)
+    try:
+        live = (await client.templates_by_key(refresh=True)).get((entry.name, entry.language))
+    except SendPulseError as exc:
+        raise _bad_gateway(exc) from exc
+    links = parse_links(settings.crm_content_links)
+    sample = {
+        "first_name": "تجربة",
+        "rep_name": "فريق أكاديمية ماستري",
+        "company": "شركة تجريبية",
+        "booking_url": settings.crm_booking_url or "https://emasteryacademy.com",
+        "booking_path": settings.crm_whatsapp_booking_path or "test",
+        "meeting_at": "2026-12-10 11:00",
+        "meeting_when": "غدًا",
+        "meeting_link": "يرسله المستشار قبل الموعد",
+        **{f"link:{name}": url for name, url in links.items()},
+        **{f"link:{name}": "https://emasteryacademy.com" for name in ("articles", "free_product", "case_study", "offer", "review") if name not in links},
+        **body.values,
+    }
+    try:
+        components = build_components(entry, live, sample)
+    except TemplateNotUsable as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    try:
+        message = await client.send_template(phone=phone, name=entry.name, language=entry.language, components=components)
+    except SendPulseError as exc:
+        raise _bad_gateway(exc) from exc
+    contact_id = str(message.get("contact_id") or "") or None
+    if contact_id:
+        try:
+            await client.add_tags(contact_id, [SENDPULSE_TAG])
+        except SendPulseError:
+            pass
+    logger.info("crm_whatsapp_test_sent", extra={"template": entry.name, "admin": getattr(admin, "id", None)})
+    return {"sent": True, "template": entry.name, "message_id": message.get("id"), "contact_id": contact_id, "components": components}
+
+
+@router.get("/whatsapp/contacts/{phone}")
+async def whatsapp_contact(
+    phone: str,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Support view: the SendPulse contact, our watch row and the last 20 messages."""
+    normalized = normalize_phone(phone)
+    if normalized is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid phone")
+    client = _sendpulse(settings)
+    try:
+        contact = await client.contact_by_phone(normalized)
+        messages = await client.messages(str(contact["id"]), size=20) if contact else []
+    except SendPulseError as exc:
+        raise _bad_gateway(exc) from exc
+    watch = await CrmRepository(session).get_whatsapp_contact(normalized)
+    return {
+        "phone": normalized,
+        "contact": {k: (contact or {}).get(k) for k in ("id", "name", "tags", "status", "last_activity_at", "is_chat_opened")} if contact else None,
+        "watch": watch,
+        "messages": [
+            {
+                "direction": "in" if m.get("direction") == 1 else "out",
+                "type": m.get("type"),
+                "status": m.get("status"),
+                "text": message_text(m),
+                "created_at": m.get("created_at"),
+            }
+            for m in messages
+        ],
+    }
+
+
+@router.post("/reconcile")
+async def reconcile_now(
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, int]:
+    reconciler = CrmReconciler(CrmRepository(session), _bitrix(settings), LazyCrmStarter(settings), settings)
+    return await reconciler.run_once()
+
+
+# --------------------------------------------------------------------------- automation matrix
+
+
+@router.get("/matrix")
+async def automation_matrix(
+    _: AdminUser = Depends(_read),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """The 20-row Sales Academy automation matrix as the journeys run it."""
+    from app.modules.sales.domain.automation_matrix import MATRIX
+
+    return {
+        "matrix_only": settings.crm_matrix_only,
+        "email_provider": settings.crm_email_provider,
+        "bitrix_mode": settings.crm_bitrix_mode,
+        "time_scale": settings.crm_time_scale,
+        "rows": [
+            {
+                "row": r.row,
+                "phase": r.phase,
+                "anchor": r.anchor.value,
+                "offset_minutes": int(r.offset.total_seconds() // 60),
+                "channel": r.channel,
+                "message": r.message,
+                "tag": r.tag.value if r.tag else None,
+            }
+            for r in MATRIX
+        ],
+    }
+
+
+@router.get("/email/status")
+async def email_status(
+    _: AdminUser = Depends(_read),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """SendPulse email readiness (read-only): SMTP activated, senders, whether CRM_EMAIL_FROM may send."""
+    client = _sendpulse(settings)
+    try:
+        activated = await client.smtp_activated()
+        senders = await client.senders()
+    except SendPulseError as exc:
+        raise _bad_gateway(exc) from exc
+    sender = (settings.crm_email_from or "").lower()
+    match = next((s for s in senders if str(s.get("email", "")).lower() == sender), None)
+    return {
+        "provider": settings.crm_email_provider,
+        "smtp_activated": activated,
+        "from": settings.crm_email_from,
+        "from_allowed_for_smtp": bool(match and match.get("is_allowed_for_smtp") and match.get("status") == "Active"),
+        "senders": senders,
+        "fallback": "Resend (central sender, Reply-To the rep) while SMTP is not activated",
+    }
+
+
+def _activecampaign(settings: Settings):
+    from app.modules.integrations.infrastructure.activecampaign.client import (
+        ActiveCampaignNotConfigured,
+        get_activecampaign_client,
+    )
+
+    try:
+        return get_activecampaign_client(settings)
+    except ActiveCampaignNotConfigured as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@router.get("/activecampaign/status")
+async def activecampaign_status(
+    _: AdminUser = Depends(_read),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """ActiveCampaign readiness for the B2B automations (read-only): fields, event tracking, switches."""
+    from app.modules.sales.domain.marketing import CONTACT_FIELDS, SALES_SIGNALS, MarketingEvent, event_tag
+    from app.modules.integrations.infrastructure.activecampaign.client import ActiveCampaignError
+
+    client = _activecampaign(settings)
+    try:
+        fields = await client.field_ids(refresh=True)
+        tracking = await client.request("GET", "/eventTracking")
+    except ActiveCampaignError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    return {
+        "enabled": settings.activecampaign_b2b_enabled,
+        "marketing_emails": settings.crm_marketing_emails,
+        "list_id": settings.activecampaign_b2b_list_id,
+        "event_tracking_enabled": bool(((tracking or {}).get("eventTracking") or {}).get("enabled")),
+        "events_configured": bool(settings.activecampaign_b2b_account_id and settings.activecampaign_b2b_event_key),
+        "webhook_configured": bool(settings.activecampaign_b2b_webhook_token),
+        "missing_fields": [f.perstag for f in CONTACT_FIELDS if f.perstag not in fields],
+        "events": {e.value: event_tag(e) for e in MarketingEvent},
+        "signals": sorted(SALES_SIGNALS),
+    }
+
+
+@router.post("/activecampaign/setup")
+async def activecampaign_setup(
+    _: AdminUser = Depends(_write),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Idempotent: create the B2B contact fields, switch Event Tracking on, register the events."""
+    from app.modules.sales.domain.marketing import CONTACT_FIELDS, MarketingEvent
+    from app.modules.integrations.infrastructure.activecampaign.client import ActiveCampaignError
+
+    client = _activecampaign(settings)
+    try:
+        report = await client.ensure_marketing_setup(
+            fields=[(f.perstag, f.title, f.type) for f in CONTACT_FIELDS],
+            events=[e.value for e in MarketingEvent],
+            enable_event_tracking=True,
+        )
+    except ActiveCampaignError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    logger.info("crm_activecampaign_setup", extra={k: str(v)[:200] for k, v in report.items()})
+    return report
+
+
+@router.get("/leads/{lead_id}/tags")
+async def lead_tags(
+    lead_id: UUID,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> dict:
+    return {"lead_id": str(lead_id), "tags": await CrmRepository(session).tags_for(f"lead:{lead_id}")}
+
+
+@router.post("/campaigns/webinar", status_code=status.HTTP_202_ACCEPTED)
+async def webinar_campaign(
+    body: WebinarCampaignIn,
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Row 20: email a webinar invitation to everyone tagged ``audience_tag``.
+    ``dry_run`` (default) only counts the audience; a campaign id runs once."""
+    from app.modules.sales.domain.policies import BusinessCalendar
+    from app.modules.sales.infrastructure.emails import arabic_date, arabic_time
+
+    starts = body.starts_at.astimezone(BusinessCalendar().tz)
+    audience = await CrmRepository(session).tagged(body.audience_tag, exclude=body.exclude_tags)
+    if body.dry_run:
+        return {"dry_run": True, "audience": len(audience), "sample": [row["email"] for row in audience[:5]]}
+    campaign = {
+        "audience_tag": body.audience_tag,
+        "exclude_tags": body.exclude_tags,
+        "webinar": {
+            "title": body.title,
+            "date_label": arabic_date(starts),
+            "time_label": arabic_time(starts) + " (بتوقيت السعودية)",
+            "platform": body.platform,
+            "speaker_name": body.speaker_name,
+            "speaker_title": body.speaker_title,
+            "link": body.link,
+            "lines": body.lines,
+            "link_label": body.link_label,
+        },
+    }
+    try:
+        workflow_id = await LazyCrmStarter(settings).start_webinar(body.campaign_id, campaign)
+    except Exception as exc:  # noqa: BLE001 - WorkflowAlreadyStartedError or Temporal down
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Campaign not started: {exc}") from exc
+    return {"dry_run": False, "audience": len(audience), "workflow_id": workflow_id}
+
+
+MEETING_DONE_STATUS = {"ENTITY_ID": "STATUS", "STATUS_ID": "UC_MEETDONE", "NAME": "Meeting Done", "SORT": 60, "COLOR": "#2FC6F6"}
+
+
+@router.post("/setup/ensure")
+async def ensure_matrix_setup(
+    dry_run: bool = Query(default=True),
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """What the matrix needs in Bitrix: the lead status "Meeting Done" (attended), the SA-* tags
+    field and the "customer replied" checkbox on leads and deals. Idempotent; needs an
+    administrator webhook."""
+    crm = _bitrix(settings)
+    report: list[dict] = []
+    try:
+        statuses = await crm.list_statuses("STATUS")
+        done = next((r for r in statuses if r.get("STATUS_ID") == "UC_MEETDONE" or str(r.get("NAME")).lower() == "meeting done"), None)
+        if done:
+            report.append({"item": "lead status Meeting Done", "action": "exists", "id": done.get("STATUS_ID")})
+        elif dry_run:
+            report.append({"item": "lead status Meeting Done", "action": "would_create"})
+        else:
+            await crm.add_status(MEETING_DONE_STATUS)
+            report.append({"item": "lead status Meeting Done", "action": "created"})
+        wanted = [
+            (settings.crm_tags_field, {"USER_TYPE_ID": "string", "MULTIPLE": "Y",
+                                       "EDIT_FORM_LABEL": {"en": "Sales Academy tags", "ar": "وسوم أكاديمية المبيعات"},
+                                       "LIST_COLUMN_LABEL": {"en": "SA tags", "ar": "وسوم SA"}}),
+            # Ticked by the rep when the customer answered by email or phone: every hesitant-customer
+            # sequence and the nurture series stop.
+            (settings.crm_replied_field, {"USER_TYPE_ID": "boolean", "MULTIPLE": "N",
+                                          "EDIT_FORM_LABEL": {"en": "Customer replied (stop follow-ups)",
+                                                              "ar": "العميل ردّ (أوقف المتابعات الآلية)"},
+                                          "LIST_COLUMN_LABEL": {"en": "Replied", "ar": "ردّ العميل"}}),
+        ]
+        for field, definition in wanted:
+            if not field:
+                continue
+            for entity in ("lead", "deal"):
+                existing = await crm.list_userfields(entity)
+                if any(r.get("FIELD_NAME") == field for r in existing):
+                    report.append({"item": f"{entity} field {field}", "action": "exists"})
+                elif dry_run:
+                    report.append({"item": f"{entity} field {field}", "action": "would_create"})
+                else:
+                    await crm.add_userfield(entity, {"FIELD_NAME": field.removeprefix("UF_CRM_"), **definition})
+                    report.append({"item": f"{entity} field {field}", "action": "created"})
+        if not dry_run:
+            await sync_stage_map(CrmRepository(session), crm, sales_category_id=settings.crm_deal_category_id)
+            await CrmRepository(session).set_stage_key(entity_type="lead", bitrix_stage_id="UC_MEETDONE", semantic_key="attended")
+    except BitrixError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    return {"dry_run": dry_run, "items": report}
+
+
+
+# --------------------------------------------------------------------------- landing-page forms
+
+
+@router.get("/forms")
+async def list_forms(_: AdminUser = Depends(_read), settings: Settings = Depends(get_settings)) -> list[dict]:
+    """Configured forms, their recipients and whether the webhook secret is set (never shown)."""
+    from app.modules.sales.application.forms import forms_for
+
+    return [
+        {
+            "form_key": form.key,
+            "title": form.title,
+            "webhook_path": f"/api/v1/crm/forms/{form.key}",
+            "notify": list(form.notify),
+            "fallback": list(form.fallback),
+            "forward_url": form.forward_url,
+            "secret_configured": bool(form.secret),
+        }
+        for form in forms_for(settings).values()
+    ]
+
+
+@router.get("/forms/submissions")
+async def list_form_submissions(
+    form_key: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> dict:
+    import json as _json
+
+    rows, total = await CrmRepository(session).list_form_submissions(form_key=form_key, limit=limit, offset=offset)
+    items = []
+    for row in rows:
+        item = {k: (str(v) if k == "submission_id" else v) for k, v in row.items() if k != "payload_json"}
+        item["fields"] = _json.loads(row["payload_json"] or "{}")
+        items.append(item)
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.post("/forms/submissions/{submission_id}/notify")
+async def resend_form_notification(
+    submission_id: UUID,
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Send the "new submission" email again (e.g. after fixing the recipients)."""
+    from app.modules.sales.application.forms import FormNotifier
+    from app.modules.messaging.application.services import NotificationService
+    from app.modules.messaging.infrastructure.resend_adapter import ResendEmailSender
+
+    repo = CrmRepository(session)
+    row = await repo.get_form_submission(str(submission_id))
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
+    outcome = await FormNotifier(repo, NotificationService(ResendEmailSender(settings)), settings).notify(row)
+    return {"submission_id": str(submission_id), "status": outcome}
+
+
+
+@router.get("/bitrix/status")
+async def bitrix_status(_: AdminUser = Depends(_read), settings: Settings = Depends(get_settings)) -> dict:
+    """Which Bitrix endpoint answers (webhook vs the app-proxy fallback), probed with ``profile``."""
+    from app.modules.integrations.infrastructure.bitrix.adapter import bitrix_endpoints, bitrix_simulated
+
+    if bitrix_simulated(settings):
+        return {"mode": "simulate", "endpoints": []}
+    crm = _bitrix(settings)
+    probe: dict = {}
+    try:
+        profile = await crm._client.call("profile")
+        probe = {"ok": True, "user_id": (profile or {}).get("ID"), "admin": bool((profile or {}).get("ADMIN"))}
+    except BitrixError as exc:
+        probe = {"ok": False, "error": exc.code}
+    return {
+        "mode": "live",
+        "configured": len(bitrix_endpoints(settings)),
+        "probe": probe,
+        "endpoints": crm.endpoint_status(),
+    }
+
+
+# --------------------------------------------------------------------------- marketing automations
+
+
+@router.get("/marketing/automations")
+async def marketing_automations(
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """The backend marketing automations (replacing the AC builder): rows, switches, copy readiness."""
+    from app.modules.sales.application.marketing_automations import automations_on
+    from app.modules.sales.domain.marketing_automations import AUTOMATIONS, Action, enabled
+
+    templates = {row["template_key"]: row for row in await CrmRepository(session).list_marketing_templates()}
+    return {
+        "enabled": automations_on(settings),
+        "allowlist": settings.crm_marketing_automations,
+        "marketing_emails": settings.crm_marketing_emails,
+        "time_scale": settings.crm_time_scale,
+        "automations": [
+            {
+                "key": a.key,
+                "title": a.title,
+                "running": enabled(a.key, automations_on(settings), settings.crm_marketing_automations),
+                "stop_tags": sorted(a.stop_tags),
+                "stop_intent": a.stop_intent,
+                "then": a.then,
+                "rows": [
+                    {
+                        "key": r.key,
+                        "offset_hours": round(r.offset.total_seconds() / 3600, 2),
+                        "action": r.action.value,
+                        "message": r.message,
+                        "branch": r.branch,
+                        "copy_ready": bool(templates.get(r.message, {}).get("ready")) if r.action == Action.EMAIL else None,
+                        "variants_ready": sorted(
+                            k for k, t in templates.items() if r.branch and k.startswith(r.message + "_") and t.get("ready")
+                        ),
+                    }
+                    for r in a.rows
+                ],
+            }
+            for a in AUTOMATIONS.values()
+        ],
+    }
+
+
+@router.get("/marketing/templates")
+async def marketing_templates(
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> dict:
+    from app.modules.sales.domain.marketing_automations import template_keys
+
+    rows = await CrmRepository(session).list_marketing_templates()
+    return {"expected": template_keys(), "templates": rows}
+
+
+@router.put("/marketing/templates/{template_key}")
+async def put_marketing_template(
+    template_key: str,
+    body: MarketingTemplateIn,
+    admin: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+) -> dict:
+    """Write (or replace) one email's copy. ``ready=false`` keeps it a draft: automations skip it."""
+    import re
+
+    if not re.fullmatch(r"mkt_[a-z0-9_]{2,70}", template_key):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="key must look like mkt_warm_1[_variant]")
+    await CrmRepository(session).upsert_marketing_template(
+        key=template_key,
+        subject=body.subject,
+        heading=body.heading,
+        lines=body.lines,
+        button_label=body.button_label,
+        button_url=body.button_url,
+        ready=body.ready,
+        updated_by=str(getattr(admin, "email", None) or getattr(admin, "id", "") or "admin"),
+    )
+    return {"template_key": template_key, "ready": body.ready}
+
+
+@router.get("/marketing/runs")
+async def marketing_runs(
+    automation: str | None = Query(default=None, max_length=40),
+    run_status: str | None = Query(default=None, alias="status", max_length=20),
+    limit: int = Query(default=100, ge=1, le=500),
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> list[dict]:
+    return await CrmRepository(session).list_marketing_runs(automation=automation, status=run_status, limit=limit)
+
+
+@router.post("/marketing/runs/{workflow_id}/cancel")
+async def cancel_marketing_run(
+    workflow_id: str,
+    _: AdminUser = Depends(_write),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    from app.modules.sales.infrastructure.temporal import get_crm_starter
+
+    if not workflow_id.startswith("crm-mkt-"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="not a marketing run")
+    starter = await get_crm_starter(settings)
+    return {"workflow_id": workflow_id, "signalled": await starter.cancel_marketing(workflow_id)}
+
+
+@router.get("/marketing/contact")
+async def marketing_contact(
+    email: str = Query(min_length=3, max_length=254),
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> dict:
+    """One contact as the automations see it: tags, intent score, runs."""
+    from datetime import UTC, datetime
+
+    from app.modules.sales.domain.intent import WINDOW, email_key
+
+    repo = CrmRepository(session)
+    key = email_key(email)
+    contact = await repo.get_marketing_contact(key)
+    if contact is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown contact")
+    runs = await repo.list_marketing_runs(email_key=key, limit=100)
+    return {
+        "email": contact["email"],
+        "lead_id": str(contact["lead_id"]) if contact.get("lead_id") else None,
+        "tags": contact.get("tags") or [],
+        "intent": await repo.intent_score(key, datetime.now(UTC) - WINDOW),
+        "last_marketing_email_at": contact.get("last_marketing_email_at"),
+        "runs": runs,
+    }

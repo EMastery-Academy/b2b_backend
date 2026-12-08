@@ -1,0 +1,98 @@
+# Local stack for the B2B backend. Host ports are offset from the B2C stack
+# (newwebsitebackend: SQL 1433, Redis 6380, API 8000) so both can run side by side.
+#   make up        build + start everything
+#   make migrate   create the database (if missing) and apply pending migrations
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: b2b_redis
+    ports:
+      - "6381:6379"
+    networks: [b2b]
+    restart: unless-stopped
+
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: b2b_mssql
+    environment:
+      - ACCEPT_EULA=Y
+      - SA_PASSWORD=YourStrongPassword123!
+      - MSSQL_PID=Developer
+    ports:
+      - "1434:1433"
+    volumes:
+      - b2b_mssql_data:/var/opt/mssql
+    networks: [b2b]
+    restart: unless-stopped
+
+  # Local Temporal (dev server, in-memory + sqlite file). Production uses Temporal Cloud.
+  # UI: http://localhost:8234
+  temporal:
+    image: temporalio/temporal:latest
+    container_name: b2b_temporal
+    # The image runs as a non-root user that cannot write the named volume.
+    user: root
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--namespace", "mastery-b2b-dev",
+              "--db-filename", "/data/temporal.db"]
+    ports:
+      - "7235:7233"
+      - "8234:8233"
+    volumes:
+      - b2b_temporal_data:/data
+    networks: [b2b]
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mastery-b2b-backend:latest
+    pull_policy: build
+    container_name: b2b_backend
+    env_file:
+      - ${ENV_FILE:-.env}
+    environment:
+      - DATABASE_HOST=db
+      - DATABASE_PORT=1433
+      - REDIS_URL=redis://redis:6379/0
+      - TEMPORAL_ENDPOINT=temporal:7233
+      - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-mastery-b2b-dev}
+      - TEMPORAL_TLS=${TEMPORAL_TLS:-false}
+    ports:
+      - "8020:8000"
+    depends_on: [db, redis, temporal]
+    networks: [b2b]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    image: mastery-b2b-backend:latest
+    pull_policy: never  # built by the backend service
+    container_name: b2b_worker
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - ${ENV_FILE:-.env}
+    environment:
+      - DATABASE_HOST=db
+      - DATABASE_PORT=1433
+      - REDIS_URL=redis://redis:6379/0
+      - TEMPORAL_ENDPOINT=temporal:7233
+      - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-mastery-b2b-dev}
+      - TEMPORAL_TLS=${TEMPORAL_TLS:-false}
+      - WORKER_MODULES=${WORKER_MODULES:-all}
+    depends_on: [backend]
+    networks: [b2b]
+    restart: unless-stopped
+    stop_grace_period: 60s
+
+networks:
+  b2b:
+
+volumes:
+  b2b_mssql_data:
+  b2b_temporal_data:

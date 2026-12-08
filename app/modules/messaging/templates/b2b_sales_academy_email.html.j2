@@ -1,0 +1,352 @@
+{#- Sales Academy journey emails — design "Mastery_Bitrix_Emails.pdf" (light + dark variants).
+    Built from blocks (app/modules/sales/infrastructure/emails.py). Images come from `assets_base`
+    (CRM_EMAIL_ASSETS_BASE_URL); with no base the blocks render without them.
+    Dark variant: prefers-color-scheme (Apple Mail, iOS, Outlook.com); other clients show light. -#}
+{%- set coral = "#ff6555" -%}
+{%- set ink = "#111111" -%}
+{%- set muted = "#6f6f73" -%}
+{%- set rule = "#e7e7e9" -%}
+{%- set font = "'IBM Plex Sans Arabic','Segoe UI',Tahoma,Arial,sans-serif" -%}
+{%- macro img(name) -%}{{ assets_base }}/{{ name }}.png{%- endmacro -%}
+{%- macro swap_img(light, dark, width, alt, style="") -%}
+  {%- if assets_base -%}
+  <img class="light-img" src="{{ img(light) }}" width="{{ width }}" alt="{{ alt|e }}" style="display:block;width:100%;max-width:{{ width }}px;height:auto;border:0;{{ style }}">
+  <!--[if !mso]><!--><img class="dark-img" src="{{ img(dark) }}" width="{{ width }}" alt="{{ alt|e }}" style="display:none;width:100%;max-width:{{ width }}px;height:auto;border:0;mso-hide:all;{{ style }}"><!--<![endif]-->
+  {%- endif -%}
+{%- endmacro -%}
+{%- macro button(b) -%}
+  {%- if b.url -%}
+  {%- set black = b.style == "black" -%}
+  <table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 28px;">
+    <tr>
+      <td class="{{ 'btn-black' if black else 'btn-coral' }}" style="background:{{ ink if black else coral }};border-radius:999px;">
+        <a class="{{ 'btn-black-text' if black else '' }}" href="{{ b.url }}" style="display:inline-block;padding:15px 34px;font-family:{{ font }};font-size:16px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:999px;">{{ b.label|e }}</a>
+      </td>
+    </tr>
+  </table>
+  {%- endif -%}
+{%- endmacro -%}
+<!doctype html>
+<html lang="ar" dir="rtl" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>{{ subject|e }}</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root { color-scheme: light dark; supported-color-schemes: light dark; }
+    body { margin:0; padding:0; -webkit-text-size-adjust:100%; }
+    a { color:inherit; }
+    @media (max-width: 620px) {
+      .container { width:100% !important; }
+      .pad { padding-left:22px !important; padding-right:22px !important; }
+      .h1 { font-size:30px !important; }
+      .stack { display:block !important; width:100% !important; }
+      .hide-mobile { display:none !important; }
+      .card-text { padding:22px !important; }
+    }
+    @media (prefers-color-scheme: dark) {
+      .bg, body { background:#000000 !important; }
+      .text { color:#ffffff !important; }
+      .muted { color:#a1a1a6 !important; }
+      .rule { border-color:#2c2c2e !important; }
+      .bar-ink { background:#ffffff !important; }
+      .bar-off { background:#3a3a3c !important; }
+      .panel { background:#1c1c1e !important; }
+      .btn-black { background:#ffffff !important; }
+      .btn-black-text { color:#111111 !important; }
+      .rule-strong { border-color:#ffffff !important; }
+      .light-img { display:none !important; }
+      .dark-img { display:block !important; }
+    }
+  </style>
+</head>
+<body class="bg" dir="rtl" style="margin:0;padding:0;background:#ffffff;direction:rtl;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">{{ preheader|e }}</div>
+  <table class="bg" role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff;direction:rtl;">
+    <tr>
+      <td align="center" style="padding:0;">
+        <table class="container" role="presentation" dir="rtl" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;direction:rtl;text-align:right;font-family:{{ font }};">
+
+          {%- if hero %}
+          {#- ---------------------------------------------------------------- webinar hero #}
+          <tr>
+            <td style="background:#272727;padding:0;">
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td class="stack card-text" valign="top" style="padding:34px 36px 30px 12px;text-align:right;">
+                    {%- if assets_base %}<img src="{{ img('ma-logo-coral-white') }}" height="22" alt="Mastery Academy" style="display:block;height:22px;width:auto;border:0;margin:0 0 54px auto;">{% endif %}
+                    <span style="display:inline-block;padding:6px 16px;border:1.5px solid {{ coral }};border-radius:999px;font-size:13px;font-weight:700;color:{{ coral }};">{{ hero.chip|e }}</span>
+                    <div style="margin:20px 0 14px;font-size:30px;line-height:1.35;font-weight:700;color:#ffffff;">{{ hero.title|e }}</div>
+                    {%- for line in hero.lines %}
+                    <div style="font-size:14px;line-height:1.9;color:#c7c7cc;">{{ line|e }}</div>
+                    {%- endfor %}
+                  </td>
+                  {%- if assets_base %}
+                  <td class="hide-mobile" width="230" valign="bottom" style="width:230px;padding:0;">
+                    <img src="{{ img('webinar-hero') }}" width="230" alt="" style="display:block;width:230px;height:auto;border:0;">
+                  </td>
+                  {%- endif %}
+                </tr>
+              </table>
+            </td>
+          </tr>
+          {%- else %}
+          {#- ---------------------------------------------------------------- header #}
+          <tr>
+            <td class="pad" style="padding:38px 44px 0;">
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="right" style="text-align:right;">
+                    {%- if assets_base %}
+                    <img class="light-img" src="{{ img('ma-logo-coral-ink') }}" height="22" alt="Mastery Academy" style="display:inline-block;height:22px;width:auto;border:0;">
+                    <!--[if !mso]><!--><img class="dark-img" src="{{ img('ma-logo-coral-white') }}" height="22" alt="Mastery Academy" style="display:none;height:22px;width:auto;border:0;mso-hide:all;"><!--<![endif]-->
+                    {%- else %}
+                    <span class="text" style="font-size:18px;font-weight:700;color:{{ ink }};">Mastery<span style="color:{{ coral }};">Academy</span></span>
+                    {%- endif %}
+                  </td>
+                  {%- if partner_logo_url %}
+                  <td align="left" style="text-align:left;">
+                    <img src="{{ partner_logo_url }}" height="44" alt="{{ company|e }}" style="display:inline-block;height:44px;width:auto;border:0;">
+                  </td>
+                  {%- endif %}
+                </tr>
+              </table>
+            </td>
+          </tr>
+          {%- endif %}
+
+          {#- ---------------------------------------------------------------- body #}
+          <tr>
+            <td class="pad" style="padding:{{ '34px' if hero else '56px' }} 44px 0;text-align:right;direction:rtl;">
+              {%- if eyebrow %}
+              <div style="margin:0 0 10px;font-size:14px;font-weight:700;color:{{ coral }};">{{ eyebrow|e }}</div>
+              {%- endif %}
+              {%- if heading %}
+              <div class="h1 text" style="margin:0;font-size:38px;line-height:1.3;font-weight:700;color:{{ ink }};">{{ heading|e }}</div>
+              {%- endif %}
+              {%- if subheading %}
+              <div class="muted" style="margin:14px 0 0;font-size:16px;line-height:1.6;color:{{ muted }};">{{ subheading|e }}</div>
+              {%- endif %}
+              {%- if heading or eyebrow %}<div style="height:30px;line-height:30px;font-size:0;">&nbsp;</div>{% endif %}
+
+              {%- for b in blocks %}
+
+              {%- if b.type == "progress" %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 34px;">
+                <tr>
+                  {%- for step in b.steps %}
+                  <td class="stack" valign="top" width="{{ (100 / b.steps|length)|round(0, 'floor')|int }}%" style="padding:0 {{ '0' if loop.first else '6px' }} 0 {{ '0' if loop.last else '6px' }};">
+                    <div class="{{ '' if loop.index == b.active else 'bar-off' }}" style="height:3px;line-height:3px;font-size:0;background:{{ coral if loop.index == b.active else rule }};">&nbsp;</div>
+                    <div style="padding-top:14px;font-size:14px;font-weight:700;color:{{ coral if loop.index == b.active else muted }};">{{ "%02d"|format(loop.index) }}</div>
+                    <div class="{{ 'text' if loop.index == b.active else 'muted' }}" style="font-size:15px;line-height:1.6;font-weight:700;color:{{ ink if loop.index == b.active else muted }};">{{ step|e }}</div>
+                  </td>
+                  {%- endfor %}
+                </tr>
+              </table>
+
+              {%- elif b.type == "rule" %}
+              <div class="rule" style="border-top:1px solid {{ rule }};margin:0 0 30px;"></div>
+
+              {%- elif b.type == "salutation" %}
+              <div class="text" style="margin:0 0 18px;font-size:17px;line-height:1.7;font-weight:700;color:{{ ink }};">هلا <span style="color:{{ coral }};">{{ b.name|e }}</span>،</div>
+
+              {%- elif b.type == "text" %}
+              {%- for line in b.lines %}
+              <p class="{{ 'muted' if b.tone == 'muted' else 'text' }}" style="margin:0 0 18px;font-size:{{ '16px' if b.tone == 'muted' else '17px' }};line-height:1.95;color:{{ muted if b.tone == 'muted' else ink }};">{{ line|e }}</p>
+              {%- endfor %}
+
+              {%- elif b.type == "meeting_card" %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 18px;background:#ff6654;border-radius:22px;">
+                <tr>
+                  <td class="stack card-text" valign="top" style="padding:28px 28px 26px;text-align:right;">
+                    <span style="display:inline-block;padding:6px 16px;background:rgba(255,255,255,0.18);border:1px solid rgba(255,255,255,0.65);border-radius:999px;font-size:13px;font-weight:700;color:#ffffff;">{{ b.chip|e }}</span>
+                    <div style="margin:16px 0 4px;font-size:26px;line-height:1.35;font-weight:700;color:#ffffff;">{{ b.date|e }}</div>
+                    <div style="font-size:15px;line-height:1.6;color:#ffffff;">{{ b.time|e }} <span style="font-size:13px;opacity:0.85;">(بتوقيت السعودية)</span></div>
+                    <div style="border-top:1px dashed rgba(255,255,255,0.7);margin:16px 0 14px;"></div>
+                    <div style="font-size:14px;line-height:2;color:rgba(255,255,255,0.85);">المدة: <strong style="color:#ffffff;font-size:15px;">{{ b.duration|e }}</strong></div>
+                    {%- if b.expert %}
+                    <div style="font-size:14px;line-height:2;color:rgba(255,255,255,0.85);">الخبير: <strong style="color:#ffffff;font-size:15px;">{{ b.expert|e }}</strong></div>
+                    {%- endif %}
+                    {%- if b.join_url %}
+                    <table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;">
+                      <tr><td style="background:#141414;border-radius:999px;"><a href="{{ b.join_url }}" style="display:inline-block;padding:13px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;">الانضمام للاجتماع</a></td></tr>
+                    </table>
+                    {%- endif %}
+                  </td>
+                  {%- if assets_base %}
+                  <td class="hide-mobile" width="210" valign="bottom" style="width:210px;padding:0;">
+                    <img src="{{ img('expert-card') }}" width="210" alt="{{ (b.expert or 'خبير المبيعات')|e }}" style="display:block;width:210px;height:auto;border:0;border-radius:0 0 0 22px;">
+                  </td>
+                  {%- endif %}
+                </tr>
+              </table>
+
+              {%- elif b.type == "links" %}
+              <div style="margin:0 0 34px;font-size:15px;line-height:1.8;">
+                {%- for label, url in b['items'] %}
+                {%- if not loop.first %}<span class="muted" style="color:{{ muted }};padding:0 8px;">·</span>{% endif %}
+                <a class="{{ 'text' if loop.first else 'muted' }}" href="{{ url }}" style="font-weight:700;color:{{ ink if loop.first else muted }};text-decoration:underline;text-underline-offset:4px;">{{ label|e }}</a>
+                {%- endfor %}
+              </div>
+
+              {%- elif b.type == "numbered" %}
+              {%- if b.title %}<div class="text" style="margin:0 0 14px;font-size:20px;font-weight:700;color:{{ ink }};">{{ b.title|e }}</div>{% endif %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 28px;">
+                {%- for item in b['items'] %}
+                <tr>
+                  <td class="rule" width="44" style="width:44px;border-top:1px solid {{ rule }};padding:16px 0;font-size:15px;font-weight:700;color:{{ coral }};">{{ "%02d"|format(loop.index) }}</td>
+                  <td class="rule text" style="border-top:1px solid {{ rule }};padding:16px 0;font-size:16px;line-height:1.7;color:{{ ink }};">{{ item|e }}</td>
+                </tr>
+                {%- endfor %}
+              </table>
+
+              {%- elif b.type == "icon_list" %}
+              {%- if b.title %}<div class="muted" style="margin:0 0 10px;font-size:15px;font-weight:700;color:{{ muted }};">{{ b.title|e }}</div>{% endif %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 30px;">
+                {%- for text, icon in b['items'] %}
+                <tr>
+                  <td class="rule" valign="middle" style="border-top:1px solid {{ rule }};padding:18px 0;text-align:right;">
+                    <div style="font-size:14px;font-weight:700;color:{{ coral }};">{{ "%02d"|format(loop.index) }}</div>
+                    <div class="text" style="font-size:17px;line-height:1.7;font-weight:700;color:{{ ink }};">{{ text|e }}</div>
+                  </td>
+                  {%- if assets_base %}
+                  <td class="rule" width="70" valign="middle" style="width:70px;border-top:1px solid {{ rule }};padding:12px 0;">
+                    {{ swap_img(icon ~ '-light', icon ~ '-dark', 62, '') }}
+                  </td>
+                  {%- endif %}
+                </tr>
+                {%- endfor %}
+              </table>
+
+              {%- elif b.type == "timeline" %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 34px;">
+                <tr>
+                  <td class="stack" valign="top" width="50%" style="padding:0 0 16px 12px;">
+                    <div class="bar-ink" style="height:4px;line-height:4px;font-size:0;background:{{ ink }};">&nbsp;</div>
+                    <div class="muted" style="padding-top:16px;font-size:13px;font-weight:700;color:{{ muted }};">{{ b.now_label|e }}</div>
+                    <div class="text" style="font-size:16px;line-height:1.7;font-weight:700;color:{{ ink }};">{{ b.now_text|e }}</div>
+                  </td>
+                  <td class="stack" valign="top" width="50%" style="padding:0 12px 16px 0;">
+                    <div style="height:4px;line-height:4px;font-size:0;background:{{ coral }};">&nbsp;</div>
+                    <div style="padding-top:16px;font-size:13px;font-weight:700;color:{{ coral }};">{{ b.next_label|e }}</div>
+                    <div class="text" style="font-size:16px;line-height:1.7;font-weight:700;color:{{ ink }};">{{ b.next_text|e }}</div>
+                    {%- if b.next_note %}<div class="muted" style="font-size:13px;line-height:1.7;color:{{ muted }};">{{ b.next_note|e }}</div>{% endif %}
+                  </td>
+                </tr>
+              </table>
+
+              {%- elif b.type == "quote" %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 32px;">
+                <tr>
+                  <td style="border-right:4px solid {{ coral }};padding:6px 26px 6px 0;">
+                    <div class="text" style="font-size:24px;line-height:1.5;font-weight:700;color:{{ ink }};">{{ b.text|e }} <span style="color:{{ coral }};">{{ b.highlight|e }}</span></div>
+                  </td>
+                </tr>
+              </table>
+
+              {%- elif b.type == "image" %}
+              {%- if assets_base %}
+              <div style="margin:4px 0 30px;">{{ swap_img(b.light, b.dark, 512, b.alt) }}</div>
+              {%- endif %}
+
+              {%- elif b.type == "meta" %}
+              <div class="rule-strong" style="border-top:2px solid {{ ink }};margin:0 0 0;"></div>
+              <table class="rule" role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 32px;border-bottom:1px solid {{ rule }};">
+                <tr>
+                  {%- for label, value in b['items'] %}
+                  <td valign="top" style="padding:16px 0 16px;text-align:right;">
+                    <div class="muted" style="font-size:13px;color:{{ muted }};">{{ label|e }}</div>
+                    <div class="text" style="font-size:16px;line-height:1.7;font-weight:700;color:{{ ink }};">{{ value|e }}</div>
+                  </td>
+                  {%- endfor %}
+                </tr>
+              </table>
+
+              {%- elif b.type == "dark_steps" %}
+              {%- if b.title %}<div class="text" style="margin:0 0 14px;font-size:19px;font-weight:700;color:{{ ink }};">{{ b.title|e }}</div>{% endif %}
+              {%- for text, icon in b['items'] %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px;background:#1b1b1d;background-image:linear-gradient(270deg,#111111,#2c2c2e);border-radius:18px;">
+                <tr>
+                  <td valign="middle" style="padding:20px 24px;text-align:right;">
+                    <div style="font-size:13px;font-weight:700;color:{{ coral }};">الخطوة {{ "%02d"|format(loop.index) }}</div>
+                    <div style="font-size:16px;line-height:1.7;color:#ffffff;">{{ text|e }}</div>
+                  </td>
+                  {%- if assets_base %}
+                  <td width="84" valign="middle" style="width:84px;padding:12px 18px 12px 0;">
+                    <img src="{{ img(icon) }}" width="60" alt="" style="display:block;width:60px;height:auto;border:0;">
+                  </td>
+                  {%- endif %}
+                </tr>
+              </table>
+              {%- endfor %}
+              <div style="height:20px;line-height:20px;font-size:0;">&nbsp;</div>
+
+              {%- elif b.type == "info" %}
+              <table class="rule" role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 30px;border-top:1px solid {{ rule }};border-bottom:1px solid {{ rule }};">
+                <tr>
+                  {%- for label, value in b['items'] %}
+                  <td valign="top" style="padding:18px 0;text-align:right;">
+                    <div class="muted" style="font-size:13px;color:{{ muted }};">{{ label|e }}</div>
+                    <div class="text" style="font-size:16px;line-height:1.7;font-weight:700;color:{{ ink }};">{{ value|e }}</div>
+                  </td>
+                  {%- endfor %}
+                </tr>
+              </table>
+
+              {%- elif b.type == "button" %}
+              {{ button(b) }}
+
+              {%- elif b.type == "video" %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 30px;">
+                <tr>
+                  <td style="border-radius:18px;overflow:hidden;background:#111111;">
+                    <a href="{{ b.url }}" style="display:block;text-decoration:none;">
+                      <img src="{{ b.thumb }}" width="512" alt="{{ b.label|e }}" style="display:block;width:100%;max-width:512px;height:auto;border:0;border-radius:18px 18px 0 0;">
+                    </a>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:14px 0 0;text-align:right;">
+                    <a href="{{ b.url }}" style="font-family:{{ font }};font-size:16px;font-weight:700;color:{{ coral }};text-decoration:none;">▶ {{ b.label|e }}</a>
+                  </td>
+                </tr>
+              </table>
+
+              {%- elif b.type == "signature" %}
+              <div class="muted" style="margin:14px 0 40px;font-size:16px;line-height:2;color:{{ muted }};">
+                {%- for line in b.lines %}{% if not loop.first %}<br>{% endif %}{{ line|e }}{% endfor %}
+              </div>
+              {%- endif %}
+
+              {%- endfor %}
+            </td>
+          </tr>
+
+          {#- ---------------------------------------------------------------- footer #}
+          <tr>
+            <td class="pad" style="padding:0 44px 40px;">
+              <table class="rule" role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid {{ rule }};">
+                <tr>
+                  <td class="text" style="padding-top:22px;text-align:right;font-size:14px;font-weight:700;color:{{ ink }};">{{ (brand or "ماستري أكاديمي للأعمال")|e }}</td>
+                  <td class="muted" style="padding-top:22px;text-align:left;font-size:13px;color:{{ muted }};">تدريب يحرك مؤشرات الأداء</td>
+                </tr>
+                {%- if contact_email or unsubscribe_url %}
+                <tr>
+                  <td class="muted" colspan="2" style="padding-top:12px;text-align:right;font-size:12px;line-height:1.8;color:{{ muted }};">
+                    {%- if contact_email %}للتواصل: <a href="mailto:{{ contact_email }}" style="color:{{ muted }};">{{ contact_email|e }}</a>{% endif %}
+                    {%- if unsubscribe_url %}{% if contact_email %} · {% endif %}وصلتكم هذه الرسالة لتواصلكم مع أكاديمية المبيعات. <a href="{{ unsubscribe_url }}" style="color:{{ muted }};text-decoration:underline;">إلغاء الاشتراك</a>{% endif %}
+                  </td>
+                </tr>
+                {%- endif %}
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

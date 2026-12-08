@@ -1,0 +1,74 @@
+{% extends "_base.html.j2" %}
+{# B2B Sales Academy journey emails (app/modules/sales/infrastructure/emails.py). Same layout as consultation_email. #}
+{% block content %}
+<div dir="rtl" style="direction:rtl;text-align:right;">
+  {% if eyebrow %}
+  <p dir="rtl" style="text-align:right;margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.04em;color:#ff6555;">{{ eyebrow|e }}</p>
+  {% endif %}
+  <h1 dir="rtl" style="text-align:right;margin:0 0 8px;font-size:22px;line-height:1.4;color:#17161b;">{{ heading|e }}</h1>
+  <p dir="rtl" style="text-align:right;margin:0 0 20px;font-size:15px;line-height:1.8;color:#17161b;">
+    {% if salutation %}{{ salutation|e }}{% else %}مرحبًا {{ recipient_name|e }}،{% endif %}
+    {% for line in lines %}
+    <br>
+    {{ line|e }}
+    {% endfor %}
+  </p>
+
+  {% if details %}
+  <table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" width="100%" style="direction:rtl;margin-bottom:24px;border-collapse:collapse;">
+    {% for label, value in details %}
+    <tr>
+      <td align="right" style="text-align:right;padding:8px 0 8px 12px;font-size:13px;color:rgba(23,22,27,0.64);border-bottom:1px solid #eeeae4;">{{ label|e }}</td>
+      <td style="padding:8px 0;font-size:14px;font-weight:700;color:#17161b;border-bottom:1px solid #eeeae4;text-align:right;" align="right"><span dir="ltr" style="unicode-bidi:embed;">{{ value|e }}</span></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if steps %}
+  <p dir="rtl" style="text-align:right;margin:0 0 8px;font-size:14px;font-weight:700;color:#17161b;">{{ steps_title|default("الخطوات التالية", true)|e }}</p>
+  <ol dir="rtl" style="direction:rtl;text-align:right;margin:0 0 24px;padding:0 20px 0 0;font-size:14px;line-height:1.9;color:#17161b;">
+    {% for step in steps %}
+    <li>{{ step|e }}</li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+
+  {% if action_url %}
+  <table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:24px;">
+    <tr>
+      <td style="background:#ff6555;border-radius:10px;">
+        <a href="{{ action_url }}" style="display:inline-block;padding:12px 26px;font-size:14px;font-weight:700;color:#17161b;text-decoration:none;">{{ action_label|e }}</a>
+      </td>
+    </tr>
+  </table>
+  {% endif %}
+
+  {% if buttons %}
+  <table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:24px;">
+    <tr>
+      {% for label, url in buttons %}
+      <td style="padding-left:8px;">
+        <a href="{{ url }}" style="display:inline-block;padding:10px 18px;font-size:13px;font-weight:700;color:#17161b;text-decoration:none;border:1px solid #17161b;border-radius:10px;">{{ label|e }}</a>
+      </td>
+      {% endfor %}
+    </tr>
+  </table>
+  {% endif %}
+
+  {% if closing_lines %}
+  <p dir="rtl" style="text-align:right;margin:0 0 16px;font-size:14px;line-height:1.8;color:#17161b;">
+    {% for line in closing_lines %}{% if not loop.first %}<br>{% endif %}{{ line|e }}{% endfor %}
+  </p>
+  {% endif %}
+
+  {% if signature %}
+  <p dir="rtl" style="text-align:right;margin:0 0 16px;font-size:14px;line-height:1.8;color:#17161b;">{{ signature|e }}</p>
+  {% endif %}
+
+  <p dir="rtl" style="text-align:right;margin:0;font-size:13px;line-height:1.8;color:rgba(23,22,27,0.64);">
+    للاستفسار تواصل معنا عبر
+    <a href="mailto:{{ support_email }}" style="color:#17161b;">{{ support_email }}</a>.
+  </p>
+</div>
+{% endblock %}

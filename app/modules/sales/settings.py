@@ -1,0 +1,64 @@
+"""Sales (lead/deal journeys) settings. Names keep the CRM_* env keys of the B2C backend so the
+cutover is a copy of the same environment values."""
+
+from __future__ import annotations
+
+from pydantic import Field
+from pydantic_settings import BaseSettings
+
+
+class SalesSettings(BaseSettings):
+    # Off until Bitrix is configured: intake still stores leads, workflows don't start.
+    crm_enabled: bool = False
+    # Shared secret the landing-page Pages Function sends as X-Intake-Key.
+    crm_intake_key: str | None = Field(default=None, validation_alias="CRM_INTAKE_KEY")
+    # Empty = the main database. Set it to move the `crm` schema to its own database.
+    crm_database_url: str | None = None
+    # Bitrix user ids that receive new leads, rotated (comma list). 14 = sales lead.
+    crm_assignee_user_ids: str = "14"
+    # Adopt Sales Academy leads born in Bitrix (form fallback). Off = only leads the backend created.
+    crm_adopt_bitrix_leads: bool = True
+    crm_manager_user_id: int | None = None
+    # Deal pipeline (category) the journey follows; empty = every pipeline.
+    crm_deal_category_id: int | None = 0  # Closing pipeline; None = only deals converted from our leads
+    # Lead statuses that mean "meeting missed" (the rest of meeting_reschedule = postponed).
+    crm_lead_missed_status_ids: str = "UC_JJYS0W"
+    # Lead/deal custom field with the online-meeting link (Zoom/Meet); empty = generic text.
+    crm_meeting_link_field: str | None = None
+    # Deal custom fields (UF_CRM_*): meeting date-time, proposal link, loss reason.
+    # Booking link in messages: the lead's own link field when filled, else CRM_BOOKING_URL.
+    crm_booking_link_field: str | None = "UF_CRM_1775660373352"  # lead "Personalized_link"
+    crm_booking_url: str | None = None
+    crm_meeting_field: str | None = None
+    # Lead custom field holding the booked discovery meeting (UF_CRM_*, datetime).
+    crm_lead_meeting_field: str | None = None
+    crm_proposal_url_field: str | None = None
+    crm_loss_reason_field: str | None = None
+    crm_reconcile_interval_seconds: int = Field(default=300, ge=30)
+    crm_webhook_max_payload_bytes: int = Field(default=65536, gt=0)
+    # "live" = Bitrix REST; "simulate" = the in-DB Bitrix simulator (crm.sim_records), used
+    # while the portal's REST is unavailable. Refused in production.
+    crm_bitrix_mode: str = "live"
+    # Customer messages exactly per the Sales Academy automation matrix (automations.txt);
+    # false = also the older extras (follow-ups, warm-up, hesitant funnel, review request…).
+    crm_matrix_only: bool = True
+    crm_meeting_duration_minutes: int = Field(default=30, ge=5)
+    # Non-production only: divide every journey delay by this (60 => 1 hour becomes 1 minute).
+    crm_time_scale: float = Field(default=1.0, ge=1.0)
+    # Bitrix field (lead and deal, string/multiple) that receives the SA-* tags; empty = skip.
+    crm_tags_field: str | None = "UF_CRM_SA_TAGS"
+    # Landing-page forms posting to POST /api/v1/crm/forms/{form_key} (Framer webhooks).
+    # JSON overrides/additions to domain/forms.py DEFAULT_FORMS: {"key": {"title", "notify": [...],
+    # "fallback": [...], "forward_url"}}. Secrets (Framer webhook secret, >= 32 chars) separately.
+    crm_forms: str = "{}"
+    crm_form_secrets: str = Field(default="{}", validation_alias="CRM_FORM_SECRETS")
+    crm_form_max_payload_bytes: int = Field(default=32768, gt=0)
+    # Deal field (URL) with the customer's logo, shown next to ours in the "welcome partner" email.
+    crm_partner_logo_field: str | None = None
+    # Lead + deal checkbox the rep ticks when the customer answered by email or phone: every
+    # hesitant-customer sequence stops (created by POST /admin/crm/setup/ensure). Empty = off.
+    crm_replied_field: str | None = "UF_CRM_SA_REPLIED"
+    # Bitrix user ids that take «ريادة» (100+) leads (S05), rotated; empty = the normal rotation.
+    crm_senior_user_ids: str = ""
+    # Public base URL of this API (signed click redirects /crm/r, unsubscribe links).
+    api_public_base_url: str = "http://localhost:8000"
