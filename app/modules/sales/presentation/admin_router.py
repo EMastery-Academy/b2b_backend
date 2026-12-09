@@ -928,7 +928,22 @@ async def company_page_candidates(
         if needle and needle not in hay:
             continue
         items.append(item)
-    return {"kind": kind, "stages": [{"id": stage, "name": names.get(stage, stage)} for stage in stages], "items": items}
+    return {
+        "kind": kind,
+        "stages": [{"id": stage, "name": names.get(stage, stage)} for stage in stages],
+        "items": items,
+        "read_only": _mirror_active(settings),
+    }
+
+
+MIRROR_READ_ONLY = (
+    "Read-only until the cutover: live deals still run on the B2C backend, which creates their pages "
+    "(this backend mirrors them every few minutes)."
+)
+
+
+def _mirror_active(settings: Settings) -> bool:
+    return bool(settings.crm_b2c_mirror_database) and not settings.crm_enabled
 
 
 @router.post("/pages")
@@ -940,6 +955,9 @@ async def create_company_page(
 ) -> dict:
     """Create (or refresh) the offer / onboarding page of a deal now, whatever its stage."""
     from app.modules.sales.application.company_pages import CompanyPageService
+
+    if _mirror_active(settings):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MIRROR_READ_ONLY)
 
     service = CompanyPageService(CrmRepository(session), _crm(settings), settings)
     try:
@@ -956,8 +974,11 @@ async def revoke_company_page(
     page_hash: str,
     _: AdminUser = Depends(_write),
     session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
     """The link stops working (404); the deal's next proposal / won stage makes a new one."""
+    if _mirror_active(settings):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MIRROR_READ_ONLY)
     revoked = await CrmRepository(session).revoke_company_page(page_hash)
     if not revoked:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="page not found or already revoked")

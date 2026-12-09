@@ -7,6 +7,24 @@ dashboard at it. One window, one direction. Rollback is at the end.
 Tools: `scripts/cutover_from_b2c.py` (`copy`, `restart`; both are dry runs without `--apply`),
 `scripts/apply_sql_migration.py`, `scripts/provision_admin.py`.
 
+## When
+
+Not on launch day. Launch ran on B2C (2026-12-09); the cutover window is **1–2 weeks after launch**
+(around 2026-12-16 to 2026-12-23), at a quiet hour, once launch traffic has settled.
+
+Until then the b2b worker **mirrors** B2C's Sales Academy rows every 2 minutes
+(`app/modules/sales/infrastructure/b2c_mirror.py`, `CRM_B2C_MIRROR_DATABASE=mastery_b2c`), so the ops
+dashboard shows live leads, journeys, tags and pages. The mirror replaces leads, tags, journeys and
+steps, company pages, form submissions, inbound events, marketing contacts/runs/signals, WhatsApp
+contacts and the stage map; templates, email documents, flows, site config and settings edited here
+are left alone. Form submissions arrive with their retry counters past every limit, so this side never
+re-notifies them. While it runs, creating or revoking company pages here answers 409 (B2C creates
+them). It also stops by itself when `CRM_ENABLED` turns on here, but that is step 4, too late: **stop
+it at the start of step 2** (below), or it would delete rows that webhooks write here after step 3.
+
+Dashboard edits to marketing templates and automation switches only affect this backend: until the
+cutover, live sending follows B2C's copy.
+
 ## 0. Before the window
 
 1. ✅ 2026-12-09: newwebsitebackend#70 and b2b_backend#1 merged. Still to do: release B2C so prod has
@@ -35,10 +53,15 @@ Tools: `scripts/cutover_from_b2c.py` (`copy`, `restart`; both are dry runs witho
 
 ## 2. Copy
 
+First stop the mirror: on the node set `CRM_B2C_MIRROR_DATABASE=` (empty) in `/opt/mastery-b2b/.env`,
+then `docker compose up -d b2b_worker`, and check the log shows `crm_b2c_mirror_started` with no further
+`crm_b2c_mirror_pass`.
+
 `docker exec b2b_backend python scripts/cutover_from_b2c.py copy --source-database mastery_b2c --apply`
 
 - Runs in one transaction on the target; on any error nothing is written.
-- The target must be empty: `--replace` re-runs it after a failed attempt.
+- The target must be empty: `--replace` re-runs it after a failed attempt. The mirror fills these
+  tables before the cutover, so use `--replace` (with the mirror stopped, above).
 - It verifies row counts per table.
 - Simulator tables and `crm.app_settings` are not copied, because B2C keeps those settings in env.
 - Email studio documents, custom flows and site config already edited here (the dashboard points at

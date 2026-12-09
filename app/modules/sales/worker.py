@@ -112,6 +112,33 @@ async def run_whatsapp_poller(settings: Settings, stop: asyncio.Event) -> None:
     logger.info("crm_whatsapp_poller_stopped")
 
 
+async def run_b2c_mirror(settings: Settings, stop: asyncio.Event) -> None:
+    """Until the cutover: every CRM_B2C_MIRROR_INTERVAL_SECONDS, copy B2C's Sales Academy rows here
+    (read-only for the dashboard). Stops by itself once CRM_ENABLED is on."""
+    from app.modules.sales.infrastructure.b2c_mirror import mirror_once
+    from app.modules.sales.infrastructure.database import crm_session
+
+    logger.info("crm_b2c_mirror_started")
+    last: dict[str, int] | None = None
+    while not stop.is_set():
+        current = get_settings()
+        database = current.crm_b2c_mirror_database
+        if database and not current.crm_enabled:
+            try:
+                async with crm_session() as session:
+                    counts = await mirror_once(session, database)
+                if counts != last:
+                    logger.info("crm_b2c_mirror_pass", extra={"rows": counts})
+                    last = counts
+            except Exception:
+                logger.exception("crm_b2c_mirror_pass_failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=max(30, current.crm_b2c_mirror_interval_seconds))
+        except TimeoutError:
+            pass
+    logger.info("crm_b2c_mirror_stopped")
+
+
 async def run_form_notifier(settings: Settings, stop: asyncio.Event) -> None:
     """Every minute: retry landing-page form notifications that failed (independent of CRM_ENABLED)."""
     from app.modules.sales.application.forms import FormNotifier

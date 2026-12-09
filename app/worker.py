@@ -42,6 +42,7 @@ COMPANION_LOOPS: dict[str, tuple[str, ...]] = {
         "app.modules.sales.worker:run_reconciler",
         "app.modules.sales.worker:run_whatsapp_poller",
         "app.modules.sales.worker:run_form_notifier",
+        "app.modules.sales.worker:run_b2c_mirror",
     ),
     "marketing": ("app.modules.marketing.worker:run_marketing_reconciler",),
 }
