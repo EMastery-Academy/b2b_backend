@@ -31,10 +31,8 @@ from app.modules.sales.domain.models import (
     pick_assignee,
     resolve_deal_stage,
     resolve_lead_stage,
-    same_phone,
 )
 from app.modules.sales.domain.automation_matrix import MARKETING_EMAIL_KEYS, Sequence, Tag, ref_to_datetime
-from app.modules.sales.domain.unsubscribe import unsubscribe_url as build_unsubscribe_url
 from app.modules.sales.domain.policies import BusinessCalendar
 from app.modules.sales.domain.whatsapp_catalog import (
     NURTURE_TAG,
@@ -44,24 +42,17 @@ from app.modules.sales.domain.whatsapp_catalog import (
     build_components,
     parse_overrides,
 )
-from app.modules.sales.domain.marketing import (
-    EVENT_FOR_TAG,
+from app.modules.marketing.public import (
     MARKETING_EMAILS,
-    STAGE_TAG_FOR_EVENT,
-    MarketingEvent,
-    contact_fields,
-    event_data,
-    event_tag,
+    LeadSegment,
+    lead_segment,
     marketing_owned_by_activecampaign,
+    with_utm,
 )
-from app.modules.sales.domain.segmentation import LeadSegment, lead_segment, with_utm
+from app.modules.marketing.public import unsubscribe_url as build_unsubscribe_url
+from app.modules.messaging.application import b2b_email
+from app.platform import events as platform_events
 from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
-from app.modules.integrations.infrastructure.activecampaign.client import (
-    ActiveCampaignError,
-    ActiveCampaignNotConfigured,
-    sync_b2b_contact,
-)
-from app.modules.integrations.infrastructure.activecampaign.client import parse_tags as parse_ac_tags
 from app.core.errors import IntegrationUnavailableError
 from app.modules.integrations.application.ports import CrmProvider
 from app.modules.integrations.domain.errors import CrmCapabilityUnavailable, CrmError, CrmNotConfigured
@@ -89,7 +80,7 @@ from app.modules.sales.application.crm import (
     ref,
 )
 from app.modules.sales.infrastructure.database import crm_session
-from app.modules.sales.infrastructure.emails import (
+from app.modules.messaging.infrastructure.b2b_emails import (
     SalesEmailContext,
     arabic_date,
     arabic_time,
@@ -137,24 +128,9 @@ def _whatsapp_overrides(settings: Settings) -> dict[str, dict[str, str]]:
     return parse_overrides(settings.crm_whatsapp_templates)
 
 
-def _is_production(settings: Settings) -> bool:
-    return settings.environment.lower() in {"production", "prod"}
-
-
-def _digits(value: str | None) -> str:
-    return re.sub(r"\D", "", value or "")
-
-
-def _test_recipient_allowed(settings: Settings, value: str | None) -> bool:
-    """Outside production, customer messages go only to CRM_TEST_RECIPIENTS."""
-    if _is_production(settings):
-        return True
-    if not value:
-        return False
-    allowed = [item.strip().lower() for item in (settings.crm_test_recipients or "").split(",") if item.strip()]
-    if "@" in value:
-        return value.strip().lower() in allowed
-    return any(same_phone(item, value) for item in allowed if "@" not in item)
+_is_production = b2b_email.is_production
+_digits = b2b_email.digits
+_test_recipient_allowed = b2b_email.recipient_allowed  # outside production: CRM_TEST_RECIPIENTS only
 
 
 def _crm_url(entity: str, entity_id: int | str) -> str:
@@ -577,14 +553,7 @@ async def _email_context(target: _Target, settings: Settings, extra: dict[str, A
     )
 
 
-def video_links(settings: Settings) -> dict[str, str]:
-    """CRM_VIDEO_LINKS: {slot: https URL}; anything else is dropped."""
-    try:
-        raw = json.loads(settings.crm_video_links or "{}")
-    except ValueError:
-        logger.warning("crm_video_links_invalid_json")
-        return {}
-    return {str(k): str(v) for k, v in raw.items() if str(v).startswith("https://")} if isinstance(raw, dict) else {}
+video_links = b2b_email.video_links
 
 
 def _unsubscribe_url(settings: Settings, template: str | None, email: str | None) -> str | None:
@@ -661,15 +630,11 @@ def _content_links(settings: Settings) -> dict[str, str]:
 
 
 async def _send_email(settings: Settings, to_email: str, key: str, ctx: SalesEmailContext) -> str:
-    from app.modules.messaging.application.services import NotificationService
-    from app.modules.messaging.infrastructure.resend_adapter import (
-        ResendEmailSender,
-    )
-
-    if not settings.notifications_enabled:
-        raise _Skip("notifications_disabled")
-    email = build_sales_email(settings, key, to_email=to_email, ctx=ctx)
-    return await NotificationService(ResendEmailSender(settings)).send(email)
+    """The central Resend sender (messaging). Returns the provider message id."""
+    try:
+        return await b2b_email.send_via_resend(settings, to_email, key, ctx)
+    except b2b_email.EmailSkipped as exc:
+        raise _Skip(str(exc)) from None
 
 
 class _RepMailboxUnavailable(Exception):
@@ -897,28 +862,15 @@ class _Skip(Exception):
 
 
 async def _send_via_sendpulse(settings: Settings, to_email: str, key: str, ctx: SalesEmailContext) -> str:
-    """Customer email through the SendPulse SMTP API (never retried: a timeout may have sent it)."""
-    if not settings.crm_email_from:
-        raise _ProviderUnavailable("CRM_EMAIL_FROM (a SendPulse sender) is not configured")
-    email = build_sales_email(settings, key, to_email=to_email, ctx=ctx)
-    client = _sendpulse(settings)
+    """Customer email through SendPulse SMTP (messaging; never retried: a timeout may have sent it)."""
     try:
-        message_id = await client.send_email(
-            to_email=to_email,
-            to_name=ctx.recipient_name,
-            from_email=email.from_email,
-            from_name=email.from_name,
-            subject=email.subject,
-            html=email.html,
-            text=email.text,
-            reply_to=email.reply_to,
-        )
-    except SendPulseError as exc:
-        if exc.code in {"HTTP_401", "HTTP_403"}:
-            # Refused before sending (e.g. SMTP not activated on the account): safe to fall back.
-            raise _ProviderUnavailable(f"sendpulse {exc.code}: {str(exc)[-120:]}") from None
-        raise ApplicationError(f"Email not sent: {exc}", type="CrmEmailFailed", non_retryable=True) from None
-    return f"sendpulse-email:{message_id}"
+        return await b2b_email.send_via_sendpulse(settings, to_email, key, ctx)
+    except b2b_email.ProviderUnavailable as exc:
+        raise _ProviderUnavailable(str(exc)) from None
+    except b2b_email.EmailSkipped as exc:
+        raise _Skip(str(exc)) from None
+    except b2b_email.EmailNotSent as exc:
+        raise ApplicationError(str(exc), type="CrmEmailFailed", non_retryable=True) from None
 
 
 class _ProviderUnavailable(Exception):
@@ -973,11 +925,8 @@ async def _apply_tag(crm: CrmProvider, cmd: dict[str, Any], target: "_Target", s
                 done.append(f"list:{settings.crm_sendpulse_nurture_book_id}")
         except (_Skip, SendPulseError) as exc:
             logger.warning("crm_tag_sendpulse_failed", extra={"tag": tag, "error": str(exc)[:200]})
-    if external and settings.activecampaign_b2b_enabled and target.customer_email:
-        if await _tag_activecampaign(settings, target, tag):
-            done.append("activecampaign")
-    if await _marketing_hook(settings, target, tag, cmd):
-        done.append("automations")
+    if await _publish_milestone(settings, target, cmd, key=f"milestone:{subject_key}:{tag}", tag=tag):
+        done.append("marketing")
     if settings.crm_tags_field:  # the CRM tags field is configured on this portal
         values = custom_list(target.record, CustomField.TAGS)
         if tag not in values:
@@ -990,38 +939,23 @@ async def _apply_tag(crm: CrmProvider, cmd: dict[str, Any], target: "_Target", s
     return ",".join(done)
 
 
-async def _tag_activecampaign(settings: Settings, target: "_Target", tag: str) -> bool:
-    """Mirror one SA-* tag to the ActiveCampaign contact (best effort, never fails the step).
+# =========================================================================== marketing (outbox)
+# Marketing (ActiveCampaign mirror, backend automations, intent) reacts to ``sales.milestone``
+# events; the journeys never call it. The payload is a snapshot: marketing never reads sales tables.
 
-    SA-Registered (intake) also applies the base tags + ``src:<source>`` and the list. A tag
-    with a lifecycle event (domain/marketing.py) also applies ``evt:<event>``, refreshes the
-    B2B contact fields and sends the custom event."""
-    lead_row = target.lead_row or {}
-    tags = [tag]
-    intake = tag == Tag.REGISTERED.value
-    segment = _segment(settings, lead_row) if intake else None
-    if intake:
-        source = lead_row.get("source")
-        tags = [
-            *parse_ac_tags(settings.activecampaign_b2b_base_tags),
-            *([f"form:{FORM_TAG.get(source, source)}"] if source else []),
-            *(segment.tags() if segment else []),
-            tag,
-        ]
-    synced = await _sync_activecampaign(
-        settings, target, tags=tags, event=EVENT_FOR_TAG.get(tag), subscribe=intake, segment=segment
-    )
-    if segment is not None and segment.invite_email:
-        await _sync_invitee(settings, target, segment, MarketingEvent.DM_INVITED)
-    elif tag == Tag.BOOKED.value:
-        booked_segment = _segment(settings, lead_row)
-        if booked_segment is not None and booked_segment.invite_email:
-            await _sync_invitee(settings, target, booked_segment, MarketingEvent.DM_MEETING_BOOKED)
-    return synced
+MILESTONE_EVENT = "sales.milestone"
 
 
-# crm.leads.source -> the form:<name> tag (docs/segmntations.md A01 triggers on form:booking).
-FORM_TAG = {"booking_form": "booking", "direct_form": "direct", "fallback": "booking_fallback", "bitrix": "bitrix"}
+def _jsonable(row: dict[str, Any] | None) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in (row or {}).items():
+        if value is None or isinstance(value, (str, int, float, bool)):
+            out[key] = value
+        elif isinstance(value, datetime):
+            out[key] = value.isoformat()
+        else:
+            out[key] = str(value)
+    return out
 
 
 def _meeting_text(target: "_Target", settings: Settings) -> str | None:
@@ -1031,124 +965,70 @@ def _meeting_text(target: "_Target", settings: Settings) -> str | None:
     return _riyadh(meeting) if meeting else None
 
 
-async def _sync_invitee(settings: Settings, target: "_Target", segment: LeadSegment, event: MarketingEvent) -> None:
-    """A05 / S10: the decision maker the lead invited gets their own ActiveCampaign contact (tag
-    invite:dm), named after the inviter, so an AC automation can send one personal invitation.
-    No CRM lead and no sales journey for them. Best effort."""
-    email = segment.invite_email
-    if not email or not _test_recipient_allowed(settings, email):
-        return
-    lead_row = target.lead_row or {}
-    fields = {
-        "B2B_COMPANY": (target.company or lead_row.get("company") or "")[:255],
-        "B2B_INVITED_BY": (lead_row.get("full_name") or target.customer_name or "")[:255],
-        "B2B_SOURCE": "invite",
-    }
-    meeting = _meeting_text(target, settings) if event == MarketingEvent.DM_MEETING_BOOKED else None
-    if meeting:
-        fields["B2B_MEETING_AT"] = meeting
-    try:
-        await sync_b2b_contact(
-            settings,
-            email=email,
-            tags=[*parse_ac_tags(settings.activecampaign_b2b_base_tags), "invite:dm", event_tag(event)],
-            subscribe=True,
-            fields={k: v for k, v in fields.items() if v},
-            event=event.value,
-            event_data=event_data(company=fields["B2B_COMPANY"], invited_by=fields["B2B_INVITED_BY"], meeting=meeting),
-        )
-    except (ActiveCampaignError, ActiveCampaignNotConfigured) as exc:
-        logger.warning("crm_invitee_activecampaign_failed", extra={"error": str(exc)[:200]})
-
-
-async def _sync_activecampaign(
-    settings: Settings,
-    target: "_Target",
-    *,
-    tags: list[str],
-    event: MarketingEvent | None,
-    subscribe: bool = False,
-    segment: LeadSegment | None = None,
-) -> bool:
+async def _milestone_payload(
+    settings: Settings, target: "_Target", cmd: dict[str, Any], *, tag: str | None, event: str | None, flags: list[str]
+) -> dict[str, Any]:
     lead_row = target.lead_row or {}
     record = target.record
-    deal_value = (
-        str(record.amount) if target.entity == "deal" and record is not None and record.amount is not None else None
-    )
-    loss_reason = (
-        custom_text(record, CustomField.LOSS_REASON)
-        if event == MarketingEvent.DEAL_LOST and target.entity == "deal"
-        else None
-    )
-    fields: dict[str, str] = {}
-    data = ""
-    if event is not None:
-        stage_tag = STAGE_TAG_FOR_EVENT.get(event)
-        tags = [*tags, *([stage_tag] if stage_tag and stage_tag not in tags else []), event_tag(event)]
-        owner = None
+    is_deal = target.entity == "deal"
+    owner = None
+    if tag or event:
         try:
             owner = _user_name(await _user(target.assigned_user_id))
         except Exception:  # noqa: BLE001 - the owner name is a nice-to-have
             owner = None
-        fields = contact_fields(
-            lead_row=lead_row,
-            company=target.company,
-            stage=event,
-            owner=owner,
-            deal_value=deal_value,
-            loss_reason=loss_reason,
-            meeting_at=_meeting_text(target, settings) if event == MarketingEvent.DEMO_REQUESTED else None,
-        )
-        if segment is not None:
-            fields = {**segment.fields(), **fields}
-            # Leads born in the CRM carry no first-touch channel of their own: keep the form's.
-            if lead_row.get("source") == "bitrix" and not segment.utm:
-                fields.pop("B2B_CHANNEL", None)
-        data = event_data(
-            company=target.company,
-            source=lead_row.get("source"),
-            deal_id=target.bitrix_id if target.entity == "deal" else lead_row.get("bitrix_deal_id"),
-            lead_id=target.bitrix_id if target.entity == "lead" else lead_row.get("bitrix_lead_id"),
-            value=fields.get("B2B_DEAL_VALUE"),
-            currency=(record.currency if record else None) if deal_value else None,
-            owner=owner,
-            reason=loss_reason,
-            segment=",".join(segment.segments) if segment else None,
-            channel=segment.channel if segment else None,
-        )
+    return {
+        "tag": tag,
+        "event": event,
+        "flags": flags,
+        "lead_id": str(lead_row.get("lead_id") or cmd.get("lead_id") or "") or None,
+        "entity": target.entity,
+        "crm_id": target.bitrix_id,
+        "crm_lead_id": target.bitrix_id if not is_deal else lead_row.get("bitrix_lead_id"),
+        "crm_deal_id": target.bitrix_id if is_deal else lead_row.get("bitrix_deal_id"),
+        "email": target.customer_email,
+        "phone": normalize_phone(target.customer_phone),
+        "customer_name": target.customer_name,
+        "company": target.company,
+        "owner": owner,
+        "deal_value": str(record.amount) if is_deal and record is not None and record.amount is not None else None,
+        "currency": record.currency if is_deal and record is not None else None,
+        "loss_reason": custom_text(record, CustomField.LOSS_REASON) if is_deal else None,
+        "meeting_at": _meeting_text(target, settings),
+        "lead": _jsonable(lead_row),
+    }
+
+
+async def _publish_milestone(
+    settings: Settings,
+    target: "_Target",
+    cmd: dict[str, Any],
+    *,
+    key: str,
+    tag: str | None = None,
+    event: str | None = None,
+    flags: list[str] | None = None,
+) -> bool:
+    """Queue a ``sales.milestone`` for marketing. Best effort: never fails the journey step."""
+    if not target.customer_email:
+        return False
     try:
-        await sync_b2b_contact(
-            settings,
-            email=target.customer_email,
-            full_name=lead_row.get("full_name") or target.customer_name,
-            phone=normalize_phone(target.customer_phone),
-            tags=tags,
-            subscribe=subscribe,
-            fields=fields or None,
-            event=event.value if event else None,
-            event_data=data,
-        )
-        return True
-    except (ActiveCampaignError, ActiveCampaignNotConfigured) as exc:
-        logger.warning(
-            "crm_tag_activecampaign_failed",
-            extra={"tags": ",".join(tags)[:200], "error": str(exc)[:200]},
-        )
+        payload = await _milestone_payload(settings, target, cmd, tag=tag, event=event, flags=list(flags or []))
+        return bool(await platform_events.publish_now(platform_events.IntegrationEvent(MILESTONE_EVENT, key, payload)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("crm_milestone_publish_failed", extra={"tag": tag, "event": event, "error": str(exc)[:200]})
         return False
 
 
-async def _marketing_event(target: "_Target", settings: Settings, params: dict[str, Any]) -> str:
-    """A lifecycle event without an SA-* tag (deal_lost): ActiveCampaign only, best effort."""
-    event = MarketingEvent(params["event"])
-    if not settings.activecampaign_b2b_enabled:
-        raise _Skip("activecampaign_disabled")
+async def _marketing_event(target: "_Target", settings: Settings, params: dict[str, Any], cmd: dict[str, Any]) -> str:
+    """A lifecycle event without an SA-* tag (deal_lost): marketing only."""
+    event = str(params["event"])
     if not target.customer_email:
         raise _Skip("no_customer_email")
-    if not _test_recipient_allowed(settings, target.customer_email):
-        raise _Skip("not_in_test_recipients")
-    if not await _sync_activecampaign(settings, target, tags=[], event=event):
-        raise _Skip("activecampaign_failed")
-    return f"activecampaign:{event.value}"
+    step = f"{cmd.get('workflow_id') or target.entity + '-' + str(target.bitrix_id)}:{cmd.get('step_key') or event}"
+    if not await _publish_milestone(settings, target, cmd, key=f"milestone:{step}", event=event):
+        raise _Skip("marketing_not_queued")
+    return f"marketing:{event}"
 
 
 async def _campaign_email(settings: Settings, params: dict[str, Any]) -> str:
@@ -1187,10 +1067,6 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
     params = cmd.get("params") or {}
     if action == "campaign_email":
         return await _campaign_email(settings, params)
-    if action == "marketing_email":
-        return await _marketing_email(settings, params)
-    if action == "marketing_signal":
-        return await _marketing_signal(settings, params)
     if (
         action == "email"
         and params.get("template") in MARKETING_EMAILS
@@ -1243,16 +1119,10 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         ]
         text = "⚠️ سجلات مطابقة بالبريد أو الهاتف (Possible duplicates):\n" + "\n".join(links)
         await crm.add_note(subject, text)
-        if (
-            settings.activecampaign_b2b_enabled
-            and target.customer_email
-            and _test_recipient_allowed(settings, target.customer_email)
-        ):
-            try:  # A11: AC automations can exclude or merge flagged contacts
-                await sync_b2b_contact(settings, email=target.customer_email, tags=["flag:duplicate"])
-            except (ActiveCampaignError, ActiveCampaignNotConfigured) as exc:
-                logger.warning("crm_duplicate_flag_failed", extra={"error": str(exc)[:200]})
-        await _marketing_tags(settings, target.customer_email, ["flag:duplicate"])
+        # A11: marketing tags the contact flag:duplicate (AC automations can exclude or merge it).
+        await _publish_milestone(
+            settings, target, cmd, key=f"milestone:duplicate:{target.entity}:{target.bitrix_id}", flags=["flag:duplicate"]
+        )
         return ",".join(f"{k.value.upper()}:{len(v)}" for k, v in others.items())
 
     if action == "tag":
@@ -1262,7 +1132,7 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         return await _start_sequence(target, settings, params, cmd.get("lead_id"))
 
     if action == "marketing_event":
-        return await _marketing_event(target, settings, params)
+        return await _marketing_event(target, settings, params, cmd)
 
     if action == "email":
         if not target.customer_email:
@@ -1558,284 +1428,7 @@ async def crm_campaign_audience(tag: str, exclude: list[str]) -> list[dict]:
     ]
 
 
-# =========================================================================== marketing automations
-# Backend replacement of the ActiveCampaign automation builder (domain/marketing_automations.py,
-# workflows/marketing_workflow.py, application/marketing_automations.py).
-
-
-async def _marketing_tags(settings: Settings, email: str | None, tags: list[str]) -> None:
-    """Mirror tags on the marketing contact (no automation start). Best effort."""
-    from app.modules.sales.application.marketing_automations import MarketingAutomations, automations_on
-
-    if not email or not automations_on(settings) or not _test_recipient_allowed(settings, email):
-        return
-    try:
-        async with crm_session() as session:
-            await MarketingAutomations(CrmRepository(session), settings).record(email=email, tags=tags)
-    except Exception as exc:  # noqa: BLE001 - never fails the journey step
-        logger.warning("crm_marketing_tags_failed", extra={"error": str(exc)[:200]})
-
-
-async def _marketing_hook(settings: Settings, target: "_Target", tag: str, cmd: dict[str, Any]) -> bool:
-    """An SA-* milestone: mirror the tags AC gets onto the marketing contact, start the automations
-    the lifecycle event routes to (A01), score intent, and route the invited decision maker (A05).
-    Best effort: never fails the tag step."""
-    from app.modules.sales.application.marketing_automations import MarketingAutomations, automations_on
-
-    email = target.customer_email
-    if not email or not automations_on(settings) or not _test_recipient_allowed(settings, email):
-        return False
-    lead_row = target.lead_row or {}
-    lead_id = str(lead_row.get("lead_id") or cmd.get("lead_id") or "") or None
-    event = EVENT_FOR_TAG.get(tag)
-    intake = tag == Tag.REGISTERED.value
-    segment = _segment(settings, lead_row) if tag in (Tag.REGISTERED.value, Tag.BOOKED.value) else None
-    tags = [tag]
-    if intake:
-        source = lead_row.get("source")
-        tags += [*([f"form:{FORM_TAG.get(source, source)}"] if source else []), *(segment.tags() if segment else ["stage:lead"])]
-    if event is not None:
-        stage_tag = STAGE_TAG_FOR_EVENT.get(event)
-        tags += [*([stage_tag] if stage_tag else []), event_tag(event)]
-    try:
-        async with crm_session() as session:
-            service = MarketingAutomations(CrmRepository(session), settings)
-            await service.record(
-                email=email,
-                tags=tags,
-                event=event.value if event else None,
-                full_name=lead_row.get("full_name") or target.customer_name,
-                company=target.company,
-                lead_id=lead_id,
-            )
-            if intake and segment is not None:
-                await service.signals(
-                    email=email, codes=[*segment.behavior, *(["mql"] if segment.mql else [])], detail="intake"
-                )
-            if event == MarketingEvent.DEMO_REQUESTED:
-                await service.signals(email=email, codes=[], daily=["demo_requested"], detail="booked")
-            invite = segment.invite_email if segment is not None else None
-            invite_event = (
-                MarketingEvent.DM_INVITED if intake else MarketingEvent.DM_MEETING_BOOKED
-                if tag == Tag.BOOKED.value else None
-            )
-            if invite and invite_event and _test_recipient_allowed(settings, invite):
-                await service.record(
-                    email=invite,
-                    tags=["invite:dm", event_tag(invite_event)],
-                    event=invite_event.value,
-                    company=target.company or lead_row.get("company"),
-                    fields={
-                        "invited_by": lead_row.get("full_name") or target.customer_name,
-                        "meeting_at": _meeting_text(target, settings) if invite_event == MarketingEvent.DM_MEETING_BOOKED else None,
-                    },
-                )
-        return True
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("crm_marketing_hook_failed", extra={"tag": tag, "error": str(exc)[:200]})
-        return False
-
-
-async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
-    """One automation email: the first ready template of ``templates`` (variant, then base)."""
-    from app.modules.sales.domain.unsubscribe import click_url
-
-    email_to = params.get("email")
-    if not email_to:
-        raise _Skip("no_customer_email")
-    if not _test_recipient_allowed(settings, email_to):
-        raise _Skip("not_in_test_recipients")
-    if await _unsubscribed(email_to):
-        raise _Skip("unsubscribed")
-    unsubscribe = build_unsubscribe_url(settings.api_public_base_url, settings.crm_unsubscribe_secret, email_to)
-    if _is_production(settings) and not unsubscribe:
-        raise _Skip("unsubscribe_link_unavailable (set CRM_UNSUBSCRIBE_SECRET)")
-    keys = [str(k) for k in params.get("templates") or []]
-    async with crm_session() as session:
-        repo = CrmRepository(session)
-        template = await repo.ready_template(keys)
-        contact = await repo.get_marketing_contact(params["email_key"]) or {}
-        lead_row = await repo.get_lead(params["lead_id"]) if params.get("lead_id") else None
-    if template is None:
-        raise _Skip(f"copy_missing:{keys[-1] if keys else '-'}")
-    key = str(template["template_key"])
-    fields = contact.get("fields") or {}
-    name = (lead_row or {}).get("full_name") or contact.get("full_name") or ""
-    booking = with_utm(settings.crm_booking_url, source="crm_automation", medium="email", campaign=key)
-    button = template.get("button_url") or booking
-    ctx = SalesEmailContext(
-        recipient_name=str(name).split()[0] if str(name).split() else "عميلنا العزيز",
-        company=(lead_row or {}).get("company") or contact.get("company"),
-        booking_url=click_url(settings.api_public_base_url, settings.crm_unsubscribe_secret, params["email_key"], booking, key),
-        extra={
-            "content": {
-                "subject": template["subject"],
-                "heading": template.get("heading"),
-                "lines": template.get("lines") or [],
-                "button_label": template.get("button_label"),
-                "button_url": click_url(
-                    settings.api_public_base_url, settings.crm_unsubscribe_secret, params["email_key"], button, key
-                ),
-            },
-            "invited_by": fields.get("invited_by"),
-            "meeting_at_text": fields.get("meeting_at"),
-        },
-        videos=video_links(settings),
-        unsubscribe_url=unsubscribe,
-    )
-    ref = None
-    if (settings.crm_email_provider or "sendpulse").lower() == "sendpulse":
-        try:
-            ref = await _send_via_sendpulse(settings, email_to, key, ctx)
-        except _ProviderUnavailable as exc:
-            ref = f"resend:{await _send_email(settings, email_to, key, ctx)} (fallback: {exc})"
-    else:
-        ref = f"resend:{await _send_email(settings, email_to, key, ctx)}"
-    if params.get("capped", True):
-        async with crm_session() as session:
-            await CrmRepository(session).mark_marketing_email(params["email_key"], datetime.now(timezone.utc))
-    await _marketing_comment(settings, lead_row, f"✉️ أتمتة التسويق «{params.get('automation')}»: أُرسل البريد «{key}» إلى {email_to}.")
-    return ref
-
-
-async def _marketing_comment(settings: Settings, lead_row: dict[str, Any] | None, text: str) -> None:
-    """Timeline note for the rep on the lead's deal (else lead). Best effort."""
-    if not lead_row:
-        return
-    entity, bitrix_id = (
-        ("deal", lead_row.get("bitrix_deal_id")) if lead_row.get("bitrix_deal_id") else ("lead", lead_row.get("bitrix_lead_id"))
-    )
-    if not bitrix_id:
-        return
-    try:
-        await _crm().add_note(ref(entity, int(bitrix_id)), text)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("crm_marketing_comment_failed", extra={"error": str(exc)[:200]})
-
-
-async def _marketing_signal(settings: Settings, params: dict[str, Any]) -> str:
-    """A rep task from an automation row (A06 pricing_return, A08 onboarding_handover)."""
-    from app.modules.sales.application.marketing import SalesSignalService
-
-    email = params.get("email")
-    if not email:
-        raise _Skip("no_customer_email")
-    async with crm_session() as session:
-        outcome = await SalesSignalService(CrmRepository(session), settings).handle(
-            str(params["signal"]), email, {"automation": params.get("automation"), "row": params.get("row")}
-        )
-    if outcome in ("unknown_contact", "not_in_bitrix", "duplicate"):
-        raise _Skip(outcome)
-    if outcome == "failed":
-        raise ApplicationError("signal task failed", type="CrmSignalFailed")
-    return outcome
-
-
-async def _lead_closed(lead_row: dict[str, Any] | None, automation: str) -> str | None:
-    """The CRM says the lead is junk / the deal is lost (no SA tag for those): stop the automation."""
-    if not lead_row:
-        return None
-    crm = _crm()
-    async with crm_session() as session:
-        repo = CrmRepository(session)
-        lead_map = await repo.stage_map("lead")
-        deal_map = await repo.stage_map("deal")
-    if lead_row.get("bitrix_deal_id"):
-        deal = await crm.get(deal_ref(lead_row["bitrix_deal_id"]))
-        stage = resolve_deal_stage(deal.status, deal_map, deal.stage_group) if deal else None
-        if deal is None:
-            return "deal_deleted"
-        if stage == DealStage.LOST:
-            return "deal:lost"
-        return None
-    if lead_row.get("bitrix_lead_id"):
-        lead = await crm.get(lead_ref(lead_row["bitrix_lead_id"]))
-        if lead is None:
-            return "lead_deleted"
-        stage = resolve_lead_stage(lead.status, lead_map, lead.stage_group)
-        if stage == LeadStage.JUNK:
-            return "stage:junk"
-    return None
-
-
-@activity.defn
-async def crm_marketing_gate(cmd: dict) -> dict:
-    """May a marketing automation run its next row?
-
-    ``cmd``: automation, email, email_key, lead_id?, row, action, capped.
-    Returns ``{"stop": reason}``, ``{"wait_until": iso}`` (already got a marketing email today), or
-    ``{"tags": [...], "intent": n}`` (go; tags pick the row's variant).
-    """
-    from app.modules.sales.application.marketing_automations import automations_on
-    from app.modules.sales.domain.intent import WINDOW
-    from app.modules.sales.domain.marketing_automations import AUTOMATIONS, enabled, stop_reason
-
-    settings = _settings()
-    automation = AUTOMATIONS.get(str(cmd["automation"]))
-    if automation is None:
-        return {"stop": "unknown_automation"}
-    if not enabled(automation.key, automations_on(settings), settings.crm_marketing_automations):
-        return {"stop": "automation_disabled"}
-    email = cmd.get("email")
-    if await _unsubscribed(email):
-        return {"stop": "unsubscribed"}
-    now = datetime.now(timezone.utc)
-    async with crm_session() as session:
-        repo = CrmRepository(session)
-        contact = await repo.get_marketing_contact(cmd["email_key"]) or {}
-        intent = await repo.intent_score(cmd["email_key"], now - WINDOW)
-        lead_row = await repo.get_lead(cmd["lead_id"]) if cmd.get("lead_id") else None
-    tags = contact.get("tags") or []
-    reason = stop_reason(automation, tags, intent)
-    if reason is None and automation.lead_only and settings.crm_enabled:
-        try:
-            reason = await _lead_closed(lead_row, automation.key)
-        except (CrmNotConfigured, ApplicationError):
-            reason = None
-    if reason:
-        logger.info("crm_marketing_stopped", extra={"automation": automation.key, "row": cmd.get("row"), "reason": reason})
-        return {"stop": reason}
-    if cmd.get("capped"):
-        last = contact.get("last_marketing_email_at")
-        if last is not None:
-            last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
-            if _ksa_day(last) == _ksa_day(now):
-                calendar = BusinessCalendar()
-                tomorrow = (now.astimezone(calendar.tz) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-                return {"wait_until": calendar.next_open(tomorrow).isoformat()}
-    return {"tags": tags, "intent": intent}
-
-
-@activity.defn
-async def crm_marketing_run(cmd: dict) -> None:
-    """Projection of a marketing run for the admin view (crm.marketing_runs)."""
-    async with crm_session() as session:
-        await CrmRepository(session).upsert_marketing_run(
-            cmd["workflow_id"],
-            automation=cmd["automation"],
-            email_key=cmd["email_key"],
-            lead_id=cmd.get("lead_id"),
-            status=cmd.get("status") or "running",
-            current_step=cmd.get("step"),
-            detail=cmd.get("detail"),
-        )
-
-
-@activity.defn
-async def crm_start_marketing(cmd: dict) -> str | None:
-    """Start the follow-up automation (``then``, e.g. warm → exploring)."""
-    from app.modules.sales.application.marketing_automations import MarketingAutomations
-
-    async with crm_session() as session:
-        return await MarketingAutomations(CrmRepository(session), _settings()).start(
-            str(cmd["automation"]), email=str(cmd["email"]), lead_id=cmd.get("lead_id")
-        )
-
-
 ACTIVITIES = [
-    crm_marketing_gate,
-    crm_marketing_run,
-    crm_start_marketing,
     crm_campaign_audience,
     crm_sequence_gate,
     crm_start_nurture,

@@ -25,7 +25,7 @@ from app.modules.sales.domain.automation_matrix import (
 )
 from app.modules.sales.domain.policies import BusinessCalendar
 from app.modules.sales.domain.whatsapp_catalog import CATALOG
-from app.modules.sales.infrastructure.emails import MESSAGES
+from app.modules.messaging.infrastructure.b2b_emails import MESSAGES
 from app.modules.sales.workflows.deal_workflow import DealJourneyWorkflow
 from app.modules.sales.workflows.lead_workflow import LeadJourneyWorkflow
 from app.modules.sales.workflows.nurture_workflow import NurtureWorkflow, nurture_workflow_id

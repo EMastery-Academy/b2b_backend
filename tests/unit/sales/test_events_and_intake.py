@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.modules.integrations.domain.models import EntityKind, EntityRef
-from app.modules.sales.infrastructure.emails import MESSAGES, SalesEmailContext, build_sales_email
+from app.modules.messaging.infrastructure.b2b_emails import MESSAGES, SalesEmailContext, build_sales_email
 from app.modules.sales.presentation.schemas import LeadIntakeIn
 from tests.unit.sales.crm_fakes import bitrix
 

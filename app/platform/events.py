@@ -30,6 +30,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 # Modules that declare SUBSCRIPTIONS. Listed explicitly so a subscriber is never active by
 # accident (same rule as the API router list).
 SUBSCRIPTION_MODULES: tuple[str, ...] = (
+    "app.modules.sales.subscriptions",
     "app.modules.marketing.subscriptions",
     "app.modules.hr.subscriptions",
 )
@@ -99,4 +100,21 @@ async def publish(session: AsyncSession, event: IntegrationEvent) -> int:
             },
         )
         queued += max(result.rowcount or 0, 0)
+    return queued
+
+
+async def publish_now(event: IntegrationEvent) -> int:
+    """Queue ``event`` in its own transaction on the platform database and commit.
+
+    For callers whose own unit of work lives elsewhere (Temporal activities, the CRM schema
+    on ``CRM_DATABASE_URL``): not atomic with their write, so they publish after it succeeded
+    and rely on the event key to make a repeat a no-op.
+    """
+    if not subscribers_for(event.name):
+        return 0
+    from app.core.database import get_async_engine
+
+    async with AsyncSession(get_async_engine()) as session:
+        queued = await publish(session, event)
+        await session.commit()
     return queued

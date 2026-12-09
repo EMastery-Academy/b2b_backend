@@ -142,54 +142,33 @@ class FormNotifier:
         )
         return outcome
 
-    async def sync_activecampaign(self, row: dict[str, Any], *, client=None) -> str:
-        """Best-effort ActiveCampaign contact for a submission: base tags + ``form:<key>`` + list.
-
-        Idempotent (contact/sync by email, duplicate tags ignored). Returns synced | skipped | failed."""
-        settings = self._settings
-        if not settings.activecampaign_b2b_enabled:
-            return "skipped"
+    async def publish_marketing(self, row: dict[str, Any]) -> str:
+        """``sales.form_submitted`` for marketing (the ActiveCampaign contact: base tags,
+        ``form:<key>``, list, lead_created). Returns queued | skipped | failed; never raises."""
         payload = json.loads(row.get("payload_json") or "{}")
         contact = extract_contact(payload) if isinstance(payload, dict) else {}
         email = row.get("email") or contact.get("email")
         if not email:
             return "skipped"
-        from app.modules.sales.domain.marketing import (
-            MarketingEvent,
-            contact_fields,
-            event_data,
-            event_tag,
-        )
-        from app.modules.integrations.infrastructure.activecampaign.client import (
-            parse_tags,
-            sync_b2b_contact,
-        )
+        from app.platform import events as platform_events
 
-        source = f"form:{row['form_key']}"
-        company = row.get("company") or contact.get("company")
+        event = platform_events.IntegrationEvent(
+            "sales.form_submitted",
+            f"form:{row['submission_id']}",
+            {
+                "submission_id": str(row["submission_id"]),
+                "form_key": row["form_key"],
+                "email": email,
+                "full_name": row.get("full_name") or contact.get("full_name"),
+                "phone": row.get("phone") or contact.get("phone"),
+                "company": row.get("company") or contact.get("company"),
+            },
+        )
         try:
-            await sync_b2b_contact(
-                settings,
-                email=email,
-                full_name=row.get("full_name") or contact.get("full_name"),
-                phone=row.get("phone") or contact.get("phone"),
-                tags=[
-                    *parse_tags(settings.activecampaign_b2b_base_tags),
-                    source,
-                    event_tag(MarketingEvent.LEAD_CREATED),
-                ],
-                subscribe=True,
-                fields=contact_fields(
-                    lead_row=None, company=company, stage=MarketingEvent.LEAD_CREATED, source=source
-                ),
-                event=MarketingEvent.LEAD_CREATED.value,
-                event_data=event_data(source=source, company=company),
-                client=client,
-            )
-        except Exception as exc:  # noqa: BLE001 - marketing mirror; never blocks the submission
-            logger.warning("crm_form_activecampaign_failed", extra={"form": row.get("form_key"), "error": str(exc)[:200]})
+            return "queued" if await platform_events.publish_now(event) else "skipped"
+        except Exception as exc:  # noqa: BLE001 - never blocks the submission
+            logger.warning("crm_form_marketing_publish_failed", extra={"form": row.get("form_key"), "error": str(exc)[:200]})
             return "failed"
-        return "synced"
 
     async def notify(self, row: dict[str, Any]) -> str:
         """Email the form's team; on failure the fallback list. Returns notified | failed."""

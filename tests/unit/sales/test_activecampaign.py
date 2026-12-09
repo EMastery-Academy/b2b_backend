@@ -1,4 +1,5 @@
-"""ActiveCampaign marketing mirror: client safety/idempotency, journey tags, form submissions."""
+"""ActiveCampaign marketing mirror: client safety/idempotency, journey tags (sales.milestone ->
+marketing mirror), form submissions (sales.form_submitted -> marketing mirror)."""
 
 import json
 from contextlib import asynccontextmanager
@@ -18,7 +19,9 @@ from app.modules.integrations.infrastructure.activecampaign.client import (
     parse_tags,
     sync_b2b_contact,
 )
+from app.modules.marketing.application import mirror
 from app.modules.sales.workflows import activities
+from tests.unit.marketing import bridge
 
 pytestmark = pytest.mark.anyio
 
@@ -177,13 +180,17 @@ def _journey_settings(**overrides) -> SimpleNamespace:
     return _settings(**values)
 
 
+class _Calls(list):
+    """ActiveCampaign calls; ``flush(settings)`` delivers the queued milestones to marketing."""
+
+
 @pytest.fixture
-def journey(monkeypatch):
+def journey(monkeypatch, outbox):
     @asynccontextmanager
     async def session():
         yield None
 
-    calls = []
+    calls = _Calls()
 
     async def fake_sync(settings, **kwargs):
         calls.append(kwargs)
@@ -191,14 +198,21 @@ def journey(monkeypatch):
 
     monkeypatch.setattr(activities, "crm_session", session)
     monkeypatch.setattr(activities, "CrmRepository", _Repo)
-    monkeypatch.setattr(activities, "sync_b2b_contact", fake_sync)
+
+    async def no_user(user_id):
+        return None
+
+    monkeypatch.setattr(activities, "_user", no_user)
+    calls.flush = bridge.install(monkeypatch, outbox, fake_sync)
+    calls.fake_sync = fake_sync
     return calls
 
 
 async def test_registered_tag_adds_base_and_source_tags(journey) -> None:
     target = _target(source="booking_form", full_name="سارة المطيري")
     ref = await activities._apply_tag(None, {"lead_id": "L1"}, target, _journey_settings(), {"tag": "SA-Registered"})
-    assert ref == "db:SA-Registered,activecampaign"
+    assert ref == "db:SA-Registered,marketing"
+    await journey.flush(_journey_settings())
     call = journey[0]
     assert {k: call[k] for k in ("email", "full_name", "phone", "tags", "subscribe", "event")} == {
         "email": "sara@elite.sa", "full_name": "سارة المطيري", "phone": "966551234567",
@@ -209,17 +223,17 @@ async def test_registered_tag_adds_base_and_source_tags(journey) -> None:
 
 async def test_milestone_tag_only_adds_that_tag(journey) -> None:
     await activities._apply_tag(None, {"lead_id": "L1"}, _target(), _journey_settings(), {"tag": "SA-Won"})
+    await journey.flush(_journey_settings())
     assert journey[0]["tags"] == ["SA-Won", "stage:customer", "evt:deal_won"] and journey[0]["subscribe"] is False
 
 
 async def test_disabled_or_not_test_recipient_sends_nothing(journey) -> None:
-    ref = await activities._apply_tag(
-        None, {"lead_id": "L1"}, _target(), _journey_settings(activecampaign_b2b_enabled=False), {"tag": "SA-Won"}
-    )
-    assert ref == "db:SA-Won"
-    await activities._apply_tag(
-        None, {"lead_id": "L1"}, _target(), _journey_settings(crm_test_recipients="other@x.y"), {"tag": "SA-Won"}
-    )
+    off = _journey_settings(activecampaign_b2b_enabled=False)
+    assert await activities._apply_tag(None, {"lead_id": "L1"}, _target(), off, {"tag": "SA-Won"}) == "db:SA-Won,marketing"
+    await journey.flush(off)
+    other = _journey_settings(crm_test_recipients="other@x.y")
+    await activities._apply_tag(None, {"lead_id": "L2"}, _target(lead_id="L2"), other, {"tag": "SA-Won"})
+    await journey.flush(other)
     assert journey == []
 
 
@@ -227,9 +241,10 @@ async def test_activecampaign_failure_never_fails_the_step(monkeypatch, journey)
     async def broken(settings, **kwargs):
         raise ActiveCampaignError("/contact/sync", "HTTP_500", retryable=True)
 
-    monkeypatch.setattr(activities, "sync_b2b_contact", broken)
+    monkeypatch.setattr(mirror, "_sync_b2b_contact", broken)
     ref = await activities._apply_tag(None, {"lead_id": "L1"}, _target(), _journey_settings(), {"tag": "SA-Booked"})
-    assert ref == "db:SA-Booked"
+    assert ref == "db:SA-Booked,marketing"
+    assert await journey.flush(_journey_settings()) == 1  # logged by the mirror, never raised
 
 
 # ------------------------------------------------------------------ form submissions
@@ -242,17 +257,35 @@ def _row(**extra) -> dict:
     }
 
 
-async def test_form_submission_is_mirrored_with_form_tag() -> None:
+def _mirror_with(monkeypatch, settings, fake):
+    monkeypatch.setattr(mirror, "get_settings", lambda: settings)
+
+    async def sync(s, **kwargs):
+        return await sync_b2b_contact(s, client=fake.client(), **kwargs)
+
+    return sync
+
+
+async def test_form_submission_is_mirrored_with_form_tag(monkeypatch, outbox) -> None:
     fake = FakeAC()
     notifier = FormNotifier(None, None, _settings())
-    assert await notifier.sync_activecampaign(_row(), client=fake.client()) == "synced"
+    assert await notifier.publish_marketing(_row()) == "queued"
+    (event,) = outbox.named("sales.form_submitted")
+    assert event.key == "form:S1" and event.payload["email"] == "omar@corp.sa"
+    await mirror.on_form_submitted(event, sync=_mirror_with(monkeypatch, _settings(), fake))
     names = {name for name, tid in fake.tags.items() if any(tid == t for _, t in fake.contact_tags)}
     assert names == {"b2b", "b2b-sales-academy", "form:team-training-48h", "evt:lead_created"}
     assert fake.lists == [("77", "3")]
 
 
-async def test_form_submission_skips_and_swallows_errors() -> None:
-    assert await FormNotifier(None, None, _settings(activecampaign_b2b_enabled=False)).sync_activecampaign(_row()) == "skipped"
-    assert await FormNotifier(None, None, _settings()).sync_activecampaign(_row(email=None, payload_json="{}")) == "skipped"
+async def test_form_submission_skips_and_swallows_errors(monkeypatch, outbox) -> None:
+    assert await FormNotifier(None, None, _settings()).publish_marketing(_row(email=None, payload_json="{}")) == "skipped"
+    assert await FormNotifier(None, None, _settings()).publish_marketing(_row()) == "queued"
+    assert await FormNotifier(None, None, _settings()).publish_marketing(_row()) == "skipped"  # same submission
+    (event,) = outbox.named("sales.form_submitted")
+    off = FakeAC()
+    await mirror.on_form_submitted(event, sync=_mirror_with(monkeypatch, _settings(activecampaign_b2b_enabled=False), off))
+    assert off.calls == []
     fake = FakeAC(fail_first=10, status=500)
-    assert await FormNotifier(None, None, _settings()).sync_activecampaign(_row(), client=fake.client()) == "failed"
+    await mirror.on_form_submitted(event, sync=_mirror_with(monkeypatch, _settings(), fake))  # logged, never raised
+    assert fake.calls

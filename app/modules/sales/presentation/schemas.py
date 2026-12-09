@@ -41,7 +41,7 @@ class AttributionIn(BaseModel):
     fbclid: str | None = None
     referrer: str | None = None
     landing_path: str | None = None
-    # Kept in payload_json for channel classification (domain/segmentation.py), not in columns.
+    # Kept in payload_json for channel classification (marketing/domain/segmentation.py), not in columns.
     utm_id: str | None = Field(default=None, max_length=200)
     gbraid: str | None = Field(default=None, max_length=300)
     wbraid: str | None = Field(default=None, max_length=300)
@@ -133,7 +133,7 @@ class LeadIntakeIn(BaseModel):
     @field_validator("behavior", mode="before")
     @classmethod
     def _behavior(cls, value: object) -> object:
-        from app.modules.sales.domain.segmentation import clean_behavior
+        from app.modules.marketing.public import clean_behavior
 
         return clean_behavior(value) if isinstance(value, list) else []
 
@@ -177,35 +177,6 @@ class LeadIntakeIn(BaseModel):
         )
 
 
-class VisitorIn(BaseModel):
-    """A landing visitor who left an email (hero box) before booking: stage 1 «زائر معروف»."""
-
-    model_config = ConfigDict(extra="ignore", populate_by_name=True)
-
-    email: str = Field(max_length=254)
-    source: str = Field(default="hero", pattern=r"^[a-z0-9_-]{2,30}$")
-    attribution: AttributionIn | None = None
-    last_touch: AttributionIn | None = Field(default=None, alias="lastTouch")
-    behavior: list[str] = Field(default_factory=list, max_length=60)
-    # source="page": a visitor we already know opened a topic page (/pricing, /paths, /how, /ai).
-    page: str | None = Field(default=None, pattern=r"^/[a-z0-9/_-]{0,40}$")
-
-    @field_validator("email")
-    @classmethod
-    def _email(cls, value: str) -> str:
-        value = value.strip()
-        if not EMAIL_RE.match(value):
-            raise ValueError("invalid email")
-        return value
-
-    @field_validator("behavior", mode="before")
-    @classmethod
-    def _behavior(cls, value: object) -> object:
-        from app.modules.sales.domain.segmentation import clean_behavior
-
-        return clean_behavior(value) if isinstance(value, list) else []
-
-
 class LeadIntakeOut(BaseModel):
     lead_id: UUID | None
     status: Literal["accepted", "duplicate", "skipped"]
@@ -238,7 +209,7 @@ class CrmLeadOut(BaseModel):
     assigned_user_id: int | None
     created_at: datetime
     updated_at: datetime
-    # Derived from the booking answers (domain/segmentation.py).
+    # Derived from the booking answers (marketing/domain/segmentation.py).
     channel: str | None = None
     segments: list[str] = Field(default_factory=list)
     segment_tags: list[str] = Field(default_factory=list)
@@ -247,7 +218,7 @@ class CrmLeadOut(BaseModel):
     @classmethod
     def _segment(cls, data: object) -> object:
         if isinstance(data, dict) and "payload_json" in data and "segment_tags" not in data:
-            from app.modules.sales.domain.segmentation import lead_segment
+            from app.modules.marketing.public import lead_segment
 
             segment = lead_segment(data)
             data = {**data, "channel": segment.channel, "segments": segment.segments, "segment_tags": segment.tags()}
@@ -344,26 +315,3 @@ class WebinarCampaignIn(BaseModel):
     audience_tag: str = Field(default="SA-Nurture", max_length=40)
     exclude_tags: list[str] = Field(default_factory=lambda: ["SA-Won"])
     dry_run: bool = True
-
-
-class MarketingTemplateIn(BaseModel):
-    """Copy of one marketing automation email (crm.marketing_templates), written by marketing.
-
-    Placeholders in subject / heading / lines / button label: {name} {company} {invited_by} {meeting_at}."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    subject: str = Field(min_length=2, max_length=200)
-    heading: str | None = Field(default=None, max_length=200)
-    lines: list[str] = Field(min_length=1, max_length=12)
-    button_label: str | None = Field(default=None, max_length=80)
-    button_url: str | None = Field(default=None, max_length=500, pattern=r"^https://")
-    ready: bool = False
-
-    @field_validator("lines")
-    @classmethod
-    def _lines(cls, value: list[str]) -> list[str]:
-        cleaned = [line.strip() for line in value if line and line.strip()]
-        if not cleaned or any(len(line) > 1500 for line in cleaned):
-            raise ValueError("1-12 non-empty paragraphs of at most 1500 characters")
-        return cleaned

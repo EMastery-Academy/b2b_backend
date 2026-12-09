@@ -213,17 +213,6 @@ class CrmReconciler:
             except Exception as exc:  # noqa: BLE001
                 await self._repo.mark_event(str(event["event_id"]), "failed", str(exc))
 
-        if hasattr(self._starter, "start_marketing"):
-            from app.modules.sales.application.marketing_automations import retry_pending_starts
-
-            try:
-                marketing = await retry_pending_starts(self._repo, self._settings, self._starter)
-            except Exception:  # noqa: BLE001
-                logger.exception("crm_reconcile_marketing_failed")
-                marketing = 0
-            if marketing:
-                stats["marketing"] = marketing
-
         stats["leads"] = await self._poll("lead")
         stats["deals"] = await self._poll("deal")
         return stats

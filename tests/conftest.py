@@ -33,3 +33,14 @@ def disable_shared_caches_for_unit_tests():
         yield
     finally:
         settings.public_cache_enabled = previous
+
+
+@pytest.fixture(autouse=True)
+def outbox(monkeypatch):
+    """Unit tests never write platform.outbox: published events land in memory."""
+    from app.platform import events
+    from tests.outbox import MemoryOutbox
+
+    memory = MemoryOutbox()
+    monkeypatch.setattr(events, "publish_now", memory.publish_now)
+    return memory

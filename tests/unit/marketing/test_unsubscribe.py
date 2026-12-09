@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.modules.sales.domain.unsubscribe import make_token, read_token, unsubscribe_url
-from app.modules.sales.infrastructure.emails import SalesEmailContext, build_sales_email
-from app.modules.sales.presentation import router as crm_router
+from app.modules.marketing.domain.unsubscribe import make_token, read_token, unsubscribe_url
+from app.modules.messaging.infrastructure.b2b_emails import SalesEmailContext, build_sales_email
+from app.modules.marketing.presentation import router as crm_router
 
 SECRET = "x" * 40
 
@@ -75,10 +75,43 @@ async def test_get_shows_a_confirmation_page_and_never_unsubscribes() -> None:
 
 
 @pytest.mark.anyio
-async def test_post_tags_the_address_once(monkeypatch) -> None:
-    tags: list[tuple[str, str]] = []
+async def test_post_stores_the_unsubscribe_and_tells_sales_once(monkeypatch, outbox) -> None:
+    contacts: dict[str, list[str]] = {}
 
     class Repo:
+        def __init__(self, session) -> None:
+            pass
+
+        async def get_marketing_contact(self, key):
+            return {"tags": contacts[key]} if key in contacts else None
+
+        async def upsert_marketing_contact(self, *, email_key, email, tags=None, **_):
+            contacts[email_key] = list(dict.fromkeys([*contacts.get(email_key, []), *(tags or [])]))
+            return contacts[email_key]
+
+    monkeypatch.setattr(crm_router, "MarketingRepository", Repo)
+    settings = SimpleNamespace(crm_unsubscribe_secret=SECRET, activecampaign_b2b_enabled=False)
+    token = make_token(SECRET, "sara@elite.sa")
+    first = await crm_router.unsubscribe(t=token, session=None, settings=settings)
+    again = await crm_router.unsubscribe(t=token, session=None, settings=settings)
+    assert first.status_code == again.status_code == 200
+    assert list(contacts.values()) == [["SA-Unsubscribed"]]
+    (event,) = outbox.named("marketing.unsubscribed")
+    assert event.payload == {"email": "sara@elite.sa"}
+    refused = await crm_router.unsubscribe(t="forged.token", session=None, settings=settings)
+    assert refused.status_code == 400 and len(outbox.events) == 1
+
+
+@pytest.mark.anyio
+async def test_sales_stops_journey_marketing_after_the_event(monkeypatch, outbox) -> None:
+    from contextlib import asynccontextmanager
+
+    from app.modules.sales.application import subscribers
+    from app.platform.events import IntegrationEvent
+
+    tags: list[tuple[str, str]] = []
+
+    class SalesRepo:
         def __init__(self, session) -> None:
             pass
 
@@ -88,12 +121,16 @@ async def test_post_tags_the_address_once(monkeypatch) -> None:
             tags.append((subject_key, tag))
             return True
 
-    monkeypatch.setattr(crm_router, "CrmRepository", Repo)
-    settings = SimpleNamespace(crm_unsubscribe_secret=SECRET, activecampaign_b2b_enabled=False)
-    token = make_token(SECRET, "sara@elite.sa")
-    first = await crm_router.unsubscribe(t=token, session=None, settings=settings)
-    again = await crm_router.unsubscribe(t=token, session=None, settings=settings)
-    assert first.status_code == again.status_code == 200
+    @asynccontextmanager
+    async def session():
+        yield None
+
+    import app.modules.sales.infrastructure.database as sales_db
+    import app.modules.sales.infrastructure.repositories as sales_repos
+
+    monkeypatch.setattr(sales_db, "crm_session", session)
+    monkeypatch.setattr(sales_repos, "CrmRepository", SalesRepo)
+    event = IntegrationEvent("marketing.unsubscribed", "unsubscribed:k", {"email": "sara@elite.sa"})
+    await subscribers.on_unsubscribed(event)
+    await subscribers.on_unsubscribed(event)  # redelivery
     assert tags == [("email:sara@elite.sa", "SA-Unsubscribed")]
-    refused = await crm_router.unsubscribe(t="forged.token", session=None, settings=settings)
-    assert refused.status_code == 400 and len(tags) == 1

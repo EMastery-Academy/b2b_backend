@@ -71,7 +71,7 @@ forges the vendor webhook (see `test_bitrix_simulator.py`).
 `platform.schema_migrations` by `scripts/apply_sql_migration.py` (`--apply-pending`, `--pending`,
 `--record`, `--baseline`, `--detect`).
 
-## Status (2026-12-08)
+## Status (2026-12-09)
 
 - Done: platform skeleton, identity, outbox, crm → `sales` and b2b → `catalog` ported with all 341
   tests green, local E2E (simulator journey, catalog parity with B2C).
@@ -83,6 +83,14 @@ forges the vendor webhook (see `test_bitrix_simulator.py`).
   `sales/domain/models.py` and the field-code settings. DB columns and workflow inputs keep the
   `bitrix_*` names until cutover (replay safety). Webhook: `POST /api/v1/crm/webhooks/crm`
   (`/webhooks/bitrix24` kept as alias); status: `GET /api/v1/admin/crm/provider/status`.
-- Next: split `marketing/` out of sales with outbox events, messaging failover service
-  (`get_email_senders`), staging deploy, cutover script. Plan:
+- Done: `marketing/` split out of sales (2026-12-09). The two talk through outbox events only:
+  `sales.milestone`, `sales.form_submitted` and `sales.contact_snapshot` go to marketing;
+  `marketing.sales_signal` and `marketing.unsubscribed` go to sales. Sales imports only
+  `marketing.public`, and `tests/unit/test_module_boundaries.py` enforces it. Marketing runs its own
+  worker module and queue (`mastery-b2b-marketing`). Email rendering and sending are shared in
+  `messaging/` (`b2b_emails.py`, `b2b_email.py`). Event table and cutover snapshot:
+  `app/modules/marketing/README.md`.
+- Next: messaging failover service (`get_email_senders` replacing the SendPulse→Resend branch in
+  `messaging/application/b2b_email.py`), staging deploy, cutover script (copy rows, then
+  `POST /admin/crm/marketing/snapshot`). Plan:
   `~/.claude/plans/newwebsitebackend-app-modules-b2b-b2b-s-shimmying-gray.md`.

@@ -1,10 +1,11 @@
-"""One backend marketing automation (domain/marketing_automations.py) for one contact.
+"""One backend marketing automation (domain/automations.py) for one contact.
 
 ``MarketingAutomationWorkflow`` replaces an ActiveCampaign automation: it sleeps until each row is
 due (anchor + offset, moved into the KSA sending window), asks ``crm_marketing_gate`` whether the
 contact may still get it (unsubscribed, booked, became a customer, duplicate, intent goal reached,
 automation switched off → stop; already got a marketing email today → wait for tomorrow), then runs
-the row through ``crm_step`` (idempotent per workflow id + step key, so a retry never sends twice).
+the row through ``crm_step`` (marketing's step guard; activity name kept from B2C), idempotent per
+workflow id + step key, so a retry never sends twice.
 
 A run that reaches its end may start the next automation (A03 warm → A04 exploring).
 Id: ``crm-mkt-{automation}-{email key}[-{ref}]``; started by ``MarketingAutomations.start``.
@@ -19,19 +20,18 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from app.modules.sales.domain.automation_matrix import scaled
-    from app.modules.sales.domain.marketing_automations import (
+    from app.modules.marketing.domain.automations import (
         AUTOMATIONS,
         Action,
         variants,
     )
-    from app.modules.sales.domain.policies import BusinessCalendar
-    from app.modules.sales.workflows.activities import (
+    from app.modules.marketing.workflows.activities import (
         crm_marketing_gate,
         crm_marketing_run,
         crm_start_marketing,
-        crm_step,
     )
+    from app.modules.marketing.workflows.activities import marketing_step as crm_step
+    from app.platform.calendar import BusinessCalendar, scaled
 
 GATE_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=5),

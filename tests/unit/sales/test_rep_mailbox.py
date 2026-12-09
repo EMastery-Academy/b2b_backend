@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.modules.integrations.infrastructure.bitrix.client import BitrixError
-from app.modules.sales.infrastructure.emails import SalesEmailContext
+from app.modules.messaging.infrastructure.b2b_emails import SalesEmailContext
 from app.modules.sales.workflows import activities
 from app.modules.sales.workflows.activities import _RepMailboxUnavailable, _send_from_rep_mailbox, _Target
 from tests.unit.sales.crm_fakes import bitrix, crm_record, user as crm_user

@@ -204,7 +204,7 @@ async def test_tag_is_written_once_to_db_and_bitrix_field(monkeypatch) -> None:
     )
     crm = _Crm()
     ref = await activities._apply_tag(bitrix(crm, settings), {"lead_id": "L1"}, target, settings, {"tag": "SA-Booked", "row": 3})
-    assert ref == "db:SA-Booked,bitrix"
+    assert ref == "db:SA-Booked,marketing,bitrix"  # marketing: the sales.milestone event was queued
     assert crm.updates == [(9000001, {"UF_CRM_SA_TAGS": ["SA-Registered", "SA-Booked"]})]
     with pytest.raises(activities._Skip, match="already_tagged"):
         await activities._apply_tag(bitrix(crm, settings), {"lead_id": "L1"}, target, settings, {"tag": "SA-Booked", "row": 3})
@@ -222,7 +222,7 @@ def _academy_settings(assets: str) -> SimpleNamespace:
 
 
 def test_matrix_emails_use_the_academy_design_with_images_and_dark_mode() -> None:
-    from app.modules.sales.infrastructure.emails import SalesEmailContext, build_sales_email
+    from app.modules.messaging.infrastructure.b2b_emails import SalesEmailContext, build_sales_email
 
     ctx = SalesEmailContext(recipient_name="سارة", company="النخبة", rep_name="إبراهيم", meeting_date="الخميس 10 ديسمبر 2026",
                             meeting_time="11:00 ص", meeting_link="https://meet.google.com/x", booking_url="https://b.k/x")
@@ -240,7 +240,7 @@ def test_matrix_emails_use_the_academy_design_with_images_and_dark_mode() -> Non
 def test_arabic_meeting_labels() -> None:
     from datetime import datetime
 
-    from app.modules.sales.infrastructure.emails import arabic_date, arabic_time
+    from app.modules.messaging.infrastructure.b2b_emails import arabic_date, arabic_time
 
     assert arabic_date(datetime(2026, 12, 10, 11, 0)) == "الخميس 10 ديسمبر 2026"
     assert arabic_time(datetime(2026, 12, 10, 15, 30)) == "3:30 م"

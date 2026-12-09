@@ -1,10 +1,11 @@
-"""Starts the backend marketing automations (domain/marketing_automations.py) and scores intent.
+"""Starts the backend marketing automations (domain/automations.py) and scores intent.
 
 Called wherever a lifecycle event already happens (the journeys' tag step, the known-visitor
 endpoint, landing page visits, tracked email clicks):
 
     record(email, tags, event)   mirror the contact's tags (the ones AC gets) + start automations
-    signals(email, [codes])      first-party intent points; "high_intent" rep task at 50;
+    signals(email, [codes])      first-party intent points; "high_intent" rep task at 50
+                                 (a ``marketing.sales_signal`` event: sales creates the task);
                                  a lead back on /pricing starts A06
 
 Best effort everywhere: a failure is logged and never fails the caller (a booking, a journey step).
@@ -19,23 +20,24 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from app.core.config import Settings
-from app.modules.sales.domain.intent import (
+from app.modules.marketing.domain.intent import (
     ALERT_AT,
     ALERT_COOLDOWN,
     WINDOW,
     email_key,
     scored,
 )
-from app.modules.sales.domain.marketing_automations import (
+from app.modules.marketing.domain.automations import (
     AUTOMATIONS,
     automations_for,
     enabled,
     marketing_workflow_id,
 )
-from app.modules.sales.domain.policies import BusinessCalendar
-from app.modules.sales.infrastructure.repositories import CrmRepository
+from app.modules.marketing.application.signals import publish_sales_signal
+from app.modules.marketing.infrastructure.repositories import MarketingRepository
+from app.platform.calendar import BusinessCalendar
 
-logger = logging.getLogger("app.crm.marketing_automations")
+logger = logging.getLogger("app.marketing.automations")
 
 # Behaviour flags are cumulative on the page (the landing re-sends all of them), so each counts once
 # per contact: stored on this fixed day. Page visits count once per KSA day.
@@ -47,11 +49,11 @@ def automations_on(settings: Settings) -> bool:
 
 
 class MarketingAutomations:
-    def __init__(self, repo: CrmRepository, settings: Settings, starter=None, signal_service=None) -> None:
+    def __init__(self, repo: MarketingRepository, settings: Settings, starter=None, signal_publisher=None) -> None:
         self._repo = repo
         self._settings = settings
-        self._starter = starter  # CrmWorkflowStarter; resolved lazily
-        self._signal_service = signal_service  # SalesSignalService; injected by tests
+        self._starter = starter  # MarketingStarter; resolved lazily
+        self._publish_signal = signal_publisher or publish_sales_signal  # injected by tests
 
     # ------------------------------------------------------------------ events
 
@@ -112,9 +114,9 @@ class MarketingAutomations:
         try:
             starter = self._starter
             if starter is None:
-                from app.modules.sales.infrastructure.temporal import get_crm_starter
+                from app.modules.marketing.infrastructure.temporal import get_marketing_starter
 
-                starter = self._starter = await get_crm_starter(settings)
+                starter = self._starter = await get_marketing_starter(settings)
             await starter.start_marketing(workflow_id, payload)
         except Exception as exc:  # noqa: BLE001 - kept for the reconciler
             logger.warning("crm_marketing_start_failed", extra={"automation": automation, "error": str(exc)[:200]})
@@ -172,18 +174,17 @@ class MarketingAutomations:
                 return
         if set(contact.get("tags") or []) & {"stage:customer", "flag:duplicate"}:
             return
-        service = self._signal_service
-        if service is None:
-            from app.modules.sales.application.marketing import SalesSignalService
+        # Sales creates the task (deduped per signal, lead and day); the alert is marked once the
+        # signal is queued, so the 30-day cooldown starts with the request.
+        await self._publish_signal(
+            "high_intent", email, {"score": score, "source": "backend_intent"},
+            key=f"intent:{contact['email_key']}:{now:%Y-%m-%d}",
+        )
+        await self._repo.mark_intent_alert(contact["email_key"], now)
+        logger.info("crm_intent_alert", extra={"score": score})
 
-            service = SalesSignalService(self._repo, self._settings)
-        outcome = await service.handle("high_intent", email, {"score": score, "source": "backend_intent"})
-        if outcome in ("task_created", "duplicate"):
-            await self._repo.mark_intent_alert(contact["email_key"], now)
-        logger.info("crm_intent_alert", extra={"score": score, "outcome": outcome})
 
-
-async def retry_pending_starts(repo: CrmRepository, settings: Settings, starter, *, limit: int = 50) -> int:
+async def retry_pending_starts(repo: MarketingRepository, settings: Settings, starter, *, limit: int = 50) -> int:
     """Reconciler: start marketing runs whose first start failed (Temporal was unreachable)."""
     if not automations_on(settings):
         return 0

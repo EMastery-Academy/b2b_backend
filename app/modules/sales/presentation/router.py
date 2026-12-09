@@ -1,9 +1,9 @@
-"""Server-to-server CRM endpoints: lead intake (landing page), the CRM outbound webhook,
-ActiveCampaign automation webhooks and landing-page forms."""
+"""Server-to-server CRM endpoints: lead intake (landing page), the CRM outbound webhook and
+landing-page forms. Marketing's endpoints on the same /crm prefix (visitors, ActiveCampaign
+webhooks, unsubscribe, tracked clicks) live in marketing/presentation/router.py."""
 
 from __future__ import annotations
 
-import hmac
 import logging
 
 import json
@@ -24,19 +24,12 @@ from app.modules.sales.application.services import (
 from app.modules.sales.infrastructure.database import get_crm_session
 from app.modules.sales.infrastructure.repositories import CrmRepository
 from app.modules.sales.infrastructure.temporal import LazyCrmStarter
-from app.modules.sales.presentation.schemas import LeadIntakeIn, LeadIntakeOut, VisitorIn, WebhookAck
+from app.modules.sales.presentation.schemas import LeadIntakeIn, LeadIntakeOut, WebhookAck
+from app.platform.http import parse_form_body, read_body, require_intake_key
 
 logger = logging.getLogger("app.crm.router")
 
 router = APIRouter(prefix="/crm", tags=["CRM"])
-
-
-def _require_intake_key(settings: Settings, provided: str | None) -> None:
-    expected = settings.crm_intake_key or ""
-    if not expected:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="CRM intake is not configured")
-    if not provided or not hmac.compare_digest(provided.encode(), expected.encode()):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid intake key")
 
 
 @router.post(
@@ -52,7 +45,7 @@ async def submit_lead(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> LeadIntakeOut:
-    _require_intake_key(settings, x_intake_key)
+    require_intake_key(settings, x_intake_key)
     if body.hp:  # honeypot: accept silently, store nothing
         return LeadIntakeOut(lead_id=None, status="skipped")
     service = LeadIntakeService(CrmRepository(session), LazyCrmStarter(settings), settings)
@@ -66,49 +59,6 @@ async def submit_lead(
         extra={"lead_id": result.lead_id, "lead_created": result.created, "workflow_started": result.workflow_started},
     )
     return LeadIntakeOut(lead_id=result.lead_id, status="accepted" if result.created else "duplicate")
-
-
-async def _handle_visitor(payload: dict, settings: Settings) -> None:
-    from app.modules.sales.application.marketing import KnownVisitorService
-    from app.modules.sales.infrastructure.database import crm_session
-
-    try:
-        async with crm_session() as session:
-            outcome = await KnownVisitorService(CrmRepository(session), settings).handle(payload)
-        logger.info("crm_visitor_outcome", extra={"outcome": outcome})
-    except Exception:  # noqa: BLE001 - best effort; the visitor can still book
-        logger.exception("crm_visitor_crashed")
-
-
-@router.post(
-    "/visitors",
-    response_model=WebhookAck,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="A landing visitor left an email before booking (stage «known»): ActiveCampaign contact only",
-)
-async def submit_visitor(
-    body: VisitorIn,
-    background: BackgroundTasks,
-    x_intake_key: str | None = Header(default=None, alias="X-Intake-Key"),
-    settings: Settings = Depends(get_settings),
-) -> WebhookAck:
-    from app.modules.sales.application.marketing_automations import automations_on
-
-    _require_intake_key(settings, x_intake_key)
-    if not settings.crm_enabled or not (settings.activecampaign_b2b_enabled or automations_on(settings)):
-        return WebhookAck(status="disabled")
-    background.add_task(_handle_visitor, body.model_dump(mode="json", by_alias=True), settings)
-    return WebhookAck(status="accepted")
-
-
-async def _read_body(request: Request, max_bytes: int) -> bytes:
-    declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > max_bytes:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Payload too large")
-    body = await request.body()
-    if len(body) > max_bytes:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Payload too large")
-    return body
 
 
 @router.post(
@@ -126,7 +76,7 @@ async def crm_webhook(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> WebhookAck:
-    body = await _read_body(request, settings.crm_webhook_max_payload_bytes)
+    body = await read_body(request, settings.crm_webhook_max_payload_bytes)
     payload: object = body
     if "application/json" in request.headers.get("content-type", ""):
         try:
@@ -156,63 +106,12 @@ async def crm_webhook(
     return WebhookAck(status=outcome)
 
 
-# --------------------------------------------------------------------------- ActiveCampaign signals
-
-
-async def _handle_sales_signal(signal: str, email: str, payload: dict, settings: Settings) -> None:
-    from app.modules.sales.application.marketing import SalesSignalService
-    from app.modules.sales.infrastructure.database import crm_session
-
-    try:
-        async with crm_session() as session:
-            outcome = await SalesSignalService(CrmRepository(session), settings).handle(signal, email, payload)
-        logger.info("crm_ac_signal_outcome", extra={"signal": signal, "outcome": outcome})
-    except Exception:  # noqa: BLE001 - AC does not retry; the log is the record
-        logger.exception("crm_ac_signal_crashed", extra={"signal": signal})
-
-
-@router.post(
-    "/webhooks/activecampaign/{signal}",
-    response_model=WebhookAck,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="ActiveCampaign automation webhook: a sales signal (high_intent, reengaged, proposal_inactive) "
-    "becomes a task for the lead's rep in Bitrix",
-)
-async def activecampaign_webhook(
-    signal: str,
-    request: Request,
-    background: BackgroundTasks,
-    token: str | None = Query(default=None, max_length=200),
-    settings: Settings = Depends(get_settings),
-) -> WebhookAck:
-    from app.modules.sales.application.marketing import contact_email
-    from app.modules.sales.domain.marketing import SALES_SIGNALS
-
-    expected = settings.activecampaign_b2b_webhook_token or ""
-    if not expected:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="ActiveCampaign webhook is not configured")
-    if not token or not hmac.compare_digest(token.encode(), expected.encode()):
-        logger.warning("crm_ac_webhook_rejected", extra={"signal": signal[:40]})
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-    if signal not in SALES_SIGNALS:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown signal")
-    body = await _read_body(request, settings.crm_webhook_max_payload_bytes)
-    payload = _parse_form_body(body, request.headers.get("content-type", ""))
-    email = contact_email(payload)
-    if not email:
-        return WebhookAck(status="ignored")
-    if not settings.crm_enabled or not crm_ready(settings):
-        return WebhookAck(status="disabled")
-    background.add_task(_handle_sales_signal, signal, email, payload, settings)
-    return WebhookAck(status="accepted")
-
-
 # --------------------------------------------------------------------------- landing-page forms
 
 
 async def _notify_submission(submission_id: str, settings: Settings) -> None:
-    """After the 2xx: email the team, create the Bitrix lead (webhook → app proxy), mirror the
-    contact to ActiveCampaign, forward.
+    """After the 2xx: email the team, create the CRM lead (webhook → app proxy), tell marketing
+    (``sales.form_submitted``: the ActiveCampaign contact), forward.
     Failures are retried by the CRM worker."""
     from app.modules.sales.application.forms import FormNotifier
     from app.modules.sales.infrastructure.database import crm_session
@@ -228,22 +127,10 @@ async def _notify_submission(submission_id: str, settings: Settings) -> None:
             notifier = FormNotifier(repo, NotificationService(ResendEmailSender(settings)), settings)
             await notifier.notify(row)
             await notifier.sync_bitrix(row)
-            await notifier.sync_activecampaign(row)
+            await notifier.publish_marketing(row)
             await notifier.forward(row)
     except Exception:  # noqa: BLE001 - stored already; the worker retries the notification
         logger.exception("crm_form_post_processing_failed", extra={"submission_id": submission_id})
-
-
-def _parse_form_body(body: bytes, content_type: str) -> dict:
-    if "application/x-www-form-urlencoded" in (content_type or ""):
-        return dict(parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True))
-    try:
-        payload = json.loads(body or b"{}")
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON") from exc
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Expected a JSON object")
-    return payload
 
 
 @router.post(
@@ -267,11 +154,11 @@ async def submit_form(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown form")
     if not form.secret:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Form webhook secret is not configured")
-    body = await _read_body(request, settings.crm_form_max_payload_bytes)
+    body = await read_body(request, settings.crm_form_max_payload_bytes)
     if not verify_framer_signature(form.secret, body, submission_id or "", framer_signature):
         logger.warning("crm_form_signature_rejected", extra={"form": form_key})
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
-    payload = _parse_form_body(body, request.headers.get("content-type", ""))
+    payload = parse_form_body(body, request.headers.get("content-type", ""))
     forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "").split(",")[0].strip()
     row, created = await CrmRepository(session).insert_form_submission(
         form_key=form_key,
@@ -341,7 +228,7 @@ async def submit_public_form(
     if not allowed:
         logger.warning("crm_public_form_origin_rejected", extra={"form": form_key, "origin": origin[:100]})
         return reply(403, {"ok": False, "error": "Origin not allowed"})
-    body = await _read_body(request, settings.crm_form_max_payload_bytes)
+    body = await read_body(request, settings.crm_form_max_payload_bytes)
     try:
         payload = json.loads(body or b"{}")
     except ValueError:
@@ -371,117 +258,3 @@ async def submit_public_form(
         background.add_task(_notify_submission, str(row["submission_id"]), settings)
     logger.info("crm_public_form_submission", extra={"form": form_key, "stored": created})
     return reply(200, {"ok": True, "submission_id": str(row["submission_id"])})
-
-
-# --------------------------------------------------------------------------- unsubscribe (marketing emails)
-
-_UNSUB_PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>{title}</title></head>
-<body style="margin:0;font-family:'IBM Plex Sans Arabic',Tahoma,Arial,sans-serif;background:#f6f6f7;color:#111;">
-<main style="max-width:520px;margin:64px auto;padding:36px 28px;background:#fff;border-radius:20px;text-align:right;">
-<div style="font-size:14px;font-weight:700;color:#ff6555;">ماستري أكاديمي للأعمال</div>
-<h1 style="font-size:24px;margin:12px 0 16px;">{title}</h1>
-<p style="font-size:16px;line-height:1.9;color:#444;">{body}</p>{form}
-</main></body></html>"""
-
-
-def _unsub_html(title: str, body: str, form: str = "", code: int = 200):
-    from fastapi.responses import HTMLResponse
-
-    return HTMLResponse(_UNSUB_PAGE.format(title=title, body=body, form=form), status_code=code,
-                        headers={"Cache-Control": "no-store"})
-
-
-def _unsub_email(settings: Settings, token: str) -> str | None:
-    from app.modules.sales.domain.unsubscribe import read_token
-
-    secret = settings.crm_unsubscribe_secret
-    return read_token(secret, token) if secret else None
-
-
-@router.get("/unsubscribe", include_in_schema=False)
-async def unsubscribe_page(t: str = Query(default="", max_length=600), settings: Settings = Depends(get_settings)):
-    """Confirmation page. GET never unsubscribes: mail scanners open links on their own."""
-    import html
-
-    if _unsub_email(settings, t) is None:
-        return _unsub_html("الرابط غير صالح", "تعذّر التحقق من رابط إلغاء الاشتراك. ردّوا على أي رسالة منا ونوقفها لكم.", code=400)
-    form = (
-        f'<form method="post" action="?t={html.escape(t)}">'
-        '<button type="submit" style="margin-top:12px;padding:14px 30px;border:0;border-radius:999px;'
-        'background:#111;color:#fff;font-size:16px;font-weight:700;cursor:pointer;">إلغاء الاشتراك</button></form>'
-    )
-    return _unsub_html(
-        "إلغاء الاشتراك",
-        "بإلغاء الاشتراك ما بتوصلكم رسائل المتابعة والنصائح من أكاديمية المبيعات. "
-        "رسائل مواعيدكم المؤكدة وعروضكم تبقى كما هي.",
-        form,
-    )
-
-
-@router.post("/unsubscribe", include_in_schema=False)
-async def unsubscribe(
-    t: str = Query(default="", max_length=600),
-    session: AsyncSession = Depends(get_crm_session),
-    settings: Settings = Depends(get_settings),
-):
-    """The button on the page, or a mail client's RFC 8058 one-click request (List-Unsubscribe-Post)."""
-    from app.modules.sales.domain.automation_matrix import Tag
-
-    email = _unsub_email(settings, t)
-    if email is None:
-        return _unsub_html("الرابط غير صالح", "تعذّر التحقق من رابط إلغاء الاشتراك.", code=400)
-    created = await CrmRepository(session).add_tag(
-        subject_key=f"email:{email}", tag=Tag.UNSUBSCRIBED.value, lead_id=None, bitrix_lead_id=None,
-        bitrix_deal_id=None, email=email, phone=None, matrix_row=None,
-    )
-    if created and settings.activecampaign_b2b_enabled:
-        try:
-            from app.modules.integrations.infrastructure.activecampaign.client import sync_b2b_contact
-
-            await sync_b2b_contact(settings, email=email, full_name=None, phone=None,
-                                   tags=[Tag.UNSUBSCRIBED.value], subscribe=False)
-        except Exception:  # noqa: BLE001 - the unsubscribe itself is stored; AC is a mirror
-            logger.warning("crm_unsubscribe_activecampaign_failed")
-    logger.info("crm_unsubscribed", extra={"new": created})
-    return _unsub_html("تم إلغاء الاشتراك", "ما بتوصلكم رسائل المتابعة والنصائح منا بعد الآن. "
-                       "ومتى ما حبيتوا ترجعون، ردّوا على أي رسالة منا.")
-
-
-# --------------------------------------------------------------------------- tracked clicks (marketing automation emails)
-
-
-async def _record_click(settings: Settings, data: dict) -> None:
-    from app.modules.sales.application.marketing_automations import MarketingAutomations
-    from app.modules.sales.infrastructure.database import crm_session
-
-    try:
-        async with crm_session() as session:
-            repo = CrmRepository(session)
-            contact = await repo.get_marketing_contact(str(data.get("k") or ""))
-            if contact:
-                await MarketingAutomations(repo, settings).signals(
-                    email=contact["email"], codes=[], daily=["email_click"], detail=str(data.get("t") or "")[:80]
-                )
-    except Exception:  # noqa: BLE001 - the redirect never depends on it
-        logger.warning("crm_click_record_failed")
-
-
-@router.get("/r", include_in_schema=False)
-async def tracked_click(
-    background: BackgroundTasks,
-    t: str = Query(default="", max_length=2000),
-    settings: Settings = Depends(get_settings),
-):
-    """Link in a marketing automation email: count the click (intent +15/day), then redirect."""
-    from fastapi.responses import RedirectResponse
-
-    from app.modules.sales.domain.unsubscribe import read_click_token
-
-    secret = settings.crm_unsubscribe_secret
-    data = read_click_token(secret, t) if secret else None
-    if data is None:
-        return RedirectResponse(settings.crm_booking_url or "https://business.sales.emasteryacademy.com/", status_code=302)
-    background.add_task(_record_click, settings, data)
-    return RedirectResponse(str(data["u"]), status_code=302, headers={"Cache-Control": "no-store"})

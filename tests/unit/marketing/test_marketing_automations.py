@@ -1,4 +1,4 @@
-"""Backend marketing automations (domain/marketing_automations.py): routing, variants, the generic
+"""Backend marketing automations (domain/automations.py): routing, variants, the generic
 workflow on Temporal's time-skipping server, intent scoring and the start service."""
 
 import uuid
@@ -11,9 +11,9 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from tests.unit.sales.crm_fakes import crm_record
-from app.modules.sales.application.marketing_automations import MarketingAutomations
-from app.modules.sales.domain import intent
-from app.modules.sales.domain.marketing_automations import (
+from app.modules.marketing.application.automations import MarketingAutomations
+from app.modules.marketing.domain import intent
+from app.modules.marketing.domain.automations import (
     AUTOMATIONS,
     LEAD_DONE,
     Key,
@@ -25,9 +25,9 @@ from app.modules.sales.domain.marketing_automations import (
     variants,
 )
 from app.modules.sales.domain.policies import BusinessCalendar
-from app.modules.sales.domain.unsubscribe import click_url, read_click_token
-from app.modules.sales.infrastructure.emails import SalesEmailContext, _marketing_copy
-from app.modules.sales.workflows.marketing_workflow import MarketingAutomationWorkflow
+from app.modules.marketing.domain.unsubscribe import click_url, read_click_token
+from app.modules.messaging.infrastructure.b2b_emails import SalesEmailContext, _marketing_copy
+from app.modules.marketing.workflows.marketing_workflow import MarketingAutomationWorkflow
 
 pytestmark = pytest.mark.anyio
 SECRET = "s" * 40
@@ -307,12 +307,14 @@ class FakeStarter:
 
 
 class FakeSignals:
+    """Stands in for publish_sales_signal (the marketing.sales_signal event)."""
+
     def __init__(self):
         self.calls = []
 
-    async def handle(self, signal, email, payload):
+    async def __call__(self, signal, email, payload, *, key=None):
         self.calls.append((signal, email, payload))
-        return "task_created"
+        return 1
 
 
 def _settings(**overrides):
@@ -389,10 +391,12 @@ async def test_unknown_contacts_are_not_scored():
 
 from contextlib import asynccontextmanager
 
-from app.modules.sales.application.marketing import KnownVisitorService
+from app.modules.marketing.application import mirror
+from app.modules.marketing.application.visitors import KnownVisitorService
+from app.modules.marketing.workflows import activities as mkt_activities
 from app.modules.sales.workflows import activities
-from tests.unit.sales.test_segmentation import _row
-from tests.unit.sales.test_segmentation import _settings as _seg_settings
+from tests.unit.marketing.test_segmentation import _row
+from tests.unit.marketing.test_segmentation import _settings as _seg_settings
 
 
 class HookRepo(FakeRepo):
@@ -409,15 +413,12 @@ class HookRepo(FakeRepo):
     async def add_tag(self, **_):
         return True
 
-    async def find_lead_by_email(self, email):
-        return None
-
     async def stage_map(self, entity):
         return {}
 
 
 @pytest.fixture
-def hooked(monkeypatch):
+def hooked(monkeypatch, outbox):
     repo = object.__new__(HookRepo)
     FakeRepo.__init__(repo)  # HookRepo.__init__ is a no-op
     HookRepo.shared = repo
@@ -436,16 +437,24 @@ def hooked(monkeypatch):
     async def get_starter(settings=None):
         return starter
 
-    import app.modules.sales.application.marketing_automations as service_module
-    import app.modules.sales.infrastructure.temporal as temporal_module
+    import app.modules.marketing.infrastructure.temporal as temporal_module
 
     monkeypatch.setattr(activities, "crm_session", session)
     monkeypatch.setattr(activities, "CrmRepository", HookRepo)
-    monkeypatch.setattr(activities, "sync_b2b_contact", fake_sync)
     monkeypatch.setattr(activities, "_user", fake_user)
-    monkeypatch.setattr(temporal_module, "get_crm_starter", get_starter)
-    monkeypatch.setattr(service_module, "MarketingAutomations", MarketingAutomations)
-    return repo, starter
+    monkeypatch.setattr(mirror, "marketing_session", session)
+    monkeypatch.setattr(mirror, "MarketingRepository", HookRepo)
+    monkeypatch.setattr(mirror, "_sync_b2b_contact", fake_sync)
+    monkeypatch.setattr(temporal_module, "get_marketing_starter", get_starter)
+
+    async def tag(target, settings, tag_name):
+        """The journey's tag step, then the outbox delivering its sales.milestone to marketing."""
+        ref = await activities._apply_tag(None, {"lead_id": "L1"}, target, settings, {"tag": tag_name})
+        monkeypatch.setattr(mirror, "get_settings", lambda: settings)
+        await outbox.deliver()
+        return ref
+
+    return repo, starter, tag
 
 
 def _hook_settings(**overrides):
@@ -463,8 +472,8 @@ def _lead_target(record=None):
 
 
 async def test_intake_routes_the_lead_and_the_invited_decision_maker(hooked):
-    repo, starter = hooked
-    await activities._apply_tag(None, {"lead_id": "L1"}, _lead_target(), _hook_settings(), {"tag": "SA-Registered"})
+    repo, starter, tag = hooked
+    await tag(_lead_target(), _hook_settings(), "SA-Registered")
     started = {spec["automation"]: spec for _, spec in starter.started}
     assert set(started) == {"hot", "dm_invite"}  # _row(): time:month + an invited decision maker
     assert started["hot"]["email"] == "sara@elite.sa" and started["hot"]["lead_id"] == "L1"
@@ -477,25 +486,27 @@ async def test_intake_routes_the_lead_and_the_invited_decision_maker(hooked):
 
 
 async def test_booking_scores_and_tells_the_invitee(hooked):
-    repo, starter = hooked
+    repo, starter, tag = hooked
     settings = _hook_settings()
-    await activities._apply_tag(None, {"lead_id": "L1"}, _lead_target(), settings, {"tag": "SA-Registered"})
+    await tag(_lead_target(), settings, "SA-Registered")
     target = _lead_target(record={"UF_MEETING": "2026-12-10T10:00:00+03:00"})
-    await activities._apply_tag(None, {"lead_id": "L1"}, target, settings, {"tag": "SA-Booked"})
+    await tag(target, settings, "SA-Booked")
     assert "stage:sql" in repo.contacts[intent.email_key("sara@elite.sa")]["tags"]
     assert "demo_requested" in {s[1] for s in repo.signals}
     assert [spec["automation"] for _, spec in starter.started][-1] == "dm_booked"
 
 
 async def test_hook_is_silent_when_switched_off(hooked):
-    repo, starter = hooked
+    repo, starter, tag = hooked
     settings = _hook_settings(crm_marketing_automations_enabled=False)
-    await activities._apply_tag(None, {"lead_id": "L1"}, _lead_target(), settings, {"tag": "SA-Registered"})
-    assert repo.contacts == {} and starter.started == []
+    assert "marketing" in await tag(_lead_target(), settings, "SA-Registered")
+    # The contact is linked to its lead (the visitor endpoint needs it), nothing else happens.
+    (contact,) = repo.contacts.values()
+    assert contact["tags"] == [] and contact["lead_id"] == "L1" and starter.started == []
 
 
 async def test_known_visitor_starts_and_page_visits_score(hooked):
-    repo, starter = hooked
+    repo, starter, _ = hooked
     settings = _hook_settings()
     service = KnownVisitorService(repo, settings, sync=lambda *a, **k: None, automations=MarketingAutomations(repo, settings, starter))
 
@@ -532,17 +543,11 @@ class MailRepo:
     def __init__(self, session=None):
         pass
 
-    async def email_has_tag(self, email, tag):
-        return False
-
     async def ready_template(self, keys):
         return MailRepo.template if MailRepo.template and MailRepo.template["template_key"] in keys else None
 
     async def get_marketing_contact(self, key):
-        return {"full_name": "سارة المطيري", "company": "النخبة", "fields": {}}
-
-    async def get_lead(self, lead_id):
-        return None
+        return {"full_name": "سارة المطيري", "company": "النخبة", "fields": {}, "tags": []}
 
     async def mark_marketing_email(self, key, at):
         MailRepo.marked.append(key)
@@ -560,10 +565,12 @@ def mail(monkeypatch):
         sent.append((to_email, key, ctx))
         return "sendpulse-email:1"
 
+    from app.modules.messaging.application import b2b_email
+
     MailRepo.template, MailRepo.marked = None, []
-    monkeypatch.setattr(activities, "crm_session", session)
-    monkeypatch.setattr(activities, "CrmRepository", MailRepo)
-    monkeypatch.setattr(activities, "_send_via_sendpulse", send)
+    monkeypatch.setattr(mkt_activities, "marketing_session", session)
+    monkeypatch.setattr(mkt_activities, "MarketingRepository", MailRepo)
+    monkeypatch.setattr(b2b_email, "send_via_sendpulse", send)
     return sent
 
 
@@ -573,8 +580,8 @@ def _mail_params(**extra):
 
 
 async def test_email_without_ready_copy_is_skipped(mail):
-    with pytest.raises(activities._Skip, match="copy_missing:mkt_warm_1"):
-        await activities._marketing_email(_mail_settings(), _mail_params())
+    with pytest.raises(mkt_activities._Skip, match="copy_missing:mkt_warm_1"):
+        await mkt_activities._marketing_email(_mail_settings(), _mail_params())
     assert mail == []
 
 
@@ -584,7 +591,7 @@ VARIANT = "mkt_warm_1" + "_followup"
 async def test_email_uses_the_variant_and_tracks_the_click(mail):
     MailRepo.template = {"template_key": VARIANT, "subject": "{name}، المتابعة", "lines": ["سطر"],
                          "heading": None, "button_label": None, "button_url": None}
-    ref = await activities._marketing_email(_mail_settings(), _mail_params())
+    ref = await mkt_activities._marketing_email(_mail_settings(), _mail_params())
     assert ref == "sendpulse-email:1"
     (to, sent_template, ctx), = mail
     assert to == "sara@elite.sa" and sent_template == VARIANT and ctx.recipient_name == "سارة"
@@ -594,5 +601,5 @@ async def test_email_uses_the_variant_and_tracks_the_click(mail):
 
 
 async def test_email_respects_test_recipients(mail):
-    with pytest.raises(activities._Skip, match="not_in_test_recipients"):
-        await activities._marketing_email(_mail_settings(), _mail_params(email="other@x.co"))
+    with pytest.raises(mkt_activities._Skip, match="not_in_test_recipients"):
+        await mkt_activities._marketing_email(_mail_settings(), _mail_params(email="other@x.co"))

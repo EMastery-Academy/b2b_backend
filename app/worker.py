@@ -30,6 +30,7 @@ from app.modules.temporal.infrastructure.runtime import (
 # Module name -> import path of the module whose ``SPEC`` describes its Temporal worker.
 TEMPORAL_MODULES: dict[str, str] = {
     "sales": "app.modules.sales.worker",
+    "marketing": "app.modules.marketing.worker",
 }
 # Module name -> "module.path:function" of a loop ``async def run(settings, stop)``.
 BACKGROUND_MODULES: dict[str, tuple[str, ...]] = {
@@ -42,6 +43,7 @@ COMPANION_LOOPS: dict[str, tuple[str, ...]] = {
         "app.modules.sales.worker:run_whatsapp_poller",
         "app.modules.sales.worker:run_form_notifier",
     ),
+    "marketing": ("app.modules.marketing.worker:run_marketing_reconciler",),
 }
 ALL_MODULES: tuple[str, ...] = (*TEMPORAL_MODULES, *BACKGROUND_MODULES)
 

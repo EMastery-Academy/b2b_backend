@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 
+from app.platform.calendar import scaled  # noqa: F401 - re-exported for the journeys
+
 
 class Anchor(StrEnum):
     ON_ENTER = "on_enter"  # the moment the stage/event happens
@@ -180,11 +182,6 @@ def ref_to_datetime(ref: str) -> datetime:
 
 def phase(name: str) -> tuple[MatrixRow, ...]:
     return tuple(row for row in MATRIX if row.phase == name)
-
-
-def scaled(delay: timedelta, scale: float) -> timedelta:
-    """Delays shrink by ``scale`` outside production (demo / live testing)."""
-    return delay if scale <= 1 else delay / scale
 
 
 ALL_ROWS: tuple[MatrixRow, ...] = MATRIX + tuple(row for rows in SEQUENCES.values() for row in rows)

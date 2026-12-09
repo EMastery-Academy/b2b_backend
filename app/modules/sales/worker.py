@@ -17,7 +17,6 @@ from app.modules.integrations.infrastructure.registry import crm_ready
 from app.modules.sales.workflows.activities import ACTIVITIES
 from app.modules.sales.workflows.deal_workflow import DealJourneyWorkflow
 from app.modules.sales.workflows.lead_workflow import LeadJourneyWorkflow
-from app.modules.sales.workflows.marketing_workflow import MarketingAutomationWorkflow
 from app.modules.sales.workflows.nurture_workflow import NurtureWorkflow
 from app.modules.sales.workflows.sequence_workflow import HesitantSequenceWorkflow
 from app.modules.sales.workflows.webinar_workflow import WebinarCampaignWorkflow
@@ -34,7 +33,6 @@ SPEC = WorkerSpec(
         NurtureWorkflow,
         WebinarCampaignWorkflow,
         HesitantSequenceWorkflow,
-        MarketingAutomationWorkflow,
     ],
     activities=ACTIVITIES,
     max_concurrent_activities=4,  # the CRM is rate limited (Bitrix: ~2 req/s per webhook)

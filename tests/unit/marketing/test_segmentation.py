@@ -10,12 +10,14 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from tests.unit.marketing import bridge
 from tests.unit.sales.crm_fakes import crm_record, lead_fields, user as crm_user
 from app.core.config import get_settings
-from app.modules.sales.application.marketing import KnownVisitorService
-from app.modules.sales.domain.marketing import CONTACT_FIELDS, SALES_SIGNALS, MarketingEvent
+from app.modules.marketing.application.visitors import KnownVisitorService
+from app.modules.marketing.domain.events import CONTACT_FIELDS, MarketingEvent
+from app.modules.sales.domain.signals import SALES_SIGNALS
 from app.modules.sales.domain.models import Attribution, BookingLead
-from app.modules.sales.domain.segmentation import (
+from app.modules.marketing.domain.segmentation import (
     classify_channel,
     classify_pains,
     email_type,
@@ -23,7 +25,7 @@ from app.modules.sales.domain.segmentation import (
     visitor_segment,
     with_utm,
 )
-from app.modules.sales.presentation import router as crm_router
+from app.modules.marketing.presentation import router as crm_router
 from app.modules.sales.presentation.schemas import CrmLeadOut, LeadIntakeIn
 from app.modules.sales.workflows import activities
 
@@ -238,14 +240,16 @@ def test_pricing_return_signal_exists() -> None:
 
 
 class _Repo:
+    """The sales tag store (activities) and the marketing contact store (visitors)."""
+
     def __init__(self, session=None, lead=None) -> None:
         self._lead = lead
 
     async def add_tag(self, **_) -> bool:
         return True
 
-    async def find_lead_by_email(self, email):
-        return self._lead
+    async def get_marketing_contact(self, key):
+        return {"lead_id": self._lead["lead_id"], "tags": []} if self._lead else None
 
 
 def _settings(**overrides) -> SimpleNamespace:
@@ -262,13 +266,17 @@ def _settings(**overrides) -> SimpleNamespace:
     return SimpleNamespace(**values)
 
 
+class _Calls(list):
+    """ActiveCampaign calls; ``tag(target, settings, tag)`` runs the tag step + the mirror."""
+
+
 @pytest.fixture
-def calls(monkeypatch):
+def calls(monkeypatch, outbox):
     @asynccontextmanager
     async def session():
         yield None
 
-    recorded = []
+    recorded = _Calls()
 
     async def fake_sync(settings, **kwargs):
         recorded.append(kwargs)
@@ -279,8 +287,14 @@ def calls(monkeypatch):
 
     monkeypatch.setattr(activities, "crm_session", session)
     monkeypatch.setattr(activities, "CrmRepository", _Repo)
-    monkeypatch.setattr(activities, "sync_b2b_contact", fake_sync)
     monkeypatch.setattr(activities, "_user", fake_user)
+    flush = bridge.install(monkeypatch, outbox, fake_sync)
+
+    async def tag(target, settings, tag_name):
+        await activities._apply_tag(None, {"lead_id": "L1"}, target, settings, {"tag": tag_name})
+        await flush(settings)
+
+    recorded.tag = tag
     return recorded
 
 
@@ -293,7 +307,7 @@ def _target(record=None) -> activities._Target:
 
 
 async def test_intake_sends_segment_tags_fields_and_invites_the_decision_maker(calls) -> None:
-    await activities._apply_tag(None, {"lead_id": "L1"}, _target(), _settings(), {"tag": "SA-Registered"})
+    await calls.tag(_target(), _settings(), "SA-Registered")
     lead, invitee = calls
     assert lead["tags"][:3] == ["B2B", "B2B-Sales-Academy", "form:booking"]
     assert {"time:month", "plan:lead", "role:gm", "src:meta_ads", "stage:mql", "evt:lead_created"} <= set(lead["tags"])
@@ -306,7 +320,7 @@ async def test_intake_sends_segment_tags_fields_and_invites_the_decision_maker(c
 
 async def test_booking_sends_meeting_time_to_lead_and_invitee(calls) -> None:
     target = _target(record={"UF_MEETING": "2026-12-10T10:00:00+03:00"})
-    await activities._apply_tag(None, {"lead_id": "L1"}, target, _settings(), {"tag": "SA-Booked"})
+    await calls.tag(target, _settings(), "SA-Booked")
     lead, invitee = calls
     assert lead["fields"]["B2B_MEETING_AT"] == invitee["fields"]["B2B_MEETING_AT"]
     assert "2026-12-10" in lead["fields"]["B2B_MEETING_AT"]
@@ -314,16 +328,12 @@ async def test_booking_sends_meeting_time_to_lead_and_invitee(calls) -> None:
 
 
 async def test_invitee_outside_test_recipients_is_not_contacted(calls) -> None:
-    await activities._apply_tag(
-        None, {"lead_id": "L1"}, _target(), _settings(crm_test_recipients="sara@elite.sa"), {"tag": "SA-Registered"}
-    )
+    await calls.tag(_target(), _settings(crm_test_recipients="sara@elite.sa"), "SA-Registered")
     assert [c["email"] for c in calls] == ["sara@elite.sa"]
 
 
 async def test_segmentation_switch_off_keeps_the_old_intake_tags(calls) -> None:
-    await activities._apply_tag(
-        None, {"lead_id": "L1"}, _target(), _settings(crm_segmentation_enabled=False), {"tag": "SA-Registered"}
-    )
+    await calls.tag(_target(), _settings(crm_segmentation_enabled=False), "SA-Registered")
     assert calls[0]["tags"] == ["B2B", "B2B-Sales-Academy", "form:booking", "SA-Registered", "stage:lead", "evt:lead_created"]
 
 

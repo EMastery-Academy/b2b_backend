@@ -13,9 +13,10 @@ from fastapi import FastAPI
 from tests.unit.sales.crm_fakes import crm_record, user as crm_user
 from app.core.config import get_settings
 from app.modules.sales.application.forms import FormNotifier
-from app.modules.sales.application.marketing import SalesSignalService, contact_email
+from app.modules.marketing.application.signals import contact_email
+from app.modules.sales.application.signals import SalesSignalService
 from app.modules.sales.domain.automation_matrix import MATRIX_EMAILS, Tag
-from app.modules.sales.domain.marketing import (
+from app.modules.marketing.domain.events import (
     CONTACT_FIELDS,
     EVENT_FOR_TAG,
     MARKETING_EMAILS,
@@ -30,7 +31,9 @@ from app.modules.integrations.infrastructure.activecampaign.client import (
     ActiveCampaignClient,
     sync_b2b_contact,
 )
-from app.modules.sales.presentation import router as crm_router
+from app.modules.marketing.application import mirror
+from app.modules.marketing.presentation import router as crm_router
+from tests.unit.marketing import bridge
 from app.modules.sales.workflows import activities
 
 pytestmark = pytest.mark.anyio
@@ -241,13 +244,17 @@ def _journey_settings(**overrides) -> SimpleNamespace:
     return _settings(**values)
 
 
+class _Calls(list):
+    """ActiveCampaign calls; ``flush(settings)`` delivers the queued milestones to marketing."""
+
+
 @pytest.fixture
-def journey(monkeypatch):
+def journey(monkeypatch, outbox):
     @asynccontextmanager
     async def session():
         yield None
 
-    calls = []
+    calls = _Calls()
 
     async def fake_sync(settings, **kwargs):
         calls.append(kwargs)
@@ -258,14 +265,15 @@ def journey(monkeypatch):
 
     monkeypatch.setattr(activities, "crm_session", session)
     monkeypatch.setattr(activities, "CrmRepository", _Repo)
-    monkeypatch.setattr(activities, "sync_b2b_contact", fake_sync)
     monkeypatch.setattr(activities, "_user", fake_user)
+    calls.flush = bridge.install(monkeypatch, outbox, fake_sync)
     return calls
 
 
 async def test_milestone_tag_carries_its_lifecycle_event(journey) -> None:
     ref = await activities._apply_tag(None, {"lead_id": "L1"}, _target(), _journey_settings(), {"tag": "SA-Booked"})
-    assert ref == "db:SA-Booked,activecampaign"
+    assert ref == "db:SA-Booked,marketing"
+    await journey.flush(_journey_settings())
     call = journey[0]
     assert call["tags"] == ["SA-Booked", "stage:sql", "evt:demo_requested"]
     assert call["event"] == "demo_requested"
@@ -275,6 +283,7 @@ async def test_milestone_tag_carries_its_lifecycle_event(journey) -> None:
 
 async def test_registered_keeps_intake_tags_and_adds_lead_created(journey) -> None:
     await activities._apply_tag(None, {"lead_id": "L1"}, _target(), _journey_settings(), {"tag": "SA-Registered"})
+    await journey.flush(_journey_settings())
     assert journey[0]["tags"] == [
         "B2B", "B2B-Sales-Academy", "form:booking", "stage:lead", "SA-Registered", "evt:lead_created"
     ]
@@ -283,8 +292,9 @@ async def test_registered_keeps_intake_tags_and_adds_lead_created(journey) -> No
 
 async def test_deal_lost_event_with_value_and_reason(journey) -> None:
     target = _target("deal", record={"OPPORTUNITY": "45000.00", "CURRENCY_ID": "USD", "UF_CRM_LOSS": "السعر"})
-    ref = await activities._marketing_event(target, _journey_settings(), {"event": "deal_lost"})
-    assert ref == "activecampaign:deal_lost"
+    ref = await activities._marketing_event(target, _journey_settings(), {"event": "deal_lost"}, {})
+    assert ref == "marketing:deal_lost"
+    await journey.flush(_journey_settings())
     call = journey[0]
     assert call["tags"] == ["evt:deal_lost"] and call["event"] == "deal_lost"
     assert call["fields"]["B2B_DEAL_VALUE"] == "45000" and call["fields"]["B2B_LOSS_REASON"] == "السعر"
@@ -294,12 +304,15 @@ async def test_deal_lost_event_with_value_and_reason(journey) -> None:
 
 
 async def test_deal_lost_respects_switch_and_test_recipients(journey) -> None:
-    target = _target("deal")
-    with pytest.raises(activities._Skip, match="activecampaign_disabled"):
-        await activities._marketing_event(target, _journey_settings(activecampaign_b2b_enabled=False), {"event": "deal_lost"})
-    with pytest.raises(activities._Skip, match="not_in_test_recipients"):
-        await activities._marketing_event(target, _journey_settings(crm_test_recipients="x@y.z"), {"event": "deal_lost"})
+    # Sales always reports the event; marketing applies its switch and the test-recipient filter.
+    for settings in (_journey_settings(activecampaign_b2b_enabled=False), _journey_settings(crm_test_recipients="x@y.z")):
+        cmd = {"workflow_id": f"crm-deal-1152-{settings.crm_test_recipients}", "step_key": "lost"}
+        assert await activities._marketing_event(_target("deal"), settings, {"event": "deal_lost"}, cmd) == "marketing:deal_lost"
+        await journey.flush(settings)
     assert journey == []
+    no_email = activities._Target(**{**_target("deal").__dict__, "customer_email": None})
+    with pytest.raises(activities._Skip, match="no_customer_email"):
+        await activities._marketing_event(no_email, _journey_settings(), {"event": "deal_lost"}, {})
 
 
 async def test_marketing_emails_skip_only_when_activecampaign_owns_them(monkeypatch) -> None:
@@ -321,11 +334,18 @@ async def test_marketing_emails_skip_only_when_activecampaign_owns_them(monkeypa
 # ------------------------------------------------------------------ forms
 
 
-async def test_form_submission_sends_lead_created() -> None:
+async def test_form_submission_sends_lead_created(monkeypatch, outbox) -> None:
     fake = FakeAC()
     row = {"submission_id": "S1", "form_key": "team-training-48h", "full_name": "Omar", "email": "omar@corp.sa",
            "phone": None, "company": "Corp", "payload_json": "{}"}
-    assert await FormNotifier(None, None, _settings()).sync_activecampaign(row, client=fake.client()) == "synced"
+    assert await FormNotifier(None, None, _settings()).publish_marketing(row) == "queued"
+    (event,) = outbox.named("sales.form_submitted")
+    monkeypatch.setattr(mirror, "get_settings", lambda: _settings())
+
+    async def sync(settings, **kwargs):
+        return await sync_b2b_contact(settings, client=fake.client(), **kwargs)
+
+    await mirror.on_form_submitted(event, sync=sync)
     assert fake.tag_names() == {"b2b", "b2b-sales-academy", "form:team-training-48h", "evt:lead_created"}
     assert fake.events[0]["event"] == "lead_created"
     assert json.loads(fake.events[0]["eventdata"]) == {"source": "form:team-training-48h", "company": "Corp"}
@@ -395,13 +415,9 @@ def test_contact_email_from_ac_webhook_bodies() -> None:
 
 
 @pytest.fixture
-def webhook_app(monkeypatch):
-    received = []
+def webhook_app(monkeypatch, outbox):
+    received = outbox
 
-    async def fake_handle(signal, email, payload, settings):
-        received.append((signal, email))
-
-    monkeypatch.setattr(crm_router, "_handle_sales_signal", fake_handle)
     monkeypatch.setattr(crm_router, "crm_ready", lambda settings: True)
     settings = SimpleNamespace(
         activecampaign_b2b_webhook_token="t" * 32, crm_enabled=True, crm_webhook_max_payload_bytes=65536
@@ -424,6 +440,8 @@ async def test_webhook_endpoint_checks_token_signal_and_email(webhook_app) -> No
         assert no_email.json() == {"status": "ignored"}
         ok = await http.post(f"{url}/high_intent?token={'t' * 32}", data=form)
         assert ok.status_code == 202 and ok.json() == {"status": "accepted"}
+        (event,) = received.named("marketing.sales_signal")
+        assert event.payload["signal"] == "high_intent" and event.payload["email"] == "sara@elite.sa"
         settings.activecampaign_b2b_webhook_token = None
         assert (await http.post(f"{url}/high_intent?token=x", data=form)).status_code == 503
-    assert received == [("high_intent", "sara@elite.sa")]
+    assert len(received.named("marketing.sales_signal")) == 1

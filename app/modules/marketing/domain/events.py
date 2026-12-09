@@ -20,7 +20,19 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from app.modules.sales.domain.automation_matrix import Tag
+
+class Tag(StrEnum):
+    """The sales milestone tags (``sales.milestone`` events carry them). Values are the
+    contract with sales/domain/automation_matrix.Tag; a test keeps the two in step."""
+
+    REGISTERED = "SA-Registered"
+    BOOKED = "SA-Booked"
+    ATTENDED = "SA-Attended"
+    NOSHOW = "SA-NoShow"
+    NURTURE = "SA-Nurture"
+    QUOTE = "SA-Quote"
+    WON = "SA-Won"
+    UNSUBSCRIBED = "SA-Unsubscribed"
 
 
 class MarketingEvent(StrEnum):
@@ -181,48 +193,7 @@ def _number(value: Any) -> str | None:
 # --------------------------------------------------------------------------- AC -> backend signals
 
 
-@dataclass(frozen=True)
-class SalesSignal:
-    key: str
-    title: str  # Bitrix task title ({company} filled in)
-    description: str
-    due_hours: int
-
-
 # ActiveCampaign automations call POST /crm/webhooks/activecampaign/{key} (SALES-01, B2B-03,
-# B2B-05, ENG-02); the backend turns each into a task for the lead's rep in Bitrix.
-SALES_SIGNALS: dict[str, SalesSignal] = {
-    s.key: s
-    for s in (
-        SalesSignal(
-            "high_intent",
-            "عميل مهتم جدًا الآن: {company}",
-            "ActiveCampaign رصد اهتمامًا عاليًا (زيارات متكررة لصفحة الأسعار أو المسارات، أو نقرات على العرض). اتصل به اليوم.",
-            4,
-        ),
-        SalesSignal(
-            "reengaged",
-            "عاد للتفاعل: {company}",
-            "عميل خاسر أو خامل عاد يتفاعل مع رسائل التسويق أو الموقع. تواصل معه لمعرفة إن تغيرت أولوياته.",
-            24,
-        ),
-        SalesSignal(
-            "pricing_return",
-            "العميل يزور الباقات الآن: {company}",
-            "عميل أرسل النموذج ولم يحجز جلسته بعد، وعاد الآن لصفحة الباقات (A06 / S14). اتصل به واسأله أي باقة تناسب فريقه.",
-            2,
-        ),
-        SalesSignal(
-            "onboarding_handover",
-            "عميل جديد للتهيئة: {company}",
-            "تم كسب الصفقة (A08). سلّم العميل لفريق نجاح العملاء: موعد الانطلاق، المسؤول عن الفريق، وخطة أول ٣٠ يومًا.",
-            24,
-        ),
-        SalesSignal(
-            "proposal_inactive",
-            "العرض بلا تفاعل: {company}",
-            "لم يفتح العميل رسائل متابعة العرض منذ أيام. جرّب الاتصال أو قناة أخرى قبل أن تبرد الصفقة.",
-            24,
-        ),
-    )
-}
+# B2B-05, ENG-02) and automation rows end in one (A06, A08): each becomes a ``marketing.sales_signal``
+# event; sales turns it into a task for the lead's rep (sales/domain/signals.py holds the copy).
+SALES_SIGNAL_KEYS = frozenset({"high_intent", "reengaged", "pricing_return", "onboarding_handover", "proposal_inactive"})

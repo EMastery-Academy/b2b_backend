@@ -7,7 +7,6 @@ whether the workflow is already running:
 - lead: ``crm-lead-{crm.leads.lead_id}``
 - deal: ``crm-deal-{bitrix deal id}``
 - nurture: ``crm-nurture-{lead_id}``; hesitant-customer sequence: ``crm-seq-{sequence}-{subject}[-{ref}]``
-- marketing automation: ``crm-mkt-{automation}-{email key}[-{ref}]``
 """
 
 from __future__ import annotations
@@ -124,29 +123,6 @@ class CrmWorkflowStarter:
         except WorkflowAlreadyStartedError:
             pass
         return workflow_id
-
-    async def start_marketing(self, workflow_id: str, spec: dict) -> str:
-        """One marketing automation per contact (a finished or stopped run is not restarted)."""
-        from app.modules.sales.workflows.marketing_workflow import MarketingAutomationWorkflow
-
-        try:
-            await self._client.start_workflow(
-                MarketingAutomationWorkflow.run,
-                spec,
-                id=workflow_id,
-                task_queue=self._queue,
-                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
-            )
-        except WorkflowAlreadyStartedError:
-            pass
-        return workflow_id
-
-    async def cancel_marketing(self, workflow_id: str) -> bool:
-        try:
-            await self._client.get_workflow_handle(workflow_id).signal("cancel")
-        except RPCError:
-            return False
-        return True
 
     async def start_webinar(self, campaign_id: str, campaign: dict) -> str:
         """Row 20: one campaign run per id (a repeated id is refused, never re-sent)."""
