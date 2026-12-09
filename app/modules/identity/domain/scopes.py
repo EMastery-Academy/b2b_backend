@@ -22,6 +22,10 @@ INTEGRATIONS_READ = "integrations:read"
 INTEGRATIONS_ADMIN = "integrations:admin"
 IDENTITY_ADMIN = "identity:admin"
 AUDIT_READ = "audit:read"
+# Content team: email copy and layout only (no automations, no sends to real contacts).
+CONTENT_READ = "content:read"
+CONTENT_WRITE = "content:write"
+CONTENT_PUBLISH = "content:publish"
 # Service API keys (machine callers) — never given to people.
 SALES_INTAKE = "sales:intake"
 
@@ -39,6 +43,9 @@ KNOWN_SCOPES: frozenset[str] = frozenset(
         INTEGRATIONS_ADMIN,
         IDENTITY_ADMIN,
         AUDIT_READ,
+        CONTENT_READ,
+        CONTENT_WRITE,
+        CONTENT_PUBLISH,
         SALES_INTAKE,
     }
 )

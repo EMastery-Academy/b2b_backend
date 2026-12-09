@@ -22,7 +22,15 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.modules.identity import AdminUser, require_permissions
-from app.modules.identity.domain.scopes import MARKETING_READ, MARKETING_WRITE, MESSAGING_READ, MESSAGING_WRITE
+from app.modules.identity.domain.scopes import (
+    CONTENT_PUBLISH,
+    CONTENT_READ,
+    CONTENT_WRITE,
+    MARKETING_READ,
+    MARKETING_WRITE,
+    MESSAGING_READ,
+    MESSAGING_WRITE,
+)
 from app.modules.messaging.application import email_catalog as catalog
 from app.modules.messaging.application.b2b_email import content_links, video_links
 from app.modules.messaging.domain import email_documents as docs
@@ -38,8 +46,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/crm/emails", tags=["Admin CRM email studio"])
 
 # Marketing/content teams edit copy; messaging scopes cover delivery admins.
-_read = require_permissions(MARKETING_READ, MARKETING_WRITE, MESSAGING_READ, MESSAGING_WRITE)
-_write = require_permissions(MARKETING_WRITE, MESSAGING_WRITE)
+_read = require_permissions(
+    MARKETING_READ, MARKETING_WRITE, MESSAGING_READ, MESSAGING_WRITE, CONTENT_READ, CONTENT_WRITE, CONTENT_PUBLISH
+)
+# Editing a draft, previewing and test sends (test sends only reach CRM_TEST_RECIPIENTS + the caller).
+_write = require_permissions(MARKETING_WRITE, MESSAGING_WRITE, CONTENT_WRITE, CONTENT_PUBLISH)
+# Changing what real contacts receive.
+_publish = require_permissions(MARKETING_WRITE, MESSAGING_WRITE, CONTENT_PUBLISH)
 
 Key = Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,79}$")]
 
@@ -288,7 +301,7 @@ async def save_draft(
 async def publish_email(
     template_key: Key,
     body: PublishIn,
-    admin: AdminUser = Depends(_write),
+    admin: AdminUser = Depends(_publish),
     session: AsyncSession = Depends(get_messaging_session),
     settings: Settings = Depends(get_settings),
 ) -> PublishOut:
@@ -312,7 +325,7 @@ async def publish_email(
 @router.post("/{template_key}/unpublish", summary="Go back to the code builder / marketing copy")
 async def unpublish_email(
     template_key: Key,
-    admin: AdminUser = Depends(_write),
+    admin: AdminUser = Depends(_publish),
     session: AsyncSession = Depends(get_messaging_session),
 ) -> dict[str, Any]:
     done = await EmailDocumentRepository(session).unpublish(template_key)

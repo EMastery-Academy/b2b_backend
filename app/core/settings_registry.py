@@ -113,8 +113,7 @@ class _Override:
 # both backends describe the same keys identically.
 _OVERRIDES: dict[str, _Override] = {}
 
-# Non-secret keys, by group: the B2C lists minus keys this service does not have
-# (CRM_COMPANY_PAGES_*, CRM_OFFER_*, CRM_ONBOARDING_* stay in B2C for now).
+# Non-secret keys, by group: the B2C lists minus keys this service does not have.
 _PLAIN: dict[str, tuple[str, ...]] = {
     "crm.bitrix": (
         "CRM_ENABLED",
@@ -160,6 +159,17 @@ _PLAIN: dict[str, tuple[str, ...]] = {
         "CRM_MARKETING_EMAILS",
         "CRM_MARKETING_AUTOMATIONS_ENABLED",
         "CRM_MARKETING_AUTOMATIONS",
+        "CRM_COMPANY_PAGES_ENABLED",
+        "CRM_COMPANY_PAGES_BASE_URL",
+        "CRM_OFFER_PAGE_STAGES",
+        "CRM_ONBOARDING_PAGE_STAGES",
+        "CRM_OFFER_RULES",
+        "CRM_OFFER_VALID_BUSINESS_DAYS",
+        "CRM_OFFER_USERS_FIELD",
+        "CRM_OFFER_YEARS_FIELD",
+        "CRM_OFFER_DISCOUNT_FIELD",
+        "CRM_OFFER_URL_FIELD",
+        "CRM_ONBOARDING_URL_FIELD",
         "CRM_SEGMENTATION_ENABLED",
         "CRM_SENIOR_USER_IDS",
         "CRM_LEAD_SEGMENT_FIELDS",

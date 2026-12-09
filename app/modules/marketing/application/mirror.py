@@ -150,6 +150,40 @@ async def on_contact_snapshot(event: IntegrationEvent) -> None:
         )
 
 
+async def on_company_page_linked(event: IntegrationEvent) -> None:
+    """``sales.company_page_linked`` {email, lead_id, kind, url, company}: the contact's own offer /
+    onboarding page, for ``{offer_url}`` / ``{onboarding_url}`` in automation emails."""
+    p = event.payload
+    email = str(p.get("email") or "").strip()
+    url = str(p.get("url") or "")
+    if not email or not url.startswith("https://"):
+        return
+    field = "offer_url" if p.get("kind") == "offer" else "onboarding_url"
+    async with marketing_session() as session:
+        await MarketingRepository(session).upsert_marketing_contact(
+            email_key=email_key(email),
+            email=email,
+            tags=[],
+            company=p.get("company"),
+            lead_id=p.get("lead_id"),
+            fields={field: url},
+        )
+
+
+async def on_company_page_viewed(event: IntegrationEvent) -> None:
+    """``sales.company_page_viewed`` {email, lead_id, kind, signal, detail}: the ``offer_viewed``
+    intent signal (scored once per KSA day; idempotent)."""
+    settings = get_settings()
+    p = event.payload
+    email = str(p.get("email") or "").strip()
+    if not email or not automations_on(settings):
+        return
+    async with marketing_session() as session:
+        await MarketingAutomations(MarketingRepository(session), settings).signals(
+            email=email, codes=[], daily=[str(p.get("signal") or "offer_viewed")], detail=str(p.get("detail") or "offer_page")
+        )
+
+
 async def _sync_b2b_contact(settings: Settings, **kwargs: Any) -> Any:
     from app.modules.integrations.infrastructure.activecampaign.client import sync_b2b_contact
 

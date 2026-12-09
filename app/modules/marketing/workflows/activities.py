@@ -108,6 +108,19 @@ def _unsubscribed(contact: dict[str, Any]) -> bool:
 # =========================================================================== rows
 
 
+def _fill_link(template: str, values: dict[str, str]) -> str:
+    """``{onboarding_url}``-style placeholders in a template button URL; unknown ones -> ""."""
+
+    class _Blank(dict):
+        def __missing__(self, key: str) -> str:
+            return ""
+
+    try:
+        return template.format_map(_Blank(values))
+    except (ValueError, IndexError):
+        return ""
+
+
 async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
     """One automation email: the first ready template of ``templates`` (variant, then base)."""
     email_to = params.get("email")
@@ -139,6 +152,11 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
     secret = settings.crm_unsubscribe_secret
     booking = with_utm(settings.crm_booking_url, source="crm_automation", medium="email", campaign=key)
     button = template.get("button_url") or booking
+    # The contact's own company page (sales.company_page_linked), for {offer_url} / {onboarding_url}.
+    page_links = {k: str(fields[k]) for k in ("offer_url", "onboarding_url") if fields.get(k)}
+    if button and "{" in str(button):
+        filled = _fill_link(str(button), page_links)
+        button = filled if filled.startswith("https://") else booking
     ctx = SalesEmailContext(
         recipient_name=str(name).split()[0] if str(name).split() else "عميلنا العزيز",
         company=contact.get("company"),
@@ -153,6 +171,7 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
             },
             "invited_by": fields.get("invited_by"),
             "meeting_at_text": fields.get("meeting_at"),
+            **page_links,
         },
         videos=b2b_email.video_links(settings),
         unsubscribe_url=unsubscribe,

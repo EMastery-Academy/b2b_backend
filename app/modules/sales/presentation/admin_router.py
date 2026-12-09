@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -578,6 +579,19 @@ SETUP_FIELDS = (
     ),
 )
 SETUP_FIELD_SETTINGS = {CustomField.TAGS.value: "crm_tags_field", CustomField.REPLIED.value: "crm_replied_field"}
+# Company pages (application/company_pages.py): what the rep fills on the deal and the links we write.
+SETUP_DEAL_FIELDS = (
+    (FieldSpec(key=CustomField.OFFER_USERS.value, label="Offer: users", type="integer",
+               labels={"en": "Offer: users", "ar": "العرض: عدد المستخدمين"}), "crm_offer_users_field"),
+    (FieldSpec(key=CustomField.OFFER_YEARS.value, label="Offer: years", type="integer",
+               labels={"en": "Offer: years", "ar": "العرض: مدة الاشتراك (سنوات)"}), "crm_offer_years_field"),
+    (FieldSpec(key=CustomField.OFFER_DISCOUNT.value, label="Offer: extra discount %", type="double",
+               labels={"en": "Offer: extra discount %", "ar": "العرض: خصم إضافي %"}), "crm_offer_discount_field"),
+    (FieldSpec(key=CustomField.OFFER_URL.value, label="Offer page link", type="url",
+               labels={"en": "Offer page link", "ar": "رابط عرض السعر"}), "crm_offer_url_field"),
+    (FieldSpec(key=CustomField.ONBOARDING_URL.value, label="Onboarding page link", type="url",
+               labels={"en": "Onboarding page link", "ar": "رابط صفحة التهيئة"}), "crm_onboarding_url_field"),
+)
 
 
 @router.post("/setup/ensure")
@@ -588,7 +602,8 @@ async def ensure_matrix_setup(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """What the matrix needs in the CRM: the lead status "Meeting Done" (attended), the SA-* tags
-    field and the "customer replied" checkbox on leads and deals. Idempotent; needs an
+    field and the "customer replied" checkbox on leads and deals, and the company-page deal fields
+    (offer users / years / discount, offer and onboarding links). Idempotent; needs an
     administrator webhook."""
     crm = _crm(settings)
     report: list[dict] = []
@@ -619,6 +634,18 @@ async def ensure_matrix_setup(
                 else:
                     await crm.ensure_custom_field(kind, spec)
                     report.append({"item": item, "action": "created"})
+        for spec, setting in SETUP_DEAL_FIELDS if crm.capabilities.custom_fields else ():
+            code = getattr(settings, setting, None)
+            if not code:
+                continue
+            item = f"deal field {code}"
+            if await crm.custom_field_exists(EntityKind.DEAL, spec.key):
+                report.append({"item": item, "action": "exists"})
+            elif dry_run:
+                report.append({"item": item, "action": "would_create"})
+            else:
+                await crm.ensure_custom_field(EntityKind.DEAL, spec)
+                report.append({"item": item, "action": "created"})
         if not dry_run:
             await sync_stage_map(CrmRepository(session), crm, sales_category_id=settings.crm_deal_category_id)
             await CrmRepository(session).set_stage_key(
@@ -757,3 +784,59 @@ async def publish_marketing_snapshot(
     logger.info("crm_marketing_snapshot", extra={"queued": queued})
     return {"run": run, "queued": queued}
 
+
+
+# --------------------------------------------------------------------------- company pages
+
+
+class CompanyPageIn(BaseModel):
+    bitrix_deal_id: int = Field(gt=0)
+    kind: Literal["offer", "onboarding"] = "offer"
+
+
+@router.get("/pages")
+async def list_company_pages(
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> list[dict]:
+    from app.modules.sales.domain.offer_pricing import page_url
+
+    rows = await CrmRepository(session).list_company_pages(limit=limit)
+    for row in rows:
+        row["url"] = page_url(settings.crm_company_pages_base_url, row["kind"], row["slug"], row["page_hash"])
+    return rows
+
+
+@router.post("/pages")
+async def create_company_page(
+    body: CompanyPageIn,
+    admin: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Create (or refresh) the offer / onboarding page of a deal now, whatever its stage."""
+    from app.modules.sales.application.company_pages import CompanyPageService
+
+    service = CompanyPageService(CrmRepository(session), _crm(settings), settings)
+    try:
+        page = await service.ensure_for_deal(body.bitrix_deal_id, body.kind, created_by=f"admin:{getattr(admin, 'email', '')}")
+    except CrmError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    if page is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="deal not found")
+    return {"hash": page["page_hash"], "kind": page["kind"], "url": service.url(page), "config": page.get("config")}
+
+
+@router.post("/pages/{page_hash}/revoke")
+async def revoke_company_page(
+    page_hash: str,
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+) -> dict:
+    """The link stops working (404); the deal's next proposal / won stage makes a new one."""
+    revoked = await CrmRepository(session).revoke_company_page(page_hash)
+    if not revoked:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="page not found or already revoked")
+    return {"hash": page_hash, "revoked": True}

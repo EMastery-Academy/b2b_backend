@@ -561,6 +561,32 @@ def _unsubscribe_url(settings: Settings, template: str | None, email: str | None
     return build_unsubscribe_url(settings.api_public_base_url, settings.crm_unsubscribe_secret, email)
 
 
+# Deal emails that link the personalized company page (application/company_pages.py).
+PAGE_EMAILS = frozenset({"proposal_sent", "deal_won"})
+
+
+async def _company_page_links(settings: Settings, bitrix_deal_id: int, template: str) -> dict[str, Any]:
+    """proposal_url / onboarding_url (+ the offer's quote for the email chart). The page is made
+    here when the deal webhook did not create it yet. Best effort: the email goes out without it."""
+    from app.modules.sales.application.company_pages import OFFER, ONBOARDING, CompanyPageService, pages_on
+
+    if not pages_on(settings):
+        return {}
+    try:
+        async with crm_session() as session:
+            service = CompanyPageService(CrmRepository(session), _crm(), settings)
+            links = await service.links_for_deal(bitrix_deal_id)
+            wanted = OFFER if template == "proposal_sent" else ONBOARDING
+            key = "proposal_url" if wanted == OFFER else "onboarding_url"
+            if key not in links:
+                await service.ensure_for_deal(bitrix_deal_id, wanted, created_by="email")
+                links = await service.links_for_deal(bitrix_deal_id)
+            return links
+    except Exception:  # noqa: BLE001
+        logger.warning("crm_company_page_links_failed", extra={"deal_id": bitrix_deal_id})
+        return {}
+
+
 async def _unsubscribed(email: str | None) -> bool:
     if not email:
         return False
@@ -1149,6 +1175,8 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
                 raise _Skip("nurture_email3_not_configured")
             if content is not None:
                 params = {**params, "content": content}
+        if entity == "deal" and params["template"] in PAGE_EMAILS:
+            params = {**params, **await _company_page_links(settings, bitrix_id, params["template"])}
         ctx = await _email_context(target, settings, params)
         provider = (settings.crm_email_provider or "sendpulse").strip().lower()
         fallback_reason = None
