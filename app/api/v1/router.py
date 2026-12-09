@@ -8,8 +8,10 @@ from app.modules.health.presentation.router import router as health_router
 from app.modules.identity.presentation.router import admin_router as identity_admin_router
 from app.modules.identity.presentation.router import router as identity_router
 from app.modules.marketing.presentation.admin_router import router as marketing_admin_router
+from app.modules.marketing.presentation.dashboard_router import router as marketing_dashboard_router
 from app.modules.marketing.presentation.router import router as marketing_router
 from app.modules.sales.presentation.admin_router import router as sales_admin_router
+from app.modules.sales.presentation.dashboard_router import router as sales_dashboard_router
 from app.modules.sales.presentation.router import router as sales_router
 from app.modules.sales.presentation.sim_router import router as sales_sim_router
 from app.platform.router import router as platform_router
@@ -23,8 +25,10 @@ api_router.include_router(platform_router)
 # switches base URLs (landing Pages Functions, Bitrix/AC/Framer webhooks).
 api_router.include_router(sales_router)
 api_router.include_router(sales_admin_router)
+api_router.include_router(sales_dashboard_router)
 api_router.include_router(sales_sim_router)
 api_router.include_router(marketing_router)
 api_router.include_router(marketing_admin_router)
+api_router.include_router(marketing_dashboard_router)
 api_router.include_router(catalog_router)
 api_router.include_router(catalog_admin_router)

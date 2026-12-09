@@ -6,6 +6,7 @@ Gated by the marketing scopes, like the B2B showcase admin.
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -21,6 +22,7 @@ from app.modules.sales.application.services import (
     sync_stage_map,
 )
 from app.modules.sales.application.whatsapp import message_text
+from app.modules.sales.domain.dashboard import DayRange
 from app.modules.sales.domain.models import same_phone
 from app.modules.sales.domain.whatsapp_catalog import CATALOG as WHATSAPP_CATALOG
 from app.modules.sales.domain.whatsapp_catalog import (
@@ -40,6 +42,7 @@ from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured
 from app.modules.integrations.domain.models import CustomField, EntityKind, FieldSpec
 from app.modules.integrations.domain.models import StageSpec as CrmStageSpec
 from app.modules.integrations.infrastructure.registry import crm_provider_name, get_crm_provider
+from app.modules.sales.infrastructure.dashboard_queries import SalesDashboardQueries
 from app.modules.sales.infrastructure.database import get_crm_session
 from app.modules.sales.infrastructure.repositories import CrmRepository
 from app.modules.integrations.infrastructure.sendpulse.client import (
@@ -81,11 +84,33 @@ def _crm(settings: Settings):
 async def list_leads(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-    stage: str | None = None,
+    stage: Annotated[str | None, Query(max_length=40)] = None,
+    q: Annotated[str | None, Query(max_length=120, description="Company, name, email or phone contains; or a Bitrix lead/deal id")] = None,
+    source: Annotated[str | None, Query(max_length=40)] = None,
+    lead_status: Annotated[str | None, Query(alias="status", max_length=20)] = None,
+    utm_source: Annotated[str | None, Query(max_length=200)] = None,
+    country_code: Annotated[str | None, Query(min_length=2, max_length=2)] = None,
+    assigned_user_id: int | None = None,
+    tag: Annotated[str | None, Query(max_length=40, description="Has this SA-* tag")] = None,
+    created_from: Annotated[date | None, Query(description="First KSA day (inclusive)")] = None,
+    created_to: Annotated[date | None, Query(description="Last KSA day (inclusive)")] = None,
     _: AdminUser = Depends(_read),
     session: AsyncSession = Depends(get_crm_session),
 ) -> CrmLeadPage:
-    rows, total = await CrmRepository(session).list_leads(limit=limit, offset=offset, stage=stage)
+    rows, total = await SalesDashboardQueries(session).list_leads(
+        limit=limit,
+        offset=offset,
+        stage=stage,
+        q=q,
+        source=source,
+        status=lead_status,
+        utm_source=utm_source,
+        country_code=country_code,
+        assigned_user_id=assigned_user_id,
+        tag=tag,
+        created_from=DayRange(created_from, created_from).start_utc if created_from else None,
+        created_to=DayRange(created_to, created_to).end_utc if created_to else None,
+    )
     return CrmLeadPage(items=[CrmLeadOut(**row) for row in rows], total=total, limit=limit, offset=offset)
 
 
