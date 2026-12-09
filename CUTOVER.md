@@ -9,18 +9,18 @@ Tools: `scripts/cutover_from_b2c.py` (`copy`, `restart`; both are dry runs witho
 
 ## 0. Before the window
 
-1. Merge the open PRs: newwebsitebackend#70 (dashboard API) and b2b_backend#1, then release B2C so
-   prod has migrations `20271201`–`20271204` applied (the copy reads those tables).
-2. Deploy this backend next to prod with `CRM_ENABLED=false`. That means a host, a Temporal
-   namespace with queues `mastery-b2b-*`, database `mastery_b2b` on the prod RDS, and the
-   CRM/AC/Resend/SendPulse settings copied from B2C. `IDENTITY_JWT_SECRET` must be set (32+ chars).
-3. `apply_sql_migration.py --apply-pending` on `mastery_b2b`, then `provision_admin.py --email … --scopes '*'`
-   for the first admin.
-4. Dry run against prod (read-only on both sides):
-   `cutover_from_b2c.py copy --source-database mastery` (or `SOURCE_DATABASE_URL=…`).
+1. ✅ 2026-12-09: newwebsitebackend#70 and b2b_backend#1 merged. Still to do: release B2C so prod has
+   migrations `20271201`–`20271204` applied (the copy reads those tables), and get newwebsitebackend#71
+   (Nginx include) onto `prod` so B2C deploys keep the `/_b2b/` route.
+2. ✅ 2026-12-09: deployed on mastery-workers-1 with `CRM_ENABLED=false` (see `deploy/hetzner/README.md`):
+   `https://api.v3.emasteryacademy.com/_b2b/`, database `mastery_b2b` (14 migrations applied), B2C's
+   Temporal namespace with queues `mastery-b2b-*`, settings generated from B2C's running container.
+3. First admin: `provision_admin.py --email … --scopes '*'` inside `b2b_backend` on the node.
+4. Dry run against prod (read-only on both sides), on the node:
+   `docker exec b2b_backend python scripts/cutover_from_b2c.py copy --source-database mastery_b2c`.
    Every table must show no problems; the counts give the window's size.
 5. Dashboard: create team accounts in Team (roles Marketing / Content team / Sales manager / View only).
-   Check a preview deploy with `BACKEND_KIND=b2b` + `BACKEND_TARGET=https://<b2b host>`.
+   Check a preview deploy with `BACKEND_KIND=b2b` + `BACKEND_TARGET=https://api.v3.emasteryacademy.com/_b2b`.
 6. Live TEST lead on staging through the booking form (split plan step 6), then delete the TEST data.
 
 ## 1. Freeze B2C (start of the window)
@@ -28,14 +28,14 @@ Tools: `scripts/cutover_from_b2c.py` (`copy`, `restart`; both are dry runs witho
 1. B2C prod: `CRM_ENABLED=false`, then restart the API and the unified worker. This stops new starts,
    the reconciler and the WhatsApp poller. It does **not** stop journeys already running: only
    sequences check the switch.
-2. Terminate B2C's open CRM workflows in the B2C Temporal namespace: every id starting with `crm-`
-   (lead, deal, mkt, flow, seq, nurture, webinar, ac, …). Their state is in
-   `crm.*` already, and `restart` re-creates them on this side.
-   `temporal workflow terminate --query 'WorkflowId STARTS_WITH "crm-" AND ExecutionStatus="Running"' --reason cutover`
+2. Terminate B2C's open CRM workflows. Both backends share one namespace, so filter on B2C's queue,
+   never on the id alone (this side uses the same `crm-…` ids). Their state is in `crm.*` already,
+   and `restart` re-creates them on this side.
+   `temporal workflow terminate --query 'TaskQueue="mastery-b2c-crm" AND ExecutionStatus="Running"' --reason cutover`
 
 ## 2. Copy
 
-`cutover_from_b2c.py copy --source-database mastery --apply`
+`docker exec b2b_backend python scripts/cutover_from_b2c.py copy --source-database mastery_b2c --apply`
 
 - Runs in one transaction on the target; on any error nothing is written.
 - The target must be empty: `--replace` re-runs it after a failed attempt.
@@ -44,13 +44,16 @@ Tools: `scripts/cutover_from_b2c.py` (`copy`, `restart`; both are dry runs witho
 
 ## 3. Switch the doors
 
-1. Bitrix outbound webhook 42 → `https://<b2b host>/api/v1/crm/webhooks/bitrix24`.
-2. ActiveCampaign webhooks → `https://<b2b host>/api/v1/crm/webhooks/activecampaign/{signal}`.
-3. demo1 (business.sales): `BACKEND_URL` / Pages vars → b2b host (forms, `/b2b/*`, site config, company
-   pages `/{slug}/{hash}`).
-4. Framer / form webhooks → b2b host.
-5. Ops dashboard (Pages project `mastery-b2b-admin`): `BACKEND_KIND=b2b`, `BACKEND_TARGET=https://<b2b host>`,
-   then redeploy. Team members sign in with the accounts from step 0.5. B2C admin cookies stop working there.
+Both backends answer on `api.v3`, so webhooks (Bitrix 42, ActiveCampaign, Framer forms) and demo1
+keep their URLs: the switch is Nginx on the three nodes.
+
+1. On every node add `/etc/nginx/mastery.d/b2b-cutover.conf` sending the Sales Academy paths to
+   `http://10.20.0.5:8100` (same proxy headers as `deploy/hetzner/nginx-b2b.conf`, no prefix strip):
+   `^~ /api/v1/crm/`, `^~ /api/v1/b2b/`, `^~ /api/v1/admin/crm/`. Then `nginx -t && systemctl reload nginx`.
+   Check that `/api/v1/health` still reaches B2C and `/api/v1/b2b/tracks` now reaches this side (logs).
+2. Ops dashboard (Pages project `mastery-b2b-admin`): `BACKEND_KIND=b2b`,
+   `BACKEND_TARGET=https://api.v3.emasteryacademy.com/_b2b`, then redeploy. Team members sign in with the
+   accounts from step 0.5. B2C admin cookies stop working there.
 
 ## 4. Turn it on
 
@@ -82,7 +85,7 @@ Tools: `scripts/cutover_from_b2c.py` (`copy`, `restart`; both are dry runs witho
 
 ## Rollback
 
-1. Put the doors back: steps 3.1–3.5 with the B2C URLs, and `BACKEND_KIND=prod` on the dashboard.
-2. This backend: `CRM_ENABLED=false`, then terminate its `crm-*` workflows.
+1. Put the doors back: delete `b2b-cutover.conf` on every node and reload Nginx; `BACKEND_KIND=prod` on the dashboard.
+2. This backend: `CRM_ENABLED=false`, then terminate its workflows (`TaskQueue STARTS_WITH "mastery-b2b-"`).
 3. B2C: `CRM_ENABLED=true`, then restart. B2C's reconciler restarts `pending_start` leads. Rows written
    on this side during the window are not copied back: replay them from `crm.inbound_events` if needed.

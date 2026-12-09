@@ -1,0 +1,50 @@
+# b2b_backend on the shared Hetzner worker node (mastery-workers-1), next to the B2C stack.
+# Compose project "mastery-b2b" in /opt/mastery-b2b. The API listens on the private network
+# only (10.20.0.5:8100): every node's Nginx forwards /_b2b/ to it (nginx-b2b.conf), and at
+# cutover the shared /api/v1/crm|b2b paths too. Memory limits keep B2C's headroom.
+name: mastery-b2b
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: b2b_redis
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 128m
+    restart: unless-stopped
+    networks: [b2b]
+
+  backend:
+    image: mastery-b2b-backend:${TAG:?set TAG}
+    container_name: b2b_backend
+    env_file: [.env]
+    environment:
+      - REDIS_URL=redis://b2b_redis:6379/0
+      - WEB_CONCURRENCY=2
+    ports:
+      - "${PRIVATE_IP:-10.20.0.5}:8100:8000"
+    mem_limit: 700m
+    depends_on: [redis]
+    restart: unless-stopped
+    networks: [b2b]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  worker:
+    image: mastery-b2b-backend:${TAG:?set TAG}
+    container_name: b2b_worker
+    command: ["python", "-m", "app.worker"]
+    env_file: [.env]
+    environment:
+      - REDIS_URL=redis://b2b_redis:6379/0
+    mem_limit: 500m
+    depends_on: [backend]
+    restart: unless-stopped
+    stop_grace_period: 60s
+    networks: [b2b]
+
+networks:
+  b2b:
