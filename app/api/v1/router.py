@@ -11,6 +11,8 @@ from app.modules.marketing.presentation.admin_router import router as marketing_
 from app.modules.marketing.presentation.dashboard_router import router as marketing_dashboard_router
 from app.modules.marketing.application.email_catalog import email_source as marketing_email_source
 from app.modules.marketing.presentation.router import router as marketing_router
+from app.modules.marketing.presentation.site_config_router import admin_router as site_config_admin_router
+from app.modules.marketing.presentation.site_config_router import public_router as site_config_public_router
 from app.modules.messaging.application import email_catalog
 from app.modules.messaging.presentation.email_studio_router import router as email_studio_router
 from app.modules.sales.application.email_catalog import email_source as sales_email_source
@@ -19,12 +21,14 @@ from app.modules.sales.presentation.dashboard_router import router as sales_dash
 from app.modules.sales.presentation.router import router as sales_router
 from app.modules.sales.presentation.sim_router import router as sales_sim_router
 from app.platform.router import router as platform_router
+from app.platform.settings_router import router as platform_settings_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
 api_router.include_router(identity_router)
 api_router.include_router(identity_admin_router)
 api_router.include_router(platform_router)
+api_router.include_router(platform_settings_router)
 # Public paths kept identical to the B2C backend (/crm/*, /b2b/*) so the cutover only
 # switches base URLs (landing Pages Functions, Bitrix/AC/Framer webhooks).
 api_router.include_router(sales_router)
@@ -34,6 +38,8 @@ api_router.include_router(sales_sim_router)
 api_router.include_router(marketing_router)
 api_router.include_router(marketing_admin_router)
 api_router.include_router(marketing_dashboard_router)
+api_router.include_router(site_config_admin_router)
+api_router.include_router(site_config_public_router)
 api_router.include_router(email_studio_router)
 api_router.include_router(catalog_router)
 api_router.include_router(catalog_admin_router)
