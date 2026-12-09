@@ -54,6 +54,7 @@ class MarketingAutomations:
         self._settings = settings
         self._starter = starter  # MarketingStarter; resolved lazily
         self._publish_signal = signal_publisher or publish_sales_signal  # injected by tests
+        self._flow_dispatcher = None  # FlowDispatcher, when custom flows are on
 
     # ------------------------------------------------------------------ events
 
@@ -72,10 +73,17 @@ class MarketingAutomations:
         if not email or not automations_on(self._settings):
             return []
         key = email_key(email)
+        tags = list(tags)
+        previous = await self._previous_tags(key, tags)
         all_tags = await self._repo.upsert_marketing_contact(
-            email_key=key, email=email, tags=list(tags), full_name=full_name, company=company,
+            email_key=key, email=email, tags=tags, full_name=full_name, company=company,
             lead_id=lead_id, fields=fields,
         )
+        if previous is not None:
+            added = [t for t in all_tags if t not in previous]
+            await self._flows_occurred(
+                email, [*([("event", event)] if event else []), *(("tag_added", t) for t in added)], all_tags, lead_id,
+            )
         if not event:
             return []
         started = []
@@ -129,6 +137,40 @@ class MarketingAutomations:
         logger.info("crm_marketing_started", extra={"automation": automation, "workflow_id": workflow_id})
         return workflow_id
 
+    # ------------------------------------------------------------------ custom flows
+
+    def _dispatcher(self):
+        from app.modules.marketing.application.flows import FlowDispatcher, flows_on
+
+        if not flows_on(self._settings):
+            return None
+        if self._flow_dispatcher is None:
+            self._flow_dispatcher = FlowDispatcher(self._repo, self._settings, self._starter)
+        return self._flow_dispatcher
+
+    async def _previous_tags(self, key: str, tags: list[str]) -> list[str] | None:
+        """The contact's tags before this update, when a published flow could care (else None)."""
+        dispatcher = self._dispatcher()
+        if dispatcher is None:
+            return None
+        try:
+            if not await dispatcher.live() and not await dispatcher._flows.running_for(key):
+                return None
+            contact = await self._repo.get_marketing_contact(key)
+        except Exception as exc:  # noqa: BLE001 - never fails the caller
+            logger.warning("crm_flow_lookup_failed", extra={"error": str(exc)[:200]})
+            return None
+        return list((contact or {}).get("tags") or [])
+
+    async def _flows_occurred(self, email: str, occurrences: list, tags: list[str], lead_id: str | None) -> None:
+        dispatcher = self._dispatcher()
+        if dispatcher is None or not occurrences:
+            return
+        if lead_id is None:
+            contact = await self._repo.get_marketing_contact(email_key(email))
+            lead_id = str(contact["lead_id"]) if contact and contact.get("lead_id") else None
+        await dispatcher.occurred(email=email, occurrences=occurrences, tags=tags, lead_id=lead_id)
+
     # ------------------------------------------------------------------ intent
 
     async def signals(
@@ -160,6 +202,16 @@ class MarketingAutomations:
         if "visited_pricing" in new and lead_id:
             for automation in automations_for("pricing_visit", tags):
                 await self.start(automation, email=email, lead_id=lead_id)
+        await self._flows_occurred(
+            email,
+            [
+                *(("signal", code) for code in new),
+                *([("event", "pricing_visit")] if "visited_pricing" in new and lead_id else []),
+                ("intent", score),
+            ],
+            tags,
+            lead_id,
+        )
         await self._maybe_alert(contact, email, score, now)
         return score
 

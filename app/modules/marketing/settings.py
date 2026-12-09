@@ -54,6 +54,8 @@ class MarketingSettings(BaseSettings):
     # pricing_return,onboarding,expansion,known_visitor), so they go live one at a time.
     crm_marketing_automations_enabled: bool = False
     crm_marketing_automations: str = ""
+    # Custom flows from the dashboard builder (crm.flow_definitions); needs the automations switch above.
+    crm_flows_enabled: bool = True
     # Segmentation (docs/segmntations.md; crm/domain/segmentation.py).
     # Off = intake sends only the base tags (no time:/plan:/role:/src: ... tags or segment fields),
     # first-contact deadlines stay at 2 business hours and hot leads are not escalated after 4.

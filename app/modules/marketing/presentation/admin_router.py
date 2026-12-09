@@ -189,7 +189,7 @@ async def cancel_marketing_run(
     _: AdminUser = Depends(_write),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    if not workflow_id.startswith("crm-mkt-"):
+    if not workflow_id.startswith(("crm-mkt-", "crm-flow-")):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="not a marketing run")
     starter = await get_marketing_starter(settings)
     return {"workflow_id": workflow_id, "signalled": await starter.cancel_marketing(workflow_id)}
