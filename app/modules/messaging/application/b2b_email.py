@@ -64,6 +64,38 @@ def video_links(settings: Settings) -> dict[str, str]:
     return {str(k): str(v) for k, v in raw.items() if str(v).startswith("https://")} if isinstance(raw, dict) else {}
 
 
+def content_links(settings: Settings) -> dict[str, str]:
+    """CRM_CONTENT_LINKS: {name: http(s) URL} for ``{links.name}`` in emails; anything else is dropped."""
+    try:
+        raw = json.loads(getattr(settings, "crm_content_links", None) or "{}")
+    except ValueError:
+        logger.warning("crm_content_links_invalid_json")
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items() if str(v).startswith(("http://", "https://"))}
+
+
+async def published_documents(keys: list[str]) -> dict[str, dict]:
+    """Published email-studio documents for ``keys``; empty when the lookup fails (a studio outage
+    must not stop customer emails: the code builder / marketing copy is used instead)."""
+    from app.modules.messaging.infrastructure.database import messaging_session
+    from app.modules.messaging.infrastructure.email_document_repository import EmailDocumentRepository
+
+    try:
+        async with messaging_session() as session:
+            return await EmailDocumentRepository(session).published(keys)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("crm_email_document_lookup_failed", extra={"keys": keys[:5], "error": str(exc)[:200]})
+        return {}
+
+
+async def build(settings: Settings, key: str, *, to_email: str, ctx: SalesEmailContext):
+    """The key's published email-studio document when there is one, else its code builder."""
+    document = (await published_documents([key])).get(key)
+    return build_sales_email(settings, key, to_email=to_email, ctx=ctx, document=document)
+
+
 async def send_via_resend(settings: Settings, to_email: str, key: str, ctx: SalesEmailContext) -> str:
     """The central sender (notifications@). Returns the provider message id."""
     from app.modules.messaging.application.services import NotificationService
@@ -71,7 +103,7 @@ async def send_via_resend(settings: Settings, to_email: str, key: str, ctx: Sale
 
     if not settings.notifications_enabled:
         raise EmailSkipped("notifications_disabled")
-    email = build_sales_email(settings, key, to_email=to_email, ctx=ctx)
+    email = await build(settings, key, to_email=to_email, ctx=ctx)
     return await NotificationService(ResendEmailSender(settings)).send(email)
 
 
@@ -85,7 +117,7 @@ async def send_via_sendpulse(settings: Settings, to_email: str, key: str, ctx: S
 
     if not settings.crm_email_from:
         raise ProviderUnavailable("CRM_EMAIL_FROM (a SendPulse sender) is not configured")
-    email = build_sales_email(settings, key, to_email=to_email, ctx=ctx)
+    email = await build(settings, key, to_email=to_email, ctx=ctx)
     try:
         client = get_sendpulse_client(settings)
     except SendPulseNotConfigured as exc:
@@ -121,6 +153,9 @@ async def send_b2b_email(settings: Settings, to_email: str, key: str, ctx: Sales
 
 __all__ = [
     "EmailNotSent",
+    "build",
+    "content_links",
+    "published_documents",
     "EmailSkipped",
     "ProviderUnavailable",
     "SalesEmailContext",

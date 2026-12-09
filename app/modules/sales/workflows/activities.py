@@ -84,7 +84,6 @@ from app.modules.messaging.infrastructure.b2b_emails import (
     SalesEmailContext,
     arabic_date,
     arabic_time,
-    build_sales_email,
 )
 from app.modules.sales.infrastructure.repositories import CrmRepository
 from app.modules.integrations.infrastructure.sendpulse.client import (
@@ -664,7 +663,7 @@ async def _send_from_rep_mailbox(
     existing = await crm.find_email_by_origin(origin)
     if existing:
         return existing
-    email = build_sales_email(settings, key, to_email=target.customer_email, ctx=ctx)
+    email = await b2b_email.build(settings, key, to_email=target.customer_email, ctx=ctx)
     name = _user_name(rep) or rep_email
     try:
         return await crm.send_email(

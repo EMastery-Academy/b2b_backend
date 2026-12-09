@@ -119,6 +119,12 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
         repo = MarketingRepository(session)
         template = await repo.ready_template(keys)
         contact = await repo.get_marketing_contact(params["email_key"]) or {}
+    # A published studio document beats the marketing copy when its key is as specific or more.
+    published = await b2b_email.published_documents(keys)
+    copy_at = keys.index(str(template["template_key"])) if template is not None else len(keys)
+    studio_key = next((k for k in keys[:copy_at] if k in published), None)
+    if studio_key is not None:
+        template = {"template_key": studio_key, "subject": "", "lines": [], "studio": True}
     if _unsubscribed(contact):
         raise _Skip("unsubscribed")
     unsubscribe = unsubscribe_url(settings.api_public_base_url, settings.crm_unsubscribe_secret, email_to)
@@ -149,6 +155,10 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
         },
         videos=b2b_email.video_links(settings),
         unsubscribe_url=unsubscribe,
+        link_wrap=(
+            (lambda url: click_url(settings.api_public_base_url, secret, params["email_key"], url, key))
+            if template.get("studio") else None
+        ),
     )
     try:
         ref = await b2b_email.send_b2b_email(settings, email_to, key, ctx)

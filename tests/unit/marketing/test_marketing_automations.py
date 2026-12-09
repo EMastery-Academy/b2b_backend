@@ -570,7 +570,11 @@ def mail(monkeypatch):
     MailRepo.template, MailRepo.marked = None, []
     monkeypatch.setattr(mkt_activities, "marketing_session", session)
     monkeypatch.setattr(mkt_activities, "MarketingRepository", MailRepo)
+    async def no_documents(keys):
+        return {}
+
     monkeypatch.setattr(b2b_email, "send_via_sendpulse", send)
+    monkeypatch.setattr(b2b_email, "published_documents", no_documents)
     return sent
 
 
@@ -598,6 +602,40 @@ async def test_email_uses_the_variant_and_tracks_the_click(mail):
     assert ctx.booking_url.startswith("https://api.example.com/api/v1/crm/r?t=")
     assert read_click_token(SECRET, ctx.booking_url.split("t=", 1)[1])["u"].startswith("https://business.example.com/book")
     assert ctx.unsubscribe_url and MailRepo.marked == [intent.email_key("sara@elite.sa")]
+
+
+async def test_published_studio_document_beats_the_copy_and_tracks_its_links(mail, monkeypatch):
+    """Email studio: a published document for the variant wins over the base key's ready copy."""
+    from app.modules.messaging.application import b2b_email
+
+    MailRepo.template = {"template_key": "mkt_warm_1", "subject": "نسخة", "lines": ["سطر"],
+                         "heading": None, "button_label": None, "button_url": None}
+
+    async def published(keys):
+        return {VARIANT: {"schema_version": 1, "meta": {"subject": "من الاستوديو"}, "theme": {},
+                          "blocks": [{"type": "button", "label": "احجز", "url": "https://business.example.com/x"}]}}
+
+    monkeypatch.setattr(b2b_email, "published_documents", published)
+    await mkt_activities._marketing_email(_mail_settings(), _mail_params())
+    (_, sent_template, ctx), = mail
+    assert sent_template == VARIANT and ctx.link_wrap is not None
+    tracked = ctx.link_wrap("https://business.example.com/x")
+    assert read_click_token(SECRET, tracked.split("t=", 1)[1])["u"] == "https://business.example.com/x"
+
+
+async def test_copy_wins_when_it_is_more_specific_than_the_document(mail, monkeypatch):
+    from app.modules.messaging.application import b2b_email
+
+    MailRepo.template = {"template_key": VARIANT, "subject": "نسخة", "lines": ["سطر"],
+                         "heading": None, "button_label": None, "button_url": None}
+
+    async def published(keys):
+        return {"mkt_warm_1": {"schema_version": 1, "meta": {"subject": "عام"}, "theme": {}, "blocks": [{"type": "rule"}]}}
+
+    monkeypatch.setattr(b2b_email, "published_documents", published)
+    await mkt_activities._marketing_email(_mail_settings(), _mail_params())
+    (_, sent_template, ctx), = mail
+    assert sent_template == VARIANT and ctx.link_wrap is None
 
 
 async def test_email_respects_test_recipients(mail):

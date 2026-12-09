@@ -9,7 +9,11 @@ from app.modules.identity.presentation.router import admin_router as identity_ad
 from app.modules.identity.presentation.router import router as identity_router
 from app.modules.marketing.presentation.admin_router import router as marketing_admin_router
 from app.modules.marketing.presentation.dashboard_router import router as marketing_dashboard_router
+from app.modules.marketing.application.email_catalog import email_source as marketing_email_source
 from app.modules.marketing.presentation.router import router as marketing_router
+from app.modules.messaging.application import email_catalog
+from app.modules.messaging.presentation.email_studio_router import router as email_studio_router
+from app.modules.sales.application.email_catalog import email_source as sales_email_source
 from app.modules.sales.presentation.admin_router import router as sales_admin_router
 from app.modules.sales.presentation.dashboard_router import router as sales_dashboard_router
 from app.modules.sales.presentation.router import router as sales_router
@@ -30,5 +34,10 @@ api_router.include_router(sales_sim_router)
 api_router.include_router(marketing_router)
 api_router.include_router(marketing_admin_router)
 api_router.include_router(marketing_dashboard_router)
+api_router.include_router(email_studio_router)
 api_router.include_router(catalog_router)
 api_router.include_router(catalog_admin_router)
+
+# Composition root: the email studio (messaging) learns which keys sales and marketing send.
+email_catalog.register(sales_email_source())
+email_catalog.register(marketing_email_source())
