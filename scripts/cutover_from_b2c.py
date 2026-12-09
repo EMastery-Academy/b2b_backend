@@ -50,6 +50,11 @@ from app.core.database import build_engine  # noqa: E402
 SCHEMA = "crm"
 # Never copied: simulator scratch data, and settings B2C keeps in env (this backend starts empty).
 SKIP = frozenset({"sim_calls", "sim_records", "app_settings"})
+# Edited in the ops dashboard, which talks to this backend before the cutover: when this side
+# already has rows, they win and B2C's are not copied (nor deleted here by --replace).
+TARGET_WINS = frozenset(
+    {"email_documents", "email_document_versions", "flow_definitions", "flow_versions", "site_config"}
+)
 BATCH = 500
 # Open journey states (crm.leads.status, crm.workflow_executions.status, crm.marketing_runs.status).
 OPEN = ("running", "waiting")
@@ -147,6 +152,10 @@ def plan_copy(source: Connection, target: Connection) -> list[TablePlan]:
         plan = TablePlan(name)
         plans.append(plan)
         plan.target_rows = _count(target, name)
+        if name in TARGET_WINS and plan.target_rows:
+            plan.source_rows = _count(source, name) if name in source_tables else 0
+            plan.note = "kept: edited in the dashboard on this backend (B2C rows not copied)"
+            continue
         if name not in source_tables:
             plan.note = "not in source (B2C has no such table yet): left empty"
             continue

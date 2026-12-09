@@ -41,6 +41,8 @@ Tools: `scripts/cutover_from_b2c.py` (`copy`, `restart`; both are dry runs witho
 - The target must be empty: `--replace` re-runs it after a failed attempt.
 - It verifies row counts per table.
 - Simulator tables and `crm.app_settings` are not copied, because B2C keeps those settings in env.
+- Email studio documents, custom flows and site config already edited here (the dashboard points at
+  this backend since 2026-12-09) are kept; B2C's rows for those tables are not copied.
 
 ## 3. Switch the doors
 
