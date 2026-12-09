@@ -2,7 +2,7 @@
     Built from blocks (app/modules/messaging/infrastructure/b2b_emails.py). Images come from `assets_base`
     (CRM_EMAIL_ASSETS_BASE_URL); with no base the blocks render without them.
     Dark variant: prefers-color-scheme (Apple Mail, iOS, Outlook.com); other clients show light. -#}
-{%- set coral = "#ff6555" -%}
+{%- set coral = accent or "#ff6555" -%}{#- studio theme accent (#rrggbb, validated) #}
 {%- set ink = "#111111" -%}
 {%- set muted = "#6f6f73" -%}
 {%- set rule = "#e7e7e9" -%}
@@ -84,23 +84,19 @@
                     <div style="font-size:14px;line-height:1.9;color:#c7c7cc;">{{ line|e }}</div>
                     {%- endfor %}
                   </td>
-                  {%- if assets_base %}
-                  <td class="hide-mobile" width="230" valign="bottom" style="width:230px;padding:0;">
-                    <img src="{{ img('webinar-hero') }}" width="230" alt="" style="display:block;width:230px;height:auto;border:0;">
-                  </td>
-                  {%- endif %}
                 </tr>
               </table>
             </td>
           </tr>
-          {%- else %}
+          {%- elif show_logo is not defined or show_logo or partner_logo_url %}
           {#- ---------------------------------------------------------------- header #}
           <tr>
             <td class="pad" style="padding:38px 44px 0;">
               <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td align="right" style="text-align:right;">
-                    {%- if assets_base %}
+                    {%- if show_logo is defined and not show_logo %}
+                    {%- elif assets_base %}
                     <img class="light-img" src="{{ img('ma-logo-coral-ink') }}" height="22" alt="Mastery Academy" style="display:inline-block;height:22px;width:auto;border:0;">
                     <!--[if !mso]><!--><img class="dark-img" src="{{ img('ma-logo-coral-white') }}" height="22" alt="Mastery Academy" style="display:none;height:22px;width:auto;border:0;mso-hide:all;"><!--<![endif]-->
                     {%- else %}
@@ -176,11 +172,6 @@
                     </table>
                     {%- endif %}
                   </td>
-                  {%- if assets_base %}
-                  <td class="hide-mobile" width="210" valign="bottom" style="width:210px;padding:0;">
-                    <img src="{{ img('expert-card') }}" width="210" alt="{{ (b.expert or 'خبير المبيعات')|e }}" style="display:block;width:210px;height:auto;border:0;border-radius:0 0 0 22px;">
-                  </td>
-                  {%- endif %}
                 </tr>
               </table>
 
@@ -212,11 +203,6 @@
                     <div style="font-size:14px;font-weight:700;color:{{ coral }};">{{ "%02d"|format(loop.index) }}</div>
                     <div class="text" style="font-size:17px;line-height:1.7;font-weight:700;color:{{ ink }};">{{ text|e }}</div>
                   </td>
-                  {%- if assets_base %}
-                  <td class="rule" width="70" valign="middle" style="width:70px;border-top:1px solid {{ rule }};padding:12px 0;">
-                    {{ swap_img(icon ~ '-light', icon ~ '-dark', 62, '') }}
-                  </td>
-                  {%- endif %}
                 </tr>
                 {%- endfor %}
               </table>
@@ -247,10 +233,34 @@
                 </tr>
               </table>
 
-              {%- elif b.type == "image" %}
-              {%- if assets_base %}
-              <div style="margin:4px 0 30px;">{{ swap_img(b.light, b.dark, 512, b.alt) }}</div>
-              {%- endif %}
+              {%- elif b.type == "bar_chart" %}
+              {#- A real chart drawn with table cells (no images, no JS): renders in Gmail, Outlook and Apple Mail. -#}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" class="rule" style="margin:4px 0 30px;border:1px solid {{ rule }};border-radius:18px;">
+                <tr><td style="padding:22px 22px 8px;text-align:right;">
+                  {%- if b.title %}<div class="text" style="font-size:17px;font-weight:700;color:{{ ink }};">{{ b.title|e }}</div>{% endif %}
+                  {%- if b.subtitle %}<div class="muted" style="margin-top:2px;font-size:13px;color:{{ muted }};">{{ b.subtitle|e }}</div>{% endif %}
+                </td></tr>
+                {%- for item in b['items'] %}
+                <tr><td style="padding:12px 22px 0;text-align:right;">
+                  <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0">
+                    <tr>
+                      <td class="text" style="font-size:14px;line-height:1.6;color:{{ ink }};text-align:right;">{{ item.label|e }}</td>
+                      <td style="font-size:14px;line-height:1.6;font-weight:700;color:{{ coral if item.tone == 'accent' else ink }};text-align:left;white-space:nowrap;" class="{{ '' if item.tone == 'accent' else 'text' }}">{{ item.display|e }}</td>
+                    </tr>
+                  </table>
+                  <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;">
+                    <tr>
+                      {%- set pct = [[item.pct|int, 2]|max, 100]|min %}
+                      <td width="{{ pct }}%" style="width:{{ pct }}%;height:12px;line-height:12px;font-size:0;border-radius:999px;background:{{ coral if item.tone == 'accent' else ('#2c2c2e' if item.tone == 'ink' else '#f4b5ab') }};">&nbsp;</td>
+                      {%- if pct < 100 %}<td style="height:12px;line-height:12px;font-size:0;">&nbsp;</td>{% endif %}
+                    </tr>
+                  </table>
+                </td></tr>
+                {%- endfor %}
+                <tr><td style="padding:16px 22px 20px;text-align:right;">
+                  {%- if b.note %}<div class="muted" style="font-size:12px;line-height:1.7;color:{{ muted }};">{{ b.note|e }}</div>{% endif %}
+                </td></tr>
+              </table>
 
               {%- elif b.type == "meta" %}
               <div class="rule-strong" style="border-top:2px solid {{ ink }};margin:0 0 0;"></div>
@@ -274,11 +284,6 @@
                     <div style="font-size:13px;font-weight:700;color:{{ coral }};">الخطوة {{ "%02d"|format(loop.index) }}</div>
                     <div style="font-size:16px;line-height:1.7;color:#ffffff;">{{ text|e }}</div>
                   </td>
-                  {%- if assets_base %}
-                  <td width="84" valign="middle" style="width:84px;padding:12px 18px 12px 0;">
-                    <img src="{{ img(icon) }}" width="60" alt="" style="display:block;width:60px;height:auto;border:0;">
-                  </td>
-                  {%- endif %}
                 </tr>
               </table>
               {%- endfor %}
@@ -313,6 +318,15 @@
                     <a href="{{ b.url }}" style="font-family:{{ font }};font-size:16px;font-weight:700;color:{{ coral }};text-decoration:none;">▶ {{ b.label|e }}</a>
                   </td>
                 </tr>
+              </table>
+
+              {%- elif b.type == "image" %}
+              <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 28px;">
+                <tr><td align="center" style="text-align:center;">
+                  {%- if b.href %}<a href="{{ b.href }}" style="text-decoration:none;">{% endif %}
+                  <img src="{{ b.src }}" width="{{ b.width or 512 }}" alt="{{ (b.alt or '')|e }}" style="display:block;margin:0 auto;width:100%;max-width:{{ b.width or 512 }}px;height:auto;border:0;border-radius:18px;">
+                  {%- if b.href %}</a>{% endif %}
+                </td></tr>
               </table>
 
               {%- elif b.type == "signature" %}

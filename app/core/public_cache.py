@@ -81,15 +81,12 @@ async def catalog_cache_version(redis: Any | None = None) -> str:
 
 
 async def invalidate_catalog_caches(redis: Any | None = None) -> None:
-    """Drops every shared catalog read cache: public responses, lexical search results and the
-    precomputed search text. Best effort: a Redis outage never fails the write that called it."""
+    """Drops every shared catalog read cache (public responses). Best effort: a Redis outage never
+    fails the write that called it. (The B2C search-text refresh has no counterpart here.)"""
     try:
         await (redis or _shared_client()).incr(VERSION_KEY)
     except Exception:
         logger.warning("catalog_cache_invalidate_failed", exc_info=True)
-    from app.modules.search.infrastructure.search_documents import mark_stale
-
-    await mark_stale()
 
 
 def encode_entry(content_type: str, body: bytes, fresh_until: float) -> bytes:

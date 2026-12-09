@@ -1,0 +1,225 @@
+{
+ "rules": {
+  "currency": "SAR",
+  "unit_price": 1188,
+  "vat_pct": 15,
+  "min_users": 5,
+  "max_users": 500,
+  "tiers": [
+   {
+    "min": 5,
+    "pct": 15
+   },
+   {
+    "min": 15,
+    "pct": 20
+   },
+   {
+    "min": 50,
+    "pct": 25
+   },
+   {
+    "min": 100,
+    "pct": 30
+   }
+  ],
+  "years": [
+   {
+    "years": 1,
+    "pct": 0
+   },
+   {
+    "years": 2,
+    "pct": 5
+   },
+   {
+    "years": 3,
+    "pct": 10
+   }
+  ],
+  "max_discount_pct": 40,
+  "rep_max_pct": 10
+ },
+ "cases": [
+  {
+   "users": 15,
+   "years": 1,
+   "rep_discount_pct": 0,
+   "expected": {
+    "users": 15,
+    "years": 1,
+    "tier_pct": 20,
+    "years_pct": 0,
+    "rep_pct": 0.0,
+    "pct": 20.0,
+    "gross": 17820,
+    "discount": 3564,
+    "net": 14256,
+    "vat": 2138.4,
+    "total": 16394.4,
+    "total_display": 16395,
+    "per_user_month": 79.2
+   }
+  },
+  {
+   "users": 4,
+   "years": 1,
+   "rep_discount_pct": 0,
+   "expected": {
+    "users": 4,
+    "years": 1,
+    "tier_pct": 0.0,
+    "years_pct": 0,
+    "rep_pct": 0.0,
+    "pct": 0.0,
+    "gross": 4752,
+    "discount": 0,
+    "net": 4752,
+    "vat": 712.8,
+    "total": 5464.8,
+    "total_display": 5465,
+    "per_user_month": 99
+   }
+  },
+  {
+   "users": 5,
+   "years": 1,
+   "rep_discount_pct": 0,
+   "expected": {
+    "users": 5,
+    "years": 1,
+    "tier_pct": 15,
+    "years_pct": 0,
+    "rep_pct": 0.0,
+    "pct": 15.0,
+    "gross": 5940,
+    "discount": 891,
+    "net": 5049,
+    "vat": 757.35,
+    "total": 5806.35,
+    "total_display": 5807,
+    "per_user_month": 84.15
+   }
+  },
+  {
+   "users": 14,
+   "years": 1,
+   "rep_discount_pct": 0,
+   "expected": {
+    "users": 14,
+    "years": 1,
+    "tier_pct": 15,
+    "years_pct": 0,
+    "rep_pct": 0.0,
+    "pct": 15.0,
+    "gross": 16632,
+    "discount": 2494.8,
+    "net": 14137.2,
+    "vat": 2120.58,
+    "total": 16257.78,
+    "total_display": 16258,
+    "per_user_month": 84.15
+   }
+  },
+  {
+   "users": 50,
+   "years": 2,
+   "rep_discount_pct": 5,
+   "expected": {
+    "users": 50,
+    "years": 2,
+    "tier_pct": 25,
+    "years_pct": 5,
+    "rep_pct": 5.0,
+    "pct": 35.0,
+    "gross": 118800,
+    "discount": 41580,
+    "net": 77220,
+    "vat": 11583,
+    "total": 88803,
+    "total_display": 88803,
+    "per_user_month": 64.35
+   }
+  },
+  {
+   "users": 120,
+   "years": 3,
+   "rep_discount_pct": 10,
+   "expected": {
+    "users": 120,
+    "years": 3,
+    "tier_pct": 30,
+    "years_pct": 10,
+    "rep_pct": 10.0,
+    "pct": 40,
+    "gross": 427680,
+    "discount": 171072,
+    "net": 256608,
+    "vat": 38491.2,
+    "total": 295099.2,
+    "total_display": 295100,
+    "per_user_month": 59.4
+   }
+  },
+  {
+   "users": 100,
+   "years": 3,
+   "rep_discount_pct": 10,
+   "expected": {
+    "users": 100,
+    "years": 3,
+    "tier_pct": 30,
+    "years_pct": 10,
+    "rep_pct": 10.0,
+    "pct": 40,
+    "gross": 356400,
+    "discount": 142560,
+    "net": 213840,
+    "vat": 32076,
+    "total": 245916,
+    "total_display": 245916,
+    "per_user_month": 59.4
+   }
+  },
+  {
+   "users": 500,
+   "years": 3,
+   "rep_discount_pct": 15,
+   "expected": {
+    "users": 500,
+    "years": 3,
+    "tier_pct": 30,
+    "years_pct": 10,
+    "rep_pct": 10,
+    "pct": 40,
+    "gross": 1782000,
+    "discount": 712800,
+    "net": 1069200,
+    "vat": 160380,
+    "total": 1229580,
+    "total_display": 1229580,
+    "per_user_month": 59.4
+   }
+  },
+  {
+   "users": 37,
+   "years": 2,
+   "rep_discount_pct": 2.5,
+   "expected": {
+    "users": 37,
+    "years": 2,
+    "tier_pct": 20,
+    "years_pct": 5,
+    "rep_pct": 2.5,
+    "pct": 27.5,
+    "gross": 87912,
+    "discount": 24175.8,
+    "net": 63736.2,
+    "vat": 9560.43,
+    "total": 73296.63,
+    "total_display": 73297,
+    "per_user_month": 71.78
+   }
+  }
+ ]
+}

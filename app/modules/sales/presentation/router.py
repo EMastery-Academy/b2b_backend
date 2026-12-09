@@ -258,3 +258,58 @@ async def submit_public_form(
         background.add_task(_notify_submission, str(row["submission_id"]), settings)
     logger.info("crm_public_form_submission", extra={"form": form_key, "stored": created})
     return reply(200, {"ok": True, "submission_id": str(row["submission_id"])})
+
+
+# --------------------------------------------------------------------------- company pages (public)
+
+
+@router.get(
+    "/pages/{page_hash}",
+    summary="A personalized company page (price offer / onboarding) for the B2B landing",
+)
+async def get_company_page(
+    page_hash: str,
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Public: the 12-character hash is the only key. Unknown, revoked or disabled -> 404."""
+    from app.modules.sales.application.company_pages import CompanyPageService, pages_on
+
+    if not pages_on(settings):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
+    view = await CompanyPageService(CrmRepository(session), None, settings).public_view(page_hash)
+    if view is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
+    return view
+
+
+async def _handle_page_view(page_hash: str, settings: Settings) -> None:
+    from app.modules.sales.application.company_pages import CompanyPageService
+    from app.modules.sales.infrastructure.database import crm_session
+
+    try:
+        crm = get_crm_provider(settings) if crm_ready(settings) else None
+        async with crm_session() as session:
+            outcome = await CompanyPageService(CrmRepository(session), crm, settings).viewed(page_hash)
+        logger.info("crm_company_page_view", extra={"outcome": outcome})
+    except Exception:  # noqa: BLE001 - a view beacon never fails the page
+        logger.exception("crm_company_page_view_crashed")
+
+
+@router.post(
+    "/pages/{page_hash}/view",
+    response_model=WebhookAck,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="The customer opened their company page (view beacon)",
+)
+async def company_page_viewed(
+    page_hash: str,
+    background: BackgroundTasks,
+    settings: Settings = Depends(get_settings),
+) -> WebhookAck:
+    from app.modules.sales.application.company_pages import pages_on
+    from app.modules.sales.domain.offer_pricing import HASH_RE
+
+    if pages_on(settings) and HASH_RE.match(page_hash or ""):
+        background.add_task(_handle_page_view, page_hash, settings)
+    return WebhookAck(status="accepted")

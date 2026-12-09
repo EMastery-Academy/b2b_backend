@@ -47,7 +47,9 @@ BINDING_PREFIX = {EntityKind.LEAD: "L", EntityKind.DEAL: "D", EntityKind.CONTACT
 SEMANTIC_GROUP = {"S": StageGroup.WON, "F": StageGroup.LOST}
 GROUP_SEMANTIC = {StageGroup.WON: "S", StageGroup.LOST: "F"}
 UTM_KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
-FIELD_TYPES = {"string": "string", "url": "url", "boolean": "boolean", "datetime": "datetime"}
+FIELD_TYPES = {
+    "string": "string", "url": "url", "boolean": "boolean", "datetime": "datetime", "integer": "integer", "double": "double",
+}
 # Bitrix answers these when the endpoint lacks the scope (e.g. the app proxy is crm-only).
 SCOPE_ERRORS = frozenset({"insufficient_scope", "ACCESS_DENIED", "ERROR_METHOD_NOT_FOUND", "METHOD_NOT_FOUND"})
 
@@ -99,6 +101,11 @@ FIELD_SETTINGS = {
     CustomField.PROPOSAL_URL: "crm_proposal_url_field",
     CustomField.LOSS_REASON: "crm_loss_reason_field",
     CustomField.PARTNER_LOGO: "crm_partner_logo_field",
+    CustomField.OFFER_USERS: "crm_offer_users_field",
+    CustomField.OFFER_YEARS: "crm_offer_years_field",
+    CustomField.OFFER_DISCOUNT: "crm_offer_discount_field",
+    CustomField.OFFER_URL: "crm_offer_url_field",
+    CustomField.ONBOARDING_URL: "crm_onboarding_url_field",
 }
 
 

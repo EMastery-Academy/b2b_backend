@@ -6,6 +6,7 @@ backend registered (``crm_step``, ``crm_marketing_gate``…), so recorded histor
 
 What marketing knows about a lead comes from ``sales.milestone`` events (the contact's tags,
 name, company and CRM ids); a rep task is a ``marketing.sales_signal`` event, never a call into sales.
+Custom flows (``FlowRunWorkflow``) use the same step guard plus ``crm_flow_gate``.
 """
 
 from __future__ import annotations
@@ -107,6 +108,19 @@ def _unsubscribed(contact: dict[str, Any]) -> bool:
 # =========================================================================== rows
 
 
+def _fill_link(template: str, values: dict[str, str]) -> str:
+    """``{onboarding_url}``-style placeholders in a template button URL; unknown ones -> ""."""
+
+    class _Blank(dict):
+        def __missing__(self, key: str) -> str:
+            return ""
+
+    try:
+        return template.format_map(_Blank(values))
+    except (ValueError, IndexError):
+        return ""
+
+
 async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
     """One automation email: the first ready template of ``templates`` (variant, then base)."""
     email_to = params.get("email")
@@ -119,6 +133,12 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
         repo = MarketingRepository(session)
         template = await repo.ready_template(keys)
         contact = await repo.get_marketing_contact(params["email_key"]) or {}
+    # A published studio document beats the marketing copy when its key is as specific or more.
+    published = await b2b_email.published_documents(keys)
+    copy_at = keys.index(str(template["template_key"])) if template is not None else len(keys)
+    studio_key = next((k for k in keys[:copy_at] if k in published), None)
+    if studio_key is not None:
+        template = {"template_key": studio_key, "subject": "", "lines": [], "studio": True}
     if _unsubscribed(contact):
         raise _Skip("unsubscribed")
     unsubscribe = unsubscribe_url(settings.api_public_base_url, settings.crm_unsubscribe_secret, email_to)
@@ -132,6 +152,11 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
     secret = settings.crm_unsubscribe_secret
     booking = with_utm(settings.crm_booking_url, source="crm_automation", medium="email", campaign=key)
     button = template.get("button_url") or booking
+    # The contact's own company page (sales.company_page_linked), for {offer_url} / {onboarding_url}.
+    page_links = {k: str(fields[k]) for k in ("offer_url", "onboarding_url") if fields.get(k)}
+    if button and "{" in str(button):
+        filled = _fill_link(str(button), page_links)
+        button = filled if filled.startswith("https://") else booking
     ctx = SalesEmailContext(
         recipient_name=str(name).split()[0] if str(name).split() else "عميلنا العزيز",
         company=contact.get("company"),
@@ -146,9 +171,14 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
             },
             "invited_by": fields.get("invited_by"),
             "meeting_at_text": fields.get("meeting_at"),
+            **page_links,
         },
         videos=b2b_email.video_links(settings),
         unsubscribe_url=unsubscribe,
+        link_wrap=(
+            (lambda url: click_url(settings.api_public_base_url, secret, params["email_key"], url, key))
+            if template.get("studio") else None
+        ),
     )
     try:
         ref = await b2b_email.send_b2b_email(settings, email_to, key, ctx)
@@ -176,12 +206,46 @@ async def _marketing_signal(params: dict[str, Any], step: str) -> str:
     return "signal_queued"
 
 
+async def _marketing_tags(settings: Settings, email: str | None, tags: list[str]) -> None:
+    """Custom flow "add tag" step: mirror tags on the marketing contact (may start other flows)."""
+    if not email or not automations_on(settings) or not b2b_email.recipient_allowed(settings, email):
+        return
+    try:
+        async with marketing_session() as session:
+            await MarketingAutomations(MarketingRepository(session), settings).record(email=email, tags=tags)
+    except Exception as exc:  # noqa: BLE001 - best effort, like the B2C step
+        logger.warning("crm_marketing_tags_failed", extra={"error": str(exc)[:200]})
+
+
+async def _flow_comment(settings: Settings, cmd: dict[str, Any]) -> str:
+    """Custom flow "CRM note" step on the lead's deal (else lead), through the neutral CRM port."""
+    text = str((cmd.get("params") or {}).get("text") or "").strip()
+    bitrix_id = _crm_id(cmd.get("bitrix_id"))
+    if not text or bitrix_id is None or cmd.get("entity") not in (EntityKind.DEAL.value, EntityKind.LEAD.value):
+        raise _Skip("no_bitrix_record")
+    crm = _crm(settings)
+    if crm is None:
+        raise _Skip("crm_not_configured")
+    return str(await crm.add_note(EntityRef(EntityKind(cmd["entity"]), str(bitrix_id)), text))
+
+
 async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
     action, params = cmd["action"], cmd.get("params") or {}
     if action == "marketing_email":
         return await _marketing_email(settings, params)
     if action == "marketing_signal":
         return await _marketing_signal(params, f"{cmd['workflow_id']}:{cmd['step_key']}")
+    if action == "marketing_tag":  # custom flow "add tag" step
+        await _marketing_tags(settings, params.get("email"), [str(t) for t in params.get("tags") or [] if t])
+        return ",".join(str(t) for t in params.get("tags") or [])
+    if action == "comment":  # custom flow "CRM note" step
+        return await _flow_comment(settings, cmd)
+    if action == "whatsapp":
+        # WhatsApp sending (templates, phone, consent, reply watch) belongs to sales, which marketing
+        # may not call; the step stays valid (same contract as the B2C backend) and is skipped.
+        raise _Skip("not_available_in_b2b")
+    if action == "flow_skip":  # custom flow step that cannot run for this contact
+        raise _Skip(str(params.get("reason") or "skipped"))
     raise ApplicationError(f"Unknown marketing action: {action}", type="CrmUnknownAction", non_retryable=True)
 
 
@@ -253,6 +317,55 @@ async def crm_marketing_gate(cmd: dict) -> dict:
 
 
 @activity.defn
+async def crm_flow_gate(cmd: dict) -> dict:
+    """May a custom flow run its next action / condition?
+
+    ``cmd``: flow_id, email, email_key, lead_id?, trigger {exit_tags, exit_intent, require_lead}, capped.
+    Returns ``{"stop": reason}``, ``{"wait_until": iso}`` (a capped email already went out today), or
+    ``{"tags", "intent", "is_lead", "target": {entity, bitrix_id} | None}``.
+    """
+    from app.modules.marketing.application.flows import flows_on
+    from app.modules.marketing.domain import flows
+    from app.modules.marketing.infrastructure.flow_repository import FlowRepository
+
+    settings = _settings()
+    if not flows_on(settings):
+        return {"stop": "flows_disabled"}
+    now = datetime.now(timezone.utc)
+    async with marketing_session() as session:
+        status = await FlowRepository(session).status(str(cmd["flow_id"]))
+        repo = MarketingRepository(session)
+        contact = await repo.get_marketing_contact(cmd["email_key"]) or {}
+        intent = await repo.intent_score(cmd["email_key"], now - WINDOW)
+    if _unsubscribed(contact):
+        return {"stop": "unsubscribed"}
+    if status != "published":
+        return {"stop": f"flow_{status or 'deleted'}"}
+    lead_id = cmd.get("lead_id") or (str(contact["lead_id"]) if contact.get("lead_id") else None)
+    trigger = cmd.get("trigger") or {}
+    tags = contact.get("tags") or []
+    reason = flows.stop_reason(trigger, tags, intent)
+    if reason is None and trigger.get("require_lead"):
+        try:
+            reason = await _crm_closed(settings, contact)
+        except (CrmNotConfigured, CrmError):
+            reason = None
+    if reason:
+        return {"stop": reason}
+    if cmd.get("capped"):
+        last = contact.get("last_marketing_email_at")
+        if last is not None:
+            last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
+            if _ksa_day(last) == _ksa_day(now):
+                calendar = BusinessCalendar()
+                tomorrow = (now.astimezone(calendar.tz) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                return {"wait_until": calendar.next_open(tomorrow).isoformat()}
+    ref = _crm_target(contact)
+    target = {"entity": ref.kind.value, "bitrix_id": int(ref.id)} if ref else None
+    return {"tags": tags, "intent": intent, "is_lead": lead_id is not None, "target": target}
+
+
+@activity.defn
 async def crm_marketing_run(cmd: dict) -> None:
     """Projection of a marketing run for the admin view (crm.marketing_runs)."""
     async with marketing_session() as session:
@@ -276,6 +389,6 @@ async def crm_start_marketing(cmd: dict) -> str | None:
         )
 
 
-ACTIVITIES = [crm_marketing_gate, crm_marketing_run, crm_start_marketing, marketing_step]
+ACTIVITIES = [crm_flow_gate, crm_marketing_gate, crm_marketing_run, crm_start_marketing, marketing_step]
 
 __all__ = ["ACTIVITIES"]

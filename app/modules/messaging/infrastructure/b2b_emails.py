@@ -50,6 +50,8 @@ class SalesEmailContext:
     extra: dict[str, Any] = field(default_factory=dict)
     videos: dict[str, str] = field(default_factory=dict)  # CRM_VIDEO_LINKS slot -> YouTube URL
     unsubscribe_url: str | None = None  # marketing emails only
+    # Marketing automation emails: wraps studio-document links in the click-tracking redirect.
+    link_wrap: Callable[[str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,9 @@ class Message:
     blocks: list[dict[str, Any]] = field(default_factory=list)
     subheading: str | None = None
     hero: dict[str, Any] | None = None
+    # Studio documents (infrastructure/email_documents.py): explicit preheader and theme.
+    preheader: str | None = None
+    theme: dict[str, Any] = field(default_factory=dict)
 
 
 BOOK_LABEL = "احجز موعدك"
@@ -542,14 +547,44 @@ def _proposal_sent(ctx: SalesEmailContext) -> Message:  # row 14
         blocks=_blocks(
             {"type": "meta", "items": [("العرض", "عرض مخصص"), ("مُعدّ لـ", _company(ctx)), ("من", ACADEMY)]},
             _hi(ctx),
-            _text(f"بناءً على جلستنا وفهمنا لاحتياج {_company(ctx)}، جهّزنا لكم العرض المخصص، وفيه:"),
-            {"type": "image", "light": "proposal-dashboard-light", "dark": "proposal-dashboard-dark",
-             "alt": "تشخيص احتياج فريق المبيعات، المسارات التدريبية المقترحة، الجدول الزمني للتنفيذ، الاستثمار المطلوب"},
+            _text(f"بناءً على جلستنا وفهمنا لاحتياج {_company(ctx)}، جهّزنا لكم العرض المخصص"
+                  + ("، وهذا ملخصه:" if ctx.extra.get("offer_quote") else "، وفيه:")),
+            _offer_chart(ctx.extra.get("offer_quote"))
+            or {"type": "numbered", "items": [
+                "تشخيص احتياج فريق المبيعات", "المسارات التدريبية المقترحة",
+                "الجدول الزمني للتنفيذ", "الاستثمار المطلوب",
+            ]},
+            _text("وفي صفحة العرض تقدرون تغيّرون عدد المستخدمين ومدة الاشتراك وتشوفون السعر مباشرة.", tone="muted")
+            if ctx.extra.get("offer_quote") else None,
             _button("استعراض العرض", ctx.proposal_url, style="black"),
             _text("وإذا ودّكم نراجعه معكم في جلسة قصيرة ونجاوب على أي سؤال، نحدد لكم الوقت اللي يناسبكم.", tone="muted"),
             _sign(REGARDS, _expert(ctx), BRAND),
         ),
     )
+
+
+def _sar(value: float | int) -> str:
+    return f"{value:,.0f} ريال" if float(value) == int(value) else f"{value:,.2f} ريال"
+
+
+def _offer_chart(q: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The company's own quote (offer page) as an HTML bar chart."""
+    if not q or not q.get("gross"):
+        return None
+    gross = float(q["gross"])
+    years = int(q.get("years") or 1)
+    return {
+        "type": "bar_chart",
+        "title": f"عرضكم: {q['users']} مستخدم · {'سنة' if years == 1 else ('سنتان' if years == 2 else f'{years} سنوات')}",
+        "subtitle": f"خصم {q['pct']:g}٪ على قيمة الاشتراك",
+        "items": [
+            {"label": "قيمة الاشتراك قبل الخصم", "display": _sar(gross), "pct": 100, "tone": "ink"},
+            {"label": "الخصم", "display": "− " + _sar(q["discount"]), "pct": float(q["discount"]) / gross * 100, "tone": "accent"},
+            {"label": "ضريبة القيمة المضافة", "display": _sar(q["vat"]), "pct": float(q["vat"]) / gross * 100, "tone": "soft"},
+            {"label": "الإجمالي", "display": _sar(q["total_display"]), "pct": float(q["total"]) / gross * 100, "tone": "accent"},
+        ],
+        "note": f"تكلفة المستخدم الواحد شهريًا: {_sar(q['per_user_month'])} قبل الضريبة.",
+    }
 
 
 def _deal_won(ctx: SalesEmailContext) -> Message:  # row 18
@@ -776,8 +811,16 @@ def _nurture_2(ctx: SalesEmailContext) -> Message:
             _hi(ctx),
             _text("هذي ٣ مؤشرات أساسية ينبغي لكل مدير مبيعات يتابعها: معدل التحويل بين مراحل البيع، "
                   "متوسط مدة إغلاق الصفقة، وحجم الفرص المفتوحة مقابل الهدف.", tone="muted"),
-            {"type": "image", "light": "kpi-dashboard-light", "dark": "kpi-dashboard-dark",
-             "alt": "معدل التحويل، متوسط مدة إغلاق الصفقة، الفرص المفتوحة مقابل الهدف"},
+            {"type": "bar_chart", "title": "لوحة مؤشرات فريق المبيعات", "subtitle": "قبل التدريب ← الهدف بعد ٩٠ يومًا",
+             "items": [
+                 {"label": "معدل التحويل من فرصة إلى صفقة: الآن", "display": "١٨٪", "pct": 18 / 30 * 100, "tone": "ink"},
+                 {"label": "معدل التحويل: الهدف", "display": "٢٥٪", "pct": 25 / 30 * 100, "tone": "accent"},
+                 {"label": "متوسط مدة إغلاق الصفقة: الآن", "display": "٤٥ يومًا", "pct": 100, "tone": "ink"},
+                 {"label": "متوسط مدة الإغلاق: الهدف", "display": "٣٠ يومًا", "pct": 30 / 45 * 100, "tone": "accent"},
+                 {"label": "الفرص المفتوحة مقابل الهدف: الآن", "display": "٦٢٪", "pct": 62, "tone": "ink"},
+                 {"label": "الفرص المفتوحة: الهدف", "display": "١٠٠٪", "pct": 100, "tone": "accent"},
+             ],
+             "note": "أرقام توضيحية لشكل اللوحة، وفي الجلسة نحسبها معكم من بيانات فريقكم."},
             _text("وفي الجلسة التعريفية نساعدكم تحددون وين أكبر فجوة في أداء فريقكم."),
             _button("احجزوا جلستكم", ctx.booking_url, style="black"),
             _sign(TEAM),
@@ -824,12 +867,14 @@ class _Blank(dict):
 
 
 def _fill(text: str, ctx: SalesEmailContext) -> str:
-    """Copy placeholders: {name} {company} {invited_by} {meeting_at}; unknown ones become empty."""
+    """Copy placeholders: {name} {company} {invited_by} {meeting_at} {offer_url} {onboarding_url}; unknown ones become empty."""
     values = _Blank(
         name=ctx.recipient_name or "",
         company=_company(ctx),
         invited_by=str(ctx.extra.get("invited_by") or ""),
         meeting_at=ctx.meeting_at or str(ctx.extra.get("meeting_at_text") or ""),
+        offer_url=str(ctx.extra.get("offer_url") or ""),
+        onboarding_url=str(ctx.extra.get("onboarding_url") or ""),
     )
     try:
         return text.format_map(values)
@@ -929,8 +974,11 @@ def blocks_text(message: "Message") -> list[str]:
             out += ["", f"{b['label']}: {b['url']}"]
         elif kind == "video":
             out += ["", f"{b['label']}: {b['url']}"]
-        elif kind == "image" and b.get("alt"):
-            out += [b["alt"]]
+        elif kind == "bar_chart":
+            out += ["", *([b["title"]] if b.get("title") else []), *[f"• {i['label']}: {i['display']}" for i in b["items"]],
+                    *([b["note"]] if b.get("note") else [])]
+        elif kind == "image" and b.get("href"):
+            out += ["", f"{b.get('alt') or 'الرابط'}: {b['href']}"]
         elif kind == "signature":
             out += ["", *b["lines"]]
     return out
@@ -974,7 +1022,20 @@ MESSAGES: dict[str, Callable[[SalesEmailContext], Message]] = {
 }
 
 
-def build_sales_email(settings: Settings, key: str, *, to_email: str, ctx: SalesEmailContext) -> OutboundEmail:
+def build_sales_email(
+    settings: Settings,
+    key: str,
+    *,
+    to_email: str,
+    ctx: SalesEmailContext,
+    document: dict[str, Any] | None = None,
+) -> OutboundEmail:
+    """``document``: the key's published email-studio document; it replaces the code builder."""
+    if document is not None:
+        from app.modules.messaging.infrastructure.email_documents import document_message
+
+        message = _with_utm(document_message(document, ctx), key)
+        return _build_academy_email(settings, key, message, to_email=to_email, ctx=ctx)
     builder = MESSAGES.get(key) or (_marketing_copy if key.startswith("mkt_") else None)
     if builder is None:
         raise KeyError(key)
@@ -1071,11 +1132,14 @@ def _build_academy_email(
 ) -> OutboundEmail:
     assets = getattr(settings, "crm_email_assets_base_url", DEFAULT_ASSETS_BASE)
     first_text = next((b["lines"][0] for b in message.blocks if b["type"] == "text" and b["lines"]), "")
+    theme = message.theme or {}
     html = render_email(
         ACADEMY_TEMPLATE,
         {
             "subject": message.subject,
-            "preheader": first_text[:140],
+            "preheader": (message.preheader or first_text)[:140],
+            "accent": theme.get("accent"),
+            "show_logo": theme.get("header", "logo") != "none",
             "eyebrow": message.eyebrow,
             "heading": message.heading,
             "subheading": message.subheading,

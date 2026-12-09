@@ -221,13 +221,13 @@ def _academy_settings(assets: str) -> SimpleNamespace:
     )
 
 
-def test_matrix_emails_use_the_academy_design_with_images_and_dark_mode() -> None:
+def test_matrix_emails_use_the_academy_design_with_logo_only_and_dark_mode() -> None:
     from app.modules.messaging.infrastructure.b2b_emails import SalesEmailContext, build_sales_email
 
     ctx = SalesEmailContext(recipient_name="سارة", company="النخبة", rep_name="إبراهيم", meeting_date="الخميس 10 ديسمبر 2026",
                             meeting_time="11:00 ص", meeting_link="https://meet.google.com/x", booking_url="https://b.k/x")
     email = build_sales_email(_academy_settings("https://cdn.example/email/"), "meeting_confirmed", to_email="a@b.c", ctx=ctx)
-    assert "https://cdn.example/email/expert-card.png" in email.html
+    assert "expert-card.png" not in email.html  # no photos in emails, only the logo
     assert "prefers-color-scheme: dark" in email.html and "ma-logo-coral-white.png" in email.html
     assert "الخميس 10 ديسمبر 2026" in email.html and "https://meet.google.com/x" in email.html
     assert "تدريب يحرك مؤشرات الأداء" in email.html
@@ -245,3 +245,34 @@ def test_arabic_meeting_labels() -> None:
     assert arabic_date(datetime(2026, 12, 10, 11, 0)) == "الخميس 10 ديسمبر 2026"
     assert arabic_time(datetime(2026, 12, 10, 15, 30)) == "3:30 م"
     assert arabic_time(datetime(2026, 12, 10, 0, 5)) == "12:05 ص"
+
+
+def test_no_email_carries_an_image_but_the_logo() -> None:
+    """Photos, icon PNGs and dashboard screenshots are gone; charts are HTML tables."""
+    import re
+
+    from app.modules.messaging.infrastructure.b2b_emails import MESSAGES, SalesEmailContext, build_sales_email
+
+    ctx = SalesEmailContext(recipient_name="سارة", company="النخبة", rep_name="إبراهيم", meeting_date="الخميس 10 ديسمبر 2026",
+                            meeting_time="11:00 ص", meeting_link="https://meet.google.com/x", booking_url="https://b.k/x",
+                            proposal_url="https://x.y/p")
+    for key in MESSAGES:
+        try:
+            email = build_sales_email(_academy_settings("https://cdn.example/email/"), key, to_email="a@b.c", ctx=ctx)
+        except Exception:  # noqa: BLE001 - templates that need extra context
+            continue
+        assets = set(re.findall(r"cdn\.example/email/([a-z0-9-]+)\.png", email.html))
+        assert assets <= {"ma-logo-coral-ink", "ma-logo-coral-white"}, (key, assets)
+
+
+def test_proposal_email_charts_the_company_quote() -> None:
+    from app.modules.messaging.infrastructure.b2b_emails import SalesEmailContext, build_sales_email
+
+    # The offer page's quote for 15 users, 1 year (B2C offer_pricing defaults).
+    q = {"users": 15, "years": 1, "pct": 20, "gross": 17820, "discount": 3564, "vat": 2138.4,
+         "total": 16394.4, "total_display": 16395, "per_user_month": 79.2}
+    ctx = SalesEmailContext(recipient_name="سارة", company="مختبرات الدقة العالية", proposal_url="https://x.y/p",
+                            extra={"offer_quote": q})
+    email = build_sales_email(_academy_settings("https://cdn.example/email/"), "proposal_sent", to_email="a@b.c", ctx=ctx)
+    assert "16,395 ريال" in email.html and "3,564 ريال" in email.html and "proposal-dashboard" not in email.html
+    assert "الإجمالي: 16,395 ريال" in email.text

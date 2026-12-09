@@ -65,5 +65,22 @@ class SalesSettings(BaseSettings):
     crm_replied_field: str | None = "UF_CRM_SA_REPLIED"
     # Bitrix user ids that take «ريادة» (100+) leads (S05), rotated; empty = the normal rotation.
     crm_senior_user_ids: str = ""
+    # Personalized company pages on the B2B landing (sales/application/company_pages.py): the price
+    # offer /{slug}/{hash} when a deal enters CRM_OFFER_PAGE_STAGES and the onboarding page
+    # /{slug}/{hash}/onboarding on CRM_ONBOARDING_PAGE_STAGES (raw CRM stage ids, comma list).
+    # On by default (needs CRM_ENABLED too); set false as a kill switch.
+    crm_company_pages_enabled: bool = True
+    crm_company_pages_base_url: str = "https://business.sales.emasteryacademy.com"
+    crm_offer_page_stages: str = "PREPAYMENT_INVOICE,UC_1S3V5Q"
+    crm_onboarding_page_stages: str = "WON"
+    # Offer pricing JSON (domain/offer_pricing.DEFAULT_RULES): unit_price, vat_pct, tiers, years ...
+    crm_offer_rules: str = ""
+    crm_offer_valid_business_days: int = Field(default=5, ge=1)
+    # Deal fields the rep fills (created by POST /admin/crm/setup/ensure) and the link fields we write.
+    crm_offer_users_field: str | None = "UF_CRM_SA_OFFER_USERS"
+    crm_offer_years_field: str | None = "UF_CRM_SA_OFFER_YEARS"
+    crm_offer_discount_field: str | None = "UF_CRM_SA_OFFER_DISCOUNT"
+    crm_offer_url_field: str | None = "UF_CRM_SA_OFFER_URL"
+    crm_onboarding_url_field: str | None = "UF_CRM_SA_ONBOARDING_URL"
     # Public base URL of this API (signed click redirects /crm/r, unsubscribe links).
     api_public_base_url: str = "http://localhost:8000"

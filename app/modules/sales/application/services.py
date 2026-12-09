@@ -138,6 +138,11 @@ class CrmRouter:
         return "signalled"
 
     async def _route_deal(self, bitrix_deal_id: int) -> str:
+        from app.modules.sales.application.company_pages import CompanyPageService, pages_on
+
+        if pages_on(self._settings):
+            # Before the journey reacts, so the proposal / welcome email finds the page link.
+            await CompanyPageService(self._repo, self._crm, self._settings).on_deal_event(bitrix_deal_id)
         if self._settings.crm_deal_category_id is None:
             # Without a dedicated pipeline only deals converted from our leads are tracked.
             execution = await self._repo.get_execution(f"crm-deal-{bitrix_deal_id}")

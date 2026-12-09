@@ -53,6 +53,12 @@ class CustomField(StrEnum):
     PROPOSAL_URL = "proposal_url"
     LOSS_REASON = "loss_reason"
     PARTNER_LOGO = "partner_logo"
+    # Company pages (sales/application/company_pages.py): what the rep fills on the deal, the links we write.
+    OFFER_USERS = "offer_users"
+    OFFER_YEARS = "offer_years"
+    OFFER_DISCOUNT = "offer_discount"
+    OFFER_URL = "offer_url"
+    ONBOARDING_URL = "onboarding_url"
 
 
 @dataclass(frozen=True)
@@ -186,7 +192,7 @@ class FieldSpec:
 
     key: str  # CustomField value
     label: str
-    type: str = "string"  # string | boolean | datetime | url
+    type: str = "string"  # string | boolean | datetime | url | integer | double
     multiple: bool = False
     labels: Mapping[str, str] = field(default_factory=dict)  # language -> label (overrides ``label``)
 

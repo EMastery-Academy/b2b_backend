@@ -28,6 +28,7 @@ from app.core.metrics import metrics_endpoint
 from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
 from app.core.public_cache import PublicResponseCacheMiddleware
 from app.core.telemetry import instrument_fastapi, setup_tracing
+from app.platform.settings_store import boot_settings_runtime, shutdown_settings_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -56,9 +57,12 @@ async def _domain_error_handler(request: Request, exc: DomainError) -> JSONRespo
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     configure_logging()
     configure_default_executor(get_settings())
+    # Admin overrides (crm.app_settings) over env; never blocks startup.
+    await boot_settings_runtime()
     try:
         yield
     finally:
+        await shutdown_settings_runtime()
         await dispose_async_engine()
         await shutdown_default_executor()
 

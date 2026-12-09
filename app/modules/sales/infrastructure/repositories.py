@@ -814,3 +814,107 @@ class CrmRepository:
             {"id": str(submission_id)},
         )
         await self._session.commit()
+
+
+    # ------------------------------------------------------------------ company pages (offer / onboarding)
+
+    @staticmethod
+    def _page(row: Any) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        page = dict(row)
+        try:
+            page["config"] = json.loads(page.get("config_json") or "{}")
+        except ValueError:
+            page["config"] = {}
+        return page
+
+    async def get_company_page(self, page_hash: str) -> dict[str, Any] | None:
+        result = await self._execute("SELECT * FROM crm.company_pages WHERE page_hash = :h", {"h": page_hash})
+        return self._page(result.mappings().first())
+
+    async def company_page_for_deal(self, bitrix_deal_id: int, kind: str) -> dict[str, Any] | None:
+        result = await self._execute(
+            "SELECT TOP 1 * FROM crm.company_pages WHERE bitrix_deal_id = :d AND kind = :k AND revoked_at IS NULL",
+            {"d": int(bitrix_deal_id), "k": kind},
+        )
+        return self._page(result.mappings().first())
+
+    async def company_page_for_lead(self, lead_id: str, kind: str) -> dict[str, Any] | None:
+        result = await self._execute(
+            "SELECT TOP 1 * FROM crm.company_pages WHERE lead_id = :l AND kind = :k AND revoked_at IS NULL "
+            "ORDER BY created_at DESC",
+            {"l": str(lead_id), "k": kind},
+        )
+        return self._page(result.mappings().first())
+
+    async def insert_company_page(
+        self,
+        *,
+        page_hash: str,
+        kind: str,
+        bitrix_deal_id: int | None,
+        lead_id: str | None,
+        company: str,
+        slug: str,
+        config: dict[str, Any],
+        created_by: str | None = None,
+    ) -> None:
+        await self._execute(
+            """
+            INSERT INTO crm.company_pages (page_hash, kind, bitrix_deal_id, lead_id, company, slug, config_json, created_by)
+            VALUES (:h, :k, :d, :l, :c, :s, :cfg, :by)
+            """,
+            {
+                "h": page_hash,
+                "k": kind,
+                "d": bitrix_deal_id,
+                "l": str(lead_id) if lead_id else None,
+                "c": company[:200],
+                "s": slug[:60],
+                "cfg": json.dumps(config, ensure_ascii=False, default=str),
+                "by": (created_by or "")[:100] or None,
+            },
+        )
+        await self._session.commit()
+
+    async def update_company_page(self, page_hash: str, *, company: str, slug: str, config: dict[str, Any]) -> None:
+        await self._execute(
+            "UPDATE crm.company_pages SET company = :c, slug = :s, config_json = :cfg, updated_at = SYSUTCDATETIME() "
+            "WHERE page_hash = :h",
+            {"h": page_hash, "c": company[:200], "s": slug[:60], "cfg": json.dumps(config, ensure_ascii=False, default=str)},
+        )
+        await self._session.commit()
+
+    async def revoke_company_page(self, page_hash: str) -> bool:
+        result = await self._execute(
+            "UPDATE crm.company_pages SET revoked_at = SYSUTCDATETIME(), updated_at = SYSUTCDATETIME() "
+            "WHERE page_hash = :h AND revoked_at IS NULL",
+            {"h": page_hash},
+        )
+        await self._session.commit()
+        return bool(result.rowcount)
+
+    async def record_company_page_view(self, page_hash: str) -> bool:
+        """Counts a view; True when it was the first one."""
+        result = await self._execute(
+            """
+            UPDATE crm.company_pages
+            SET views = views + 1, last_viewed_at = SYSUTCDATETIME(),
+                first_viewed_at = COALESCE(first_viewed_at, SYSUTCDATETIME())
+            OUTPUT deleted.first_viewed_at AS previous
+            WHERE page_hash = :h AND revoked_at IS NULL
+            """,
+            {"h": page_hash},
+        )
+        row = result.mappings().first()
+        await self._session.commit()
+        return row is not None and row["previous"] is None
+
+    async def list_company_pages(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        result = await self._execute(
+            "SELECT TOP (:n) page_hash, kind, bitrix_deal_id, lead_id, company, slug, views, first_viewed_at, "
+            "last_viewed_at, revoked_at, created_at FROM crm.company_pages ORDER BY created_at DESC",
+            {"n": max(1, min(limit, 500))},
+        )
+        return [dict(row) for row in result.mappings().all()]

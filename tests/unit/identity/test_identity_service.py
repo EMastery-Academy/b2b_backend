@@ -8,7 +8,7 @@ from app.modules.identity.application.passwords import PasswordHasher
 from app.modules.identity.application.services import AuditService, IdentityService
 from app.modules.identity.application.tokens import TokenService
 from app.modules.identity.domain.models import InvalidCredentialsError, InvalidTokenError
-from app.modules.identity.domain.scopes import SALES_INTAKE, SALES_READ, scope_grants
+from app.modules.identity.domain.scopes import SALES_INTAKE, SALES_READ, is_valid_grant, scope_grants
 from tests.unit.identity.fakes import FakeIdentityRepository
 
 PASSWORD = "correct horse battery"
@@ -29,6 +29,13 @@ def test_scope_grants_exact_area_wildcard_and_all():
     assert scope_grants({"*"}, "identity:admin")
     assert not scope_grants({"sales:*"}, "marketing:read")
     assert not scope_grants(set(), "sales:read")
+
+
+def test_content_team_scopes_are_grantable():
+    for grant in ("content:read", "content:write", "content:publish", "content:*"):
+        assert is_valid_grant(grant)
+    assert scope_grants({"content:*"}, "content:publish")
+    assert not scope_grants({"content:*"}, "marketing:write")
 
 
 def test_login_refresh_logout_cycle():

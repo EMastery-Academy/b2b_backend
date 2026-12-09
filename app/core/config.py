@@ -142,6 +142,11 @@ class PlatformSettings(BaseSettings):
     outbox_batch_size: int = Field(default=50, ge=1, le=500)
     outbox_max_attempts: int = Field(default=12, ge=1)
 
+    # --- Platform: runtime settings (app/core/settings_runtime.py) --------------------
+    # Admin overrides from crm.app_settings layered over env. Kill switch; on by default.
+    settings_runtime_enabled: bool = True
+    settings_runtime_refresh_seconds: int = Field(default=60, ge=5)
+
     @field_validator(*LIST_SETTINGS, mode="before")
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:

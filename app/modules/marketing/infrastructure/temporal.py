@@ -1,6 +1,7 @@
 """Start and cancel marketing automations on Temporal (queue ``TEMPORAL_MARKETING_TASK_QUEUE``).
 
-Id: ``crm-mkt-{automation}-{email key}[-{ref}]`` (prefix kept from the B2C backend).
+Ids: ``crm-mkt-{automation}-{email key}[-{ref}]`` (built-in automations) and
+``crm-flow-{flow id}-{email key}[-{yyyymm}]`` (custom flows); prefixes kept from the B2C backend.
 """
 
 from __future__ import annotations
@@ -39,6 +40,30 @@ class MarketingStarter:
         except WorkflowAlreadyStartedError:
             pass
         return workflow_id
+
+    async def start_flow(self, workflow_id: str, spec: dict) -> str:
+        """One custom flow run per contact (and month, for monthly re-entry)."""
+        from app.modules.marketing.workflows.flow_workflow import FlowRunWorkflow
+
+        try:
+            await self._client.start_workflow(
+                FlowRunWorkflow.run,
+                spec,
+                id=workflow_id,
+                task_queue=self._queue,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+            )
+        except WorkflowAlreadyStartedError:
+            pass
+        return workflow_id
+
+    async def signal_flow(self, workflow_id: str, event: dict) -> bool:
+        """Deliver an occurrence to a running flow (answers its wait_event steps)."""
+        try:
+            await self._client.get_workflow_handle(workflow_id).signal("occurred", event)
+        except RPCError:
+            return False
+        return True
 
     async def cancel_marketing(self, workflow_id: str) -> bool:
         try:

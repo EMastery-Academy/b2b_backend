@@ -102,7 +102,14 @@ async def main(argv: Sequence[str] | None = None) -> None:
     names = parse_modules(args.modules or settings.worker_modules)
     logging.getLogger("app.worker").info("unified_worker_modules", extra={"modules": names})
     specs, tasks = resolve(names, settings)
-    await run_temporal_workers(specs, settings=settings, background_tasks=tasks)
+    # Admin overrides (crm.app_settings) before the workers read settings; never blocks startup.
+    from app.platform.settings_store import boot_settings_runtime, shutdown_settings_runtime
+
+    await boot_settings_runtime()
+    try:
+        await run_temporal_workers(specs, settings=settings, background_tasks=tasks)
+    finally:
+        await shutdown_settings_runtime()
 
 
 if __name__ == "__main__":
