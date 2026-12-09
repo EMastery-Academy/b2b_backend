@@ -23,7 +23,7 @@ from app.modules.sales.application.services import (
     sync_stage_map,
 )
 from app.modules.sales.application.whatsapp import message_text
-from app.modules.sales.domain.dashboard import DayRange
+from app.modules.sales.domain.dashboard import FUNNEL_FILTERS, DayRange, lead_facets, segment_matches
 from app.modules.sales.domain.models import same_phone
 from app.modules.sales.domain.whatsapp_catalog import CATALOG as WHATSAPP_CATALOG
 from app.modules.sales.domain.whatsapp_catalog import (
@@ -70,6 +70,9 @@ logger = logging.getLogger("app.crm.admin")
 
 router = APIRouter(prefix="/admin/crm", tags=["Admin CRM"])
 
+# Lead filters on derived (booking-answer) values scan at most this many newest leads.
+DERIVED_FILTER_CAP = 5000
+
 _read = require_permissions(ADMIN_MARKETING_READ, ADMIN_MARKETING_WRITE)
 _write = require_permissions(ADMIN_MARKETING_WRITE)
 
@@ -93,14 +96,23 @@ async def list_leads(
     country_code: Annotated[str | None, Query(min_length=2, max_length=2)] = None,
     assigned_user_id: int | None = None,
     tag: Annotated[str | None, Query(max_length=40, description="Has this SA-* tag")] = None,
+    funnel: Annotated[str | None, Query(max_length=20, description="Funnel position (won, quoted, attended, no_show, booked, registered) or flag (nurture, unsubscribed)")] = None,
+    segment: Annotated[str | None, Query(pattern=r"^S[0-9]{2}$", description="Booking-answer segment code (S01-S17)")] = None,
+    segment_tag: Annotated[str | None, Query(max_length=60, description="Booking-answer tag (time:month, plan:start, sector:retail ...)")] = None,
     created_from: Annotated[date | None, Query(description="First KSA day (inclusive)")] = None,
     created_to: Annotated[date | None, Query(description="Last KSA day (inclusive)")] = None,
     _: AdminUser = Depends(_read),
     session: AsyncSession = Depends(get_crm_session),
 ) -> CrmLeadPage:
+    if funnel and funnel not in FUNNEL_FILTERS:
+        raise HTTPException(status_code=422, detail=f"funnel must be one of {', '.join(FUNNEL_FILTERS)}")
+    # The segment is derived from the booking answers, not stored: filter those in Python over
+    # the SQL matches (lead volume is small; capped), then page.
+    derived = bool(segment or segment_tag)
     rows, total = await SalesDashboardQueries(session).list_leads(
-        limit=limit,
-        offset=offset,
+        limit=DERIVED_FILTER_CAP if derived else limit,
+        offset=0 if derived else offset,
+        funnel=funnel,
         stage=stage,
         q=q,
         source=source,
@@ -112,7 +124,29 @@ async def list_leads(
         created_from=DayRange(created_from, created_from).start_utc if created_from else None,
         created_to=DayRange(created_to, created_to).end_utc if created_to else None,
     )
-    return CrmLeadPage(items=[CrmLeadOut(**row) for row in rows], total=total, limit=limit, offset=offset)
+    items = [CrmLeadOut(**row) for row in rows]
+    if derived:
+        items = [
+            item for item in items
+            if segment_matches(item.segments, item.segment_tags, segment=segment, segment_tag=segment_tag)
+        ]
+        total = len(items)
+        items = items[offset : offset + limit]
+    return CrmLeadPage(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/leads/facets")
+async def lead_facets_view(
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+) -> dict:
+    """Counts behind the lead list's quick queries: funnel position, side flags, booking-answer
+    segments and tags, journey status and stage (all leads, newest first, capped)."""
+    queries = SalesDashboardQueries(session)
+    rows, total = await queries.list_leads(limit=DERIVED_FILTER_CAP, offset=0)
+    leads = [CrmLeadOut(**row).model_dump() for row in rows]
+    facets = lead_facets(leads, await queries.lead_sa_tags())
+    return {"total": total, "counted": len(leads), **facets}
 
 
 @router.get("/leads/{lead_id}", response_model=CrmLeadDetail)
@@ -807,6 +841,94 @@ async def list_company_pages(
     for row in rows:
         row["url"] = page_url(settings.crm_company_pages_base_url, row["kind"], row["slug"], row["page_hash"])
     return rows
+
+
+def _stage_ids(raw: str | None) -> list[str]:
+    return [part.strip() for part in str(raw or "").split(",") if part.strip()]
+
+
+@router.get("/pages/candidates")
+async def company_page_candidates(
+    kind: Literal["offer", "onboarding"] = "offer",
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Deals that can get this kind of page now, read live from the CRM (newest first, 50 max):
+    offer = the offer-page stages plus the hesitant stage, onboarding = the won stages. Each item
+    says whether a live page of this kind already exists."""
+    from app.modules.sales.domain.offer_pricing import page_url
+
+    repo = CrmRepository(session)
+    stages = _stage_ids(settings.crm_onboarding_page_stages if kind == "onboarding" else settings.crm_offer_page_stages)
+    if kind == "offer":
+        semantic = await repo.stage_map("deal")
+        stages += [stage for stage, key in semantic.items() if key == "hesitant" and stage not in stages]
+    if not stages:
+        return {"kind": kind, "stages": [], "items": []}
+    crm = _crm(settings)
+    pipeline = None if settings.crm_deal_category_id is None else str(settings.crm_deal_category_id)
+    try:
+        deals = await crm.list_deals(pipeline=pipeline, statuses=stages, limit=50)
+        try:
+            names = {stage.id: stage.name for stage in await crm.list_stages(EntityKind.DEAL, pipeline)}
+        except CrmError:
+            names = {}
+    except CrmError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    live: dict[tuple[int, str], dict] = {}
+    for page in await repo.list_company_pages(limit=500):  # newest first: keep the first live one
+        key = (int(page["bitrix_deal_id"] or 0), page["kind"])
+        if page["revoked_at"] is None and key not in live:
+            live[key] = page
+
+    users: dict[str, str | None] = {}
+    for deal in deals:
+        uid = deal.assignee_id
+        if uid and uid not in users:
+            try:
+                user = await crm.get_user(uid)
+            except CrmError:
+                user = None
+            users[uid] = user.name if user else None
+
+    needle = (q or "").strip().lower()
+    items = []
+    for deal in deals:
+        deal_id = int(deal.ref.id)
+        page = live.get((deal_id, kind))
+        item = {
+            "bitrix_deal_id": deal_id,
+            "title": deal.title,
+            "company": deal.company,
+            "contact_name": deal.full_name or None,
+            "email": deal.email,
+            "stage_id": deal.status,
+            "stage_name": names.get(deal.status or "", deal.status),
+            "amount": float(deal.amount) if deal.amount is not None else None,
+            "currency": deal.currency,
+            "assignee_id": deal.assignee_id,
+            "assignee_name": users.get(deal.assignee_id or ""),
+            "modified_at": deal.modified_at,
+            "crm_url": crm.record_url(deal.ref),
+            "page": (
+                {
+                    "hash": page["page_hash"],
+                    "url": page_url(settings.crm_company_pages_base_url, page["kind"], page["slug"], page["page_hash"]),
+                    "views": page["views"],
+                    "created_at": page["created_at"],
+                }
+                if page
+                else None
+            ),
+        }
+        hay = " ".join(str(v or "") for v in (deal_id, deal.title, deal.company, deal.full_name, deal.email)).lower()
+        if needle and needle not in hay:
+            continue
+        items.append(item)
+    return {"kind": kind, "stages": [{"id": stage, "name": names.get(stage, stage)} for stage in stages], "items": items}
 
 
 @router.post("/pages")

@@ -305,6 +305,19 @@ class SimulatedBitrixAdapter:
         ]
         return await self._logged("crm.deal.list", {"filter": {"LEAD_ID": lead_id}}, rows)
 
+    async def list_deals(self, *, category_id: int | None, stages: list[str], limit: int = 50) -> list[dict[str, Any]]:
+        wanted = {str(stage) for stage in stages}
+        rows = [
+            dict(r) for r in reversed(await self.store.all("deal"))
+            if str(r.get("STAGE_ID") or "") in wanted
+            and (category_id is None or str(r.get("CATEGORY_ID") or "0") == str(category_id))
+        ][: max(1, min(limit, 50))]
+        for row in rows:
+            contact = await self.store.get("contact", int(row["CONTACT_ID"])) if str(row.get("CONTACT_ID") or "").isdigit() else None
+            if contact:
+                row.update({k: contact.get(k) for k in ("NAME", "LAST_NAME", "EMAIL", "PHONE")})
+        return await self._logged("crm.deal.list", {"filter": {"STAGE_ID": sorted(wanted), "CATEGORY_ID": category_id}}, rows)
+
     async def get_contact(self, contact_id: int) -> dict[str, Any] | None:
         return await self._logged("crm.contact.get", {"id": contact_id}, await self.store.get("contact", contact_id))
 

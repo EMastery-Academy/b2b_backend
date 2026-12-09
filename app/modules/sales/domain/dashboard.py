@@ -105,3 +105,102 @@ def workflow_kind(workflow_id: str | None) -> str:
     if wid.startswith("crm-webinar"):
         return "campaign"
     return "other"
+
+
+# ---------------------------------------------------------------- funnel position (lead queries)
+# Where a lead stands in the Sales Academy funnel, from its SA-* tags (lead or its deal): it has
+# every tag in ``has`` and none in ``not_``. Positions are listed furthest first, so the first
+# match is the lead's current position.
+FUNNEL_POSITIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "won": (("SA-Won",), ()),
+    "quoted": (("SA-Quote",), ("SA-Won",)),
+    "attended": (("SA-Attended",), ("SA-Quote", "SA-Won")),
+    "no_show": (("SA-NoShow",), ("SA-Attended", "SA-Quote", "SA-Won")),
+    "booked": (("SA-Booked",), ("SA-Attended", "SA-NoShow", "SA-Quote", "SA-Won")),
+    "registered": (("SA-Registered",), ("SA-Booked", "SA-Attended", "SA-NoShow", "SA-Quote", "SA-Won")),
+}
+# Side states that can hold alongside a position (filter only, not counted as a position).
+FUNNEL_FLAGS: dict[str, str] = {"nurture": "SA-Nurture", "unsubscribed": "SA-Unsubscribed"}
+FUNNEL_FILTERS: tuple[str, ...] = (*FUNNEL_POSITIONS, *FUNNEL_FLAGS)
+
+# Tag families of the booking-answer segment that the lead list can filter and count.
+SEGMENT_TAG_GROUPS: tuple[str, ...] = ("time", "plan", "role", "sector", "pain", "src", "geo", "stage", "committee", "email")
+
+
+def funnel_position(tags: set[str] | frozenset[str]) -> str | None:
+    """The furthest funnel position these SA-* tags reach (None: no SA tag yet)."""
+    for position, (has, not_) in FUNNEL_POSITIONS.items():
+        if all(tag in tags for tag in has) and not any(tag in tags for tag in not_):
+            return position
+    return None
+
+
+def funnel_sql(funnel: str) -> tuple[str, dict[str, str]]:
+    """A WHERE fragment (lead alias ``l``) for one ``FUNNEL_FILTERS`` value, with its bind params.
+    Tags match the lead itself or the Bitrix deal converted from it."""
+    if funnel in FUNNEL_FLAGS:
+        has, not_ = (FUNNEL_FLAGS[funnel],), ()
+    elif funnel in FUNNEL_POSITIONS:
+        has, not_ = FUNNEL_POSITIONS[funnel]
+    else:
+        raise ValueError(f"unknown funnel filter: {funnel}")
+    subject = "(t.lead_id = l.lead_id OR (l.bitrix_deal_id IS NOT NULL AND t.bitrix_deal_id = l.bitrix_deal_id))"
+    params: dict[str, str] = {}
+    parts: list[str] = []
+    for i, tag in enumerate(has):
+        params[f"fh{i}"] = tag
+        parts.append(f"EXISTS (SELECT 1 FROM crm.lead_tags t WHERE {subject} AND t.tag = :fh{i})")
+    if not_:
+        names = []
+        for i, tag in enumerate(not_):
+            params[f"fn{i}"] = tag
+            names.append(f":fn{i}")
+        parts.append(f"NOT EXISTS (SELECT 1 FROM crm.lead_tags t WHERE {subject} AND t.tag IN ({', '.join(names)}))")
+    return " AND ".join(parts), params
+
+
+def segment_matches(segment_codes: list[str], segment_tags: list[str], *, segment: str | None, segment_tag: str | None) -> bool:
+    """Python-side filter for the booking-answer segment (derived from payload_json, not stored)."""
+    if segment and segment not in segment_codes:
+        return False
+    if segment_tag and segment_tag not in segment_tags:
+        return False
+    return True
+
+
+def lead_facets(
+    leads: list[dict[str, Any]], tags_by_lead: dict[str, set[str]]
+) -> dict[str, dict[str, int]]:
+    """Counts for the lead list's quick queries.
+
+    ``leads`` carry ``lead_id``, ``status``, ``stage``, ``segments`` and ``segment_tags``;
+    ``tags_by_lead`` maps a lead id to its SA-* tags (its deal's included)."""
+    funnel: dict[str, int] = {key: 0 for key in FUNNEL_POSITIONS}
+    funnel["none"] = 0
+    flags: dict[str, int] = {key: 0 for key in FUNNEL_FLAGS}
+    segments: dict[str, int] = {}
+    tags: dict[str, int] = {}
+    statuses: dict[str, int] = {}
+    stages: dict[str, int] = {}
+    for lead in leads:
+        sa = tags_by_lead.get(str(lead["lead_id"]).upper(), set())
+        position = funnel_position(sa)
+        funnel[position or "none"] += 1
+        for key, tag in FUNNEL_FLAGS.items():
+            if tag in sa:
+                flags[key] += 1
+        for code in lead.get("segments") or []:
+            segments[code] = segments.get(code, 0) + 1
+        for tag in lead.get("segment_tags") or []:
+            if tag.split(":", 1)[0] in SEGMENT_TAG_GROUPS:
+                tags[tag] = tags.get(tag, 0) + 1
+        statuses[str(lead.get("status") or "(none)")] = statuses.get(str(lead.get("status") or "(none)"), 0) + 1
+        stages[str(lead.get("stage") or "(none)")] = stages.get(str(lead.get("stage") or "(none)"), 0) + 1
+    return {
+        "funnel": funnel,
+        "flags": flags,
+        "segments": dict(sorted(segments.items())),
+        "tags": dict(sorted(tags.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "statuses": statuses,
+        "stages": stages,
+    }

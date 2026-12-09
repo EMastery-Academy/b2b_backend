@@ -57,6 +57,54 @@ class BitrixCrmAdapter:
     async def get_contact(self, contact_id: int) -> dict[str, Any] | None:
         return await self._get("crm.contact.get", contact_id)
 
+    async def list_deals(self, *, category_id: int | None, stages: list[str], limit: int = 50) -> list[dict[str, Any]]:
+        """Newest-modified deals in these stages (one page, at most 50), with the contact's name
+        merged in (NAME / LAST_NAME / COMPANY_TITLE as on a lead)."""
+        flt: dict[str, Any] = {"STAGE_ID": stages}
+        if category_id is not None:
+            flt["CATEGORY_ID"] = category_id
+        rows = await self._client.call(
+            "crm.deal.list",
+            {
+                "filter": flt,
+                "select": ["ID", "TITLE", "STAGE_ID", "CATEGORY_ID", "OPPORTUNITY", "CURRENCY_ID", "ASSIGNED_BY_ID",
+                           "CONTACT_ID", "COMPANY_ID", "LEAD_ID", "DATE_CREATE", "DATE_MODIFY"],
+                "order": {"DATE_MODIFY": "DESC"},
+            },
+        ) or []
+        rows = list(rows)[: max(1, min(limit, 50))]
+        def ids(key: str) -> list[int]:
+            out = set()
+            for r in rows:
+                raw = str(r.get(key) or "").strip()
+                if raw.isdigit() and int(raw) > 0:
+                    out.add(int(raw))
+            return sorted(out)
+
+        contact_ids, company_ids = ids("CONTACT_ID"), ids("COMPANY_ID")
+        contacts: dict[str, dict[str, Any]] = {}
+        companies: dict[str, str] = {}
+        if contact_ids:
+            for c in await self._client.call(
+                "crm.contact.list", {"filter": {"ID": contact_ids}, "select": ["ID", "NAME", "LAST_NAME", "EMAIL", "PHONE"]}
+            ) or []:
+                contacts[str(c.get("ID"))] = c
+        if company_ids:
+            for c in await self._client.call("crm.company.list", {"filter": {"ID": company_ids}, "select": ["ID", "TITLE"]}) or []:
+                companies[str(c.get("ID"))] = str(c.get("TITLE") or "")
+        out = []
+        for r in rows:
+            c = contacts.get(str(r.get("CONTACT_ID") or ""), {})
+            out.append({
+                **r,
+                "NAME": c.get("NAME"),
+                "LAST_NAME": c.get("LAST_NAME"),
+                "EMAIL": c.get("EMAIL"),
+                "PHONE": c.get("PHONE"),
+                "COMPANY_TITLE": companies.get(str(r.get("COMPANY_ID") or "")) or None,
+            })
+        return out
+
     async def get_user(self, user_id: int) -> dict[str, Any] | None:
         rows = await self._client.call("user.get", {"ID": user_id})
         return rows[0] if rows else None
