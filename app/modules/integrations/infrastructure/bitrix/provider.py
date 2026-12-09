@@ -75,6 +75,7 @@ class BitrixDialect(Protocol):
     async def update_deal(self, deal_id: int, fields: dict[str, Any]) -> None: ...
     async def deals_for_lead(self, lead_id: int) -> list[dict[str, Any]]: ...
     async def get_contact(self, contact_id: int) -> dict[str, Any] | None: ...
+    async def list_deals(self, *, category_id: int | None, stages: list[str], limit: int = 50) -> list[dict[str, Any]]: ...
     async def get_user(self, user_id: int) -> dict[str, Any] | None: ...
     async def find_duplicates(self, *, emails: list[str], phones: list[str]) -> dict[str, list[int]]: ...
     async def add_task(
@@ -369,6 +370,11 @@ class BitrixCrmProvider:
     async def deals_for_lead(self, lead_id: str) -> list[CrmRecord]:
         rows = await self._crm.deals_for_lead(_int_id(lead_id))
         return [self._record(EntityKind.DEAL, {**row, "LEAD_ID": row.get("LEAD_ID") or lead_id}) for row in rows]
+
+    async def list_deals(self, *, pipeline: str | None, statuses: Sequence[str], limit: int = 50) -> list[CrmRecord]:
+        category = int(pipeline) if pipeline not in (None, "") and str(pipeline).isdigit() else None
+        rows = await self._crm.list_deals(category_id=category, stages=[str(s) for s in statuses], limit=limit)
+        return [self._record(EntityKind.DEAL, row) for row in rows]
 
     async def find_duplicates(self, *, emails: Sequence[str], phones: Sequence[str]) -> dict[EntityKind, list[str]]:
         raw = await self._crm.find_duplicates(emails=[e for e in emails if e], phones=[p for p in phones if p])

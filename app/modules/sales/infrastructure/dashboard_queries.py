@@ -22,6 +22,7 @@ from app.modules.sales.domain.dashboard import (
     MESSAGE_ACTIONS,
     SIDE_TAGS,
     DayRange,
+    funnel_sql,
 )
 
 KSA_DAY = "CAST(DATEADD(hour, 3, {col}) AS date)"
@@ -69,6 +70,7 @@ class SalesDashboardQueries(_Base):
         country_code: str | None = None,
         assigned_user_id: int | None = None,
         tag: str | None = None,
+        funnel: str | None = None,
         created_from: datetime | None = None,
         created_to: datetime | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
@@ -100,9 +102,14 @@ class SalesDashboardQueries(_Base):
             params["created_to"] = created_to
         if tag:
             clauses.append(
-                "EXISTS (SELECT 1 FROM crm.lead_tags t WHERE t.lead_id = l.lead_id AND t.tag = :tag)"
+                "EXISTS (SELECT 1 FROM crm.lead_tags t WHERE (t.lead_id = l.lead_id"
+                " OR (l.bitrix_deal_id IS NOT NULL AND t.bitrix_deal_id = l.bitrix_deal_id)) AND t.tag = :tag)"
             )
             params["tag"] = tag
+        if funnel:
+            fragment, funnel_params = funnel_sql(funnel)
+            clauses.append(fragment)
+            params.update(funnel_params)
         if q:
             clauses.append(
                 "(l.company LIKE :q OR l.full_name LIKE :q OR l.email LIKE :q OR l.phone LIKE :q"
@@ -121,6 +128,22 @@ class SalesDashboardQueries(_Base):
             params,
         )
         return rows, int(total)
+
+    async def lead_sa_tags(self) -> dict[str, set[str]]:
+        """Every lead's SA-* tags, its converted deal's included (lead id upper-cased)."""
+        rows = await self._rows(
+            """
+            SELECT DISTINCT CAST(l.lead_id AS NVARCHAR(36)) AS lead_id, t.tag
+            FROM crm.leads l
+            JOIN crm.lead_tags t
+              ON t.lead_id = l.lead_id OR (l.bitrix_deal_id IS NOT NULL AND t.bitrix_deal_id = l.bitrix_deal_id)
+            WHERE t.tag LIKE N'SA-%'
+            """
+        )
+        out: dict[str, set[str]] = {}
+        for row in rows:
+            out.setdefault(str(row["lead_id"]).upper(), set()).add(str(row["tag"]))
+        return out
 
     async def leads_by_stage(self) -> list[dict[str, Any]]:
         """Counts per journey stage for the pipeline board's column headers."""
