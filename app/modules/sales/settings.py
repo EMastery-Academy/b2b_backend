@@ -3,7 +3,7 @@ cutover is a copy of the same environment values."""
 
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -26,8 +26,10 @@ class SalesSettings(BaseSettings):
     # Adopt Sales Academy leads born in Bitrix (form fallback). Off = only leads the backend created.
     crm_adopt_bitrix_leads: bool = True
     crm_manager_user_id: int | None = None
-    # Deal pipeline (category) the journey follows; empty = every pipeline.
-    crm_deal_category_id: int | None = 0  # Closing pipeline; None = only deals converted from our leads
+    # Which Bitrix deals get a journey. The CRM is shared with other campaigns, so by default only
+    # deals converted from Sales Academy leads (None). A number follows that whole pipeline
+    # (0 = Closing), whoever created the deal. Env: CRM_DEAL_CATEGORY_ID=none | <id>.
+    crm_deal_category_id: int | None = None
     # Lead statuses that mean "meeting missed" (the rest of meeting_reschedule = postponed).
     crm_lead_missed_status_ids: str = "UC_JJYS0W"
     # Lead/deal custom field with the online-meeting link (Zoom/Meet); empty = generic text.
@@ -91,3 +93,10 @@ class SalesSettings(BaseSettings):
     crm_onboarding_url_field: str | None = "UF_CRM_SA_ONBOARDING_URL"
     # Public base URL of this API (signed click redirects /crm/r, unsubscribe links).
     api_public_base_url: str = "http://localhost:8000"
+
+    @field_validator("crm_deal_category_id", mode="before")
+    @classmethod
+    def _none_words(cls, value):
+        if isinstance(value, str) and value.strip().lower() in {"", "none", "null"}:
+            return None
+        return value
