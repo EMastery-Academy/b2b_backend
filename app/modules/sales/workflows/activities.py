@@ -55,7 +55,12 @@ from app.platform import events as platform_events
 from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
 from app.core.errors import IntegrationUnavailableError
 from app.modules.integrations.application.ports import CrmProvider
-from app.modules.integrations.domain.errors import CrmCapabilityUnavailable, CrmError, CrmNotConfigured
+from app.modules.integrations.domain.errors import (
+    CrmCapabilityUnavailable,
+    CrmError,
+    CrmNotConfigured,
+    CrmRecordNotFound,
+)
 from app.modules.integrations.domain.models import (
     CrmRecord,
     CrmUser,
@@ -257,8 +262,18 @@ async def crm_load_lead(lead_id: str) -> dict:
                     except CrmError as exc:
                         logger.warning("crm_segment_comment_failed", extra={"error": str(exc)[:200]})
             await repo.update_lead(lead_id, bitrix_lead_id=bitrix_id)
-        record = await crm.get(lead_ref(bitrix_id))
-        status_id = record.status if record else None
+        try:
+            record = await crm.get(lead_ref(bitrix_id))
+        except CrmRecordNotFound:
+            record = None
+        if record is None:
+            # Deleted in the CRM (test leads, merges; the adapter answers None for "Not found"): end
+            # the journey for good. Carrying on with no record would start sequences for nobody.
+            await repo.update_lead(lead_id, status="failed")
+            raise ApplicationError(
+                f"CRM lead {bitrix_id} was deleted in the CRM", type="CrmLeadNotFound", non_retryable=True
+            )
+        status_id = record.status
         stage = resolve_lead_stage(status_id, await repo.stage_map("lead"), record.stage_group if record else None)
         assigned = int_id(record.assignee_id) if record else None
         await repo.update_lead(

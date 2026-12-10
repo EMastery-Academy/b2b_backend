@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured
+from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured, CrmRecordNotFound
 
 logger = logging.getLogger("app.crm.bitrix")
 
@@ -28,6 +28,13 @@ class BitrixError(CrmError):
         self.method = method
         self.code = code
         self.retryable = retryable
+
+
+class BitrixNotFound(BitrixError, CrmRecordNotFound):
+    """``*.get`` of a deleted record: HTTP 400 ``{"error": "", "error_description": "Not found"}``."""
+
+    def __init__(self, method: str) -> None:
+        super().__init__(method, "NOT_FOUND", "Not found", retryable=False)
 
 
 class BitrixNotConfigured(CrmNotConfigured):
@@ -116,6 +123,13 @@ class BitrixClient:
             body = response.json()
         except ValueError:
             body = None
+        if (
+            response.status_code == 400
+            and isinstance(body, dict)
+            and str(body.get("error_description") or "").strip().lower() == "not found"
+            and str(body.get("error") or "").upper() in {"", "NOT_FOUND"}
+        ):
+            raise BitrixNotFound(method)
         if isinstance(body, dict) and body.get("error"):
             code = str(body["error"])
             retryable = code in _RETRYABLE_ERRORS or response.status_code >= 500
