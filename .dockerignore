@@ -14,6 +14,12 @@ scripts
 !scripts/
 scripts/*
 !scripts/apply_sql_migration.py
+!scripts/copy_database.py
+!scripts/create_database.py
+!scripts/cutover_from_b2c.py
+!scripts/sync_catalog.py
+!scripts/temporal_workflows.py
+!scripts/cutover_admin.py
 !scripts/run_retention.py
 !scripts/seed_live_diplomas.py
 !scripts/seed_search_lexicon.py

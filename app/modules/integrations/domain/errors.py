@@ -11,6 +11,12 @@ class CrmError(RuntimeError):
     retryable: bool = False
 
 
+class CrmRecordNotFound(CrmError):
+    """The record is gone from the CRM (deleted, merged). Never retried."""
+
+    code = "NOT_FOUND"
+
+
 class CrmNotConfigured(RuntimeError):
     """The selected CRM provider has no credentials / endpoint."""
 

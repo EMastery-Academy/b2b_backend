@@ -37,3 +37,17 @@ async def get_crm_session() -> AsyncGenerator[AsyncSession, None]:
     """FastAPI dependency."""
     async with AsyncSession(crm_engine()) as session:
         yield session
+
+
+@lru_cache
+def _mirror_engine(url: str) -> AsyncEngine:
+    if url.startswith("mssql+pyodbc://"):
+        url = url.replace("mssql+pyodbc://", "mssql+aioodbc://", 1)
+    return build_async_engine(get_settings(), url=url)
+
+
+@asynccontextmanager
+async def mirror_source_session(url: str) -> AsyncIterator[AsyncSession]:
+    """Read-only session on B2C's database (CRM_B2C_MIRROR_URL), for the mirror until the cutover."""
+    async with AsyncSession(_mirror_engine(url)) as session:
+        yield session

@@ -1,5 +1,7 @@
 # Cutover: B2C backend → b2b_backend
 
+> **Done 2026-12-10 onto `api.b2b.emasteryacademy.com`** with the playbooks in `infra/ansible/` (see `SEPARATION.md` phase 5 status). The steps below are the original plan for workers-1; the playbook equivalents are: §1 `b2c-crm-switch.yml` + `temporal-workflows.yml`, §2 `copy-database.yml -e cutover=true`, §3 `b2c-routes.yml -e cutover=true`, §4 `crm_enabled: true` + `run-script.yml` (`cutover_admin.py`). Rollback: `b2c-routes.yml` (no cutover), `crm_enabled: false`, `b2c-crm-switch.yml -e crm_enabled=true` and the `PROD_CRM_ENABLED` secret back to true.
+
 Moves Sales Academy operations (CRM journeys, marketing automations, custom flows, email studio,
 company pages, site config) from `newwebsitebackend` (B2C) to this backend, and points the ops
 dashboard at it. One window, one direction. Rollback is at the end.

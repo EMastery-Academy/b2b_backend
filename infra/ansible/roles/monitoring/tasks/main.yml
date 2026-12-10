@@ -1,0 +1,82 @@
+---
+# Grafana Alloy → the same Grafana Cloud stack as B2C (metrics, container + Nginx logs, OTLP
+# traces). Config copied from newwebsitebackend/infrastructure/observability/alloy/config.alloy.
+# Skipped (and Alloy removed) while grafana_cloud_token is empty in secrets/vault.yml.
+
+- name: Remove Alloy when monitoring is off
+  community.docker.docker_container:
+    name: alloy
+    state: absent
+  when: not monitoring_enabled | bool
+
+- name: Set up Alloy
+  when: monitoring_enabled | bool
+  block:
+    - name: Require the Grafana Cloud endpoints
+      ansible.builtin.assert:
+        that:
+          - grafana_prom_url | length > 0
+          - grafana_prom_user | length > 0
+          - grafana_loki_url | length > 0
+          - grafana_loki_user | length > 0
+          - grafana_otlp_url | length > 0
+          - grafana_otlp_user | length > 0
+        fail_msg: grafana_cloud_token is set, so every grafana_* value in secrets/vault.yml is required.
+
+    - name: Create the Alloy directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}/alloy"
+        state: directory
+        mode: '0750'
+
+    - name: Copy the Alloy configuration
+      ansible.builtin.copy:
+        src: config.alloy
+        dest: "{{ app_dir }}/alloy/config.alloy"
+        mode: '0644'
+      register: alloy_config
+
+    - name: Run Alloy
+      community.docker.docker_container:
+        name: alloy
+        image: "{{ alloy_image }}"
+        pull: missing
+        restart_policy: always
+        user: "0"
+        command:
+          - run
+          - --server.http.listen-addr=0.0.0.0:12345
+          - --storage.path=/var/lib/alloy/data
+          - --stability.level=generally-available
+          - /etc/alloy/config.alloy
+        env:
+          HOST_NAME: "{{ inventory_hostname }}"
+          HOST_ROLE: b2b
+          DEPLOY_ENV: production
+          COMPOSE_PROJECT: mastery-b2b
+          PROM_REMOTE_WRITE_URL: "{{ grafana_prom_url }}"
+          PROM_USERNAME: "{{ grafana_prom_user | string }}"
+          LOKI_PUSH_URL: "{{ grafana_loki_url }}"
+          LOKI_USERNAME: "{{ grafana_loki_user | string }}"
+          OTLP_ENDPOINT: "{{ grafana_otlp_url }}"
+          OTLP_USERNAME: "{{ grafana_otlp_user | string }}"
+          GRAFANA_CLOUD_TOKEN: "{{ grafana_cloud_token }}"
+        volumes:
+          - "{{ app_dir }}/alloy/config.alloy:/etc/alloy/config.alloy:ro"
+          - /var/run/docker.sock:/var/run/docker.sock:ro
+          - /proc:/host/proc:ro
+          - /sys:/host/sys:ro
+          - /:/host/root:ro,rslave
+          - /var/lib/docker:/var/lib/docker:ro
+          - /run/containerd:/run/containerd:ro
+          - /dev/disk:/dev/disk:ro
+          - /var/log/nginx:/host/nginx:ro
+          - alloy-data:/var/lib/alloy/data
+        pid_mode: host
+        cgroupns_mode: host
+        security_opts: [no-new-privileges:true]
+        memory: "{{ alloy_mem_limit }}"
+        networks:
+          - name: "{{ docker_network }}"
+        restart: "{{ alloy_config.changed }}"
+      no_log: true

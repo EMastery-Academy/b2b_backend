@@ -73,3 +73,29 @@ async def test_list_all_follows_next() -> None:
 def test_missing_webhook_is_reported() -> None:
     with pytest.raises(BitrixNotConfigured):
         BitrixClient(None)
+
+
+async def test_deleted_record_is_not_found_and_never_retried() -> None:
+    from app.modules.integrations.domain.errors import CrmRecordNotFound
+
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(400, json={"error": "", "error_description": "Not found"})
+
+    with pytest.raises(CrmRecordNotFound) as caught:
+        await _client(handler).call("crm.lead.get", {"id": 3416})
+    assert isinstance(caught.value, BitrixError) and caught.value.code == "NOT_FOUND"
+    assert calls["n"] == 1
+
+
+async def test_other_400s_stay_generic_errors() -> None:
+    from app.modules.integrations.domain.errors import CrmRecordNotFound
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": "ERROR_CORE", "error_description": "Bad field"})
+
+    with pytest.raises(BitrixError) as caught:
+        await _client(handler).call("crm.lead.add", {})
+    assert not isinstance(caught.value, CrmRecordNotFound)

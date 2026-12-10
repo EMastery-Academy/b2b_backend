@@ -1,0 +1,99 @@
+---
+# Nightly full backup of {{ db_name }} → gzip → R2 ({{ backup_bucket }}). SQL Server Express has no
+# Agent and no backup compression, so a systemd timer drives it and gzip compresses on the host.
+#   daily/   kept {{ backup_keep_daily_days }} days      weekly/ (Sundays) kept {{ backup_keep_weekly_days }} days
+#   local:   newest {{ backup_keep_local }} files in {{ mssql_dir }}/backup
+# Restore: /usr/local/bin/b2b-restore <daily/…bak.gz | weekly/…bak.gz | /local/file.bak.gz> <target_db>
+
+# Ubuntu's rclone (1.60) verifies each upload with HEAD ?versionId=…, which R2 answers 501, and
+# then re-uploads the whole file. Current releases know R2; install the official package, pinned
+# (it upgrades over the distribution package of the same name).
+- name: Download rclone {{ rclone_version }}
+  ansible.builtin.get_url:
+    url: https://downloads.rclone.org/{{ rclone_version }}/rclone-{{ rclone_version }}-linux-amd64.deb
+    dest: /var/cache/rclone-{{ rclone_version }}.deb
+    checksum: "sha256:{{ rclone_deb_sha256 }}"
+    mode: '0644'
+
+- name: Install rclone {{ rclone_version }}
+  ansible.builtin.apt:
+    deb: /var/cache/rclone-{{ rclone_version }}.deb
+
+- name: Install gzip
+  ansible.builtin.apt:
+    name: gzip
+    state: present
+
+- name: Write the backup environment
+  ansible.builtin.copy:
+    dest: /etc/b2b-backup.env
+    owner: root
+    group: root
+    mode: '0600'
+    content: |
+      MSSQL_CONTAINER={{ mssql_container }}
+      DB_NAME={{ db_name }}
+      BACKUP_DIR={{ mssql_dir }}/backup
+      BUCKET={{ backup_bucket }}
+      KEEP_DAILY={{ backup_keep_daily_days }}d
+      KEEP_WEEKLY={{ backup_keep_weekly_days }}d
+      KEEP_LOCAL={{ backup_keep_local }}
+      SQLCMDPASSWORD={{ mssql_sa_password }}
+      RCLONE_CONFIG_R2_TYPE=s3
+      RCLONE_CONFIG_R2_PROVIDER=Cloudflare
+      RCLONE_CONFIG_R2_ENDPOINT={{ r2_endpoint }}
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID={{ r2_access_key_id }}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY={{ r2_secret_access_key }}
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
+  no_log: true
+
+- name: Install the backup and restore scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /usr/local/bin/{{ item }}
+    mode: '0750'
+  loop: [b2b-backup, b2b-restore]
+
+- name: Install the backup service and timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ item.name }}
+    mode: '0644'
+    content: "{{ item.content }}"
+  loop:
+    - name: b2b-backup.service
+      content: |
+        [Unit]
+        Description=Back up {{ db_name }} to R2
+        After=docker.service
+        Requires=docker.service
+
+        [Service]
+        Type=oneshot
+        EnvironmentFile=/etc/b2b-backup.env
+        ExecStart=/usr/local/bin/b2b-backup
+        Nice=10
+        IOSchedulingClass=idle
+    - name: b2b-backup.timer
+      content: |
+        [Unit]
+        Description=Nightly {{ db_name }} backup
+
+        [Timer]
+        OnCalendar={{ backup_time }}
+        RandomizedDelaySec=5m
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+  register: backup_units
+
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: backup_units.changed
+
+- name: Enable the backup timer
+  ansible.builtin.systemd_service:
+    name: b2b-backup.timer
+    state: started
+    enabled: true

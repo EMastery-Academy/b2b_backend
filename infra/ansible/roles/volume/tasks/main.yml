@@ -1,0 +1,26 @@
+---
+# The Hetzner volume from Terraform (ext4, no automount). Mounted by its stable device path,
+# so it survives reboots and device renames. Holds SQL Server data and local backups.
+
+- name: Require the data volume device from the inventory
+  ansible.builtin.assert:
+    that: data_volume_device is defined and data_volume_device | length > 0
+    fail_msg: data_volume_device is missing; regenerate inventory.ini from `terraform output`.
+
+- name: Check the data volume device
+  ansible.builtin.stat:
+    path: "{{ data_volume_device }}"
+  register: volume_dev
+
+- name: Require the data volume to be attached
+  ansible.builtin.assert:
+    that: volume_dev.stat.exists
+    fail_msg: "{{ data_volume_device }} is not attached."
+
+- name: Mount the data volume
+  ansible.posix.mount:
+    path: "{{ data_mount }}"
+    src: "{{ data_volume_device }}"
+    fstype: ext4
+    opts: discard,nofail,defaults
+    state: mounted

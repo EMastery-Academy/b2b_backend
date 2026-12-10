@@ -1,0 +1,120 @@
+---
+# Host Nginx in front of the API (127.0.0.1:8100) with a Let's Encrypt certificate for
+# {{ domain }}. First run: HTTP-only site → certbot (webroot) → full TLS site.
+# The DNS A record must already point here (checked below).
+
+- name: Install Nginx and certbot
+  ansible.builtin.apt:
+    name: [nginx, certbot]
+    state: present
+
+- name: Create the ACME webroot
+  ansible.builtin.file:
+    path: /var/www/certbot
+    state: directory
+    mode: '0755'
+
+- name: Check for an existing certificate
+  ansible.builtin.stat:
+    path: /etc/letsencrypt/live/{{ domain }}/fullchain.pem
+  register: cert
+
+- name: Install the site
+  ansible.builtin.template:
+    src: site.conf.j2
+    dest: /etc/nginx/sites-available/mastery-b2b.conf
+    mode: '0644'
+  vars:
+    tls_ready: "{{ cert.stat.exists }}"
+  notify: Reload Nginx
+
+- name: Enable the site
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/mastery-b2b.conf
+    dest: /etc/nginx/sites-enabled/mastery-b2b.conf
+    state: link
+  notify: Reload Nginx
+
+- name: Remove the default site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload Nginx
+
+- name: Rotate the Nginx JSON access log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/nginx-mastery-json
+    mode: '0644'
+    content: |
+      /var/log/nginx/*.json {
+          daily
+          rotate 7
+          maxsize 200M
+          missingok
+          notifempty
+          compress
+          delaycompress
+          sharedscripts
+          postrotate
+              invoke-rc.d nginx rotate >/dev/null 2>&1 || true
+          endscript
+      }
+
+- name: Validate the Nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Start Nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: started
+    enabled: true
+
+- name: Apply the Nginx changes before requesting a certificate
+  ansible.builtin.meta: flush_handlers
+
+- name: Issue the certificate
+  when: not cert.stat.exists
+  block:
+    - name: Require DNS to point at this server
+      ansible.builtin.assert:
+        that: ansible_host in lookup('ansible.builtin.pipe', 'dig +short A ' ~ domain).split()
+        fail_msg: "{{ domain }} must resolve to {{ ansible_host }} before certbot runs."
+
+    - name: Request the certificate (webroot)
+      ansible.builtin.command: >-
+        certbot certonly --webroot -w /var/www/certbot -d {{ domain }}
+        --non-interactive --agree-tos --register-unsafely-without-email
+      args:
+        creates: /etc/letsencrypt/live/{{ domain }}/fullchain.pem
+
+    - name: Install the TLS site
+      ansible.builtin.template:
+        src: site.conf.j2
+        dest: /etc/nginx/sites-available/mastery-b2b.conf
+        mode: '0644'
+      vars:
+        tls_ready: true
+
+    - name: Validate the TLS configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Reload Nginx with TLS
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
+
+- name: Reload Nginx after each renewal
+  ansible.builtin.copy:
+    dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+    mode: '0755'
+    content: |
+      #!/bin/sh
+      systemctl reload nginx
+
+- name: Enable the certbot renewal timer
+  ansible.builtin.systemd_service:
+    name: certbot.timer
+    state: started
+    enabled: true

@@ -204,7 +204,7 @@ async def sync_stages(
     """Pull lead statuses and deal stages from Bitrix; guesses a semantic key for new ones."""
     repo = CrmRepository(session)
     try:
-        await sync_stage_map(repo, _crm(settings), sales_category_id=settings.crm_deal_category_id)
+        await sync_stage_map(repo, _crm(settings), sales_category_id=settings.crm_deal_category_id or 0)
     except CrmError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     return [StageMapOut(**row) for row in await repo.list_stage_map()]
@@ -681,7 +681,7 @@ async def ensure_matrix_setup(
                 await crm.ensure_custom_field(EntityKind.DEAL, spec)
                 report.append({"item": item, "action": "created"})
         if not dry_run:
-            await sync_stage_map(CrmRepository(session), crm, sales_category_id=settings.crm_deal_category_id)
+            await sync_stage_map(CrmRepository(session), crm, sales_category_id=settings.crm_deal_category_id or 0)
             await CrmRepository(session).set_stage_key(
                 entity_type="lead", bitrix_stage_id=MEETING_DONE_STAGE.id, semantic_key="attended"
             )
@@ -943,7 +943,9 @@ MIRROR_READ_ONLY = (
 
 
 def _mirror_active(settings: Settings) -> bool:
-    return bool(settings.crm_b2c_mirror_database) and not settings.crm_enabled
+    from app.modules.sales.infrastructure.b2c_mirror import mirror_configured
+
+    return mirror_configured(settings) and not settings.crm_enabled
 
 
 @router.post("/pages")

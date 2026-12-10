@@ -1,0 +1,124 @@
+name: Deploy
+
+# Push to `prod` → test, build, push to GHCR, then `ansible-playbook site.yml --tags deploy`
+# against mastery-b2b-1 (api.b2b.emasteryacademy.com). Run it by hand with an image tag to
+# roll back to an image that is already in GHCR (tests and build are skipped).
+#
+# Repository secrets:
+#   B2B_SSH_PRIVATE_KEY   key for root@mastery-b2b-1 (the Hetzner key in infra/terraform)
+#   B2B_SSH_KNOWN_HOSTS   `ssh-keyscan -t ed25519 5.222.102.149` checked by hand once
+#   B2B_ANSIBLE_VAULT     contents of infra/ansible/secrets/vault.yml
+#   B2B_APP_ENV           contents of infra/ansible/secrets/app.env
+
+on:
+  push:
+    branches: [prod]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Existing image tag to deploy (short commit sha). Empty = build this commit.
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/emastery-academy/b2b_backend
+
+jobs:
+  test:
+    if: ${{ !inputs.image_tag }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: |
+          uv sync --frozen --group dev
+          uv run pytest -q -m "not integration"
+
+  build:
+    if: ${{ !inputs.image_tag }}
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+            ${{ env.IMAGE }}:prod
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Worker entrypoint resolves
+        run: docker run --rm ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }} python -m app.worker --help
+
+  deploy:
+    needs: build
+    # Runs after a build, or alone for a manual rollback (build skipped).
+    if: ${{ always() && (needs.build.result == 'success' || (inputs.image_tag && needs.build.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        working-directory: infra/ansible
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ansible
+        run: |
+          pip install "ansible-core>=2.17,<2.22"
+          ansible-galaxy collection install -r requirements.yml
+      - name: Write SSH key and secrets
+        env:
+          SSH_KEY: ${{ secrets.B2B_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.B2B_SSH_KNOWN_HOSTS }}
+          VAULT: ${{ secrets.B2B_ANSIBLE_VAULT }}
+          APP_ENV: ${{ secrets.B2B_APP_ENV }}
+        run: |
+          install -m 700 -d ~/.ssh secrets
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/hetzner_lab && chmod 600 ~/.ssh/hetzner_lab
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$VAULT" > secrets/vault.yml
+          printf '%s\n' "$APP_ENV" > secrets/app.env
+          chmod 600 secrets/*
+      - name: Deploy
+        env:
+          TAG: ${{ inputs.image_tag || needs.build.outputs.tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ansible-playbook site.yml --tags deploy \
+            -e image_tag="$TAG" -e b2b_image_repo="$IMAGE" \
+            -e registry_username="$REGISTRY_USER" -e registry_password="$REGISTRY_TOKEN"
+      - name: Remove secrets
+        if: always()
+        run: rm -rf secrets ~/.ssh/hetzner_lab

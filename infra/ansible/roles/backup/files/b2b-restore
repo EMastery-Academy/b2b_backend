@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Restore a backup into a database.
+#   b2b-restore daily/mastery_b2b_20261211_023000.bak.gz mastery_b2b_restore_test
+#   b2b-restore /mnt/b2b-data/mssql/backup/mastery_b2b_….bak.gz mastery_b2b_restore_test
+#   b2b-restore <file> mastery_b2b --replace-live      # overwrites the live database (stop the app first)
+# The target database must not exist, unless --replace-live is given for the live one.
+set -euo pipefail
+set -a; . /etc/b2b-backup.env; set +a
+
+src="${1:?backup: r2 path (daily/… or weekly/…) or local .bak.gz}"
+target="${2:?target database name}"
+mode="${3:-}"
+
+if [ "$target" = "$DB_NAME" ] && [ "$mode" != "--replace-live" ]; then
+  echo "Refusing to restore over the live database $DB_NAME without --replace-live." >&2
+  exit 2
+fi
+[[ "$target" =~ ^[A-Za-z0-9_]+$ ]] || { echo "invalid database name: $target" >&2; exit 2; }
+
+work="$BACKUP_DIR/restore_$$.bak"
+trap 'rm -f "$work" "$work.gz"' EXIT
+if [[ "$src" == daily/* || "$src" == weekly/* ]]; then
+  rclone copyto "r2:$BUCKET/$src" "$work.gz"
+  gunzip -c "$work.gz" > "$work"
+else
+  gunzip -c "$src" > "$work"
+fi
+chown 10001:0 "$work"
+inside="/var/opt/mssql/backup/$(basename "$work")"
+
+sql() { docker exec -e SQLCMDPASSWORD "$MSSQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b "$@"; }
+
+# Logical file names from the backup itself (data = D, log = L).
+moves="$(sql -h -1 -W -s '|' -Q "SET NOCOUNT ON; RESTORE FILELISTONLY FROM DISK = N'$inside'" \
+  | awk -F'|' -v t="$target" -v q="'" 'NF > 3 && ($3 == "D" || $3 == "L") {
+      n[$3]++; suffix = (n[$3] > 1) ? "_" n[$3] : ""; ext = ($3 == "D") ? ".mdf" : "_log.ldf"
+      printf "MOVE N%s%s%s TO N%s/var/opt/mssql/data/%s%s%s%s, ", q, $1, q, q, t, suffix, ext, q
+    }')"
+[ -n "$moves" ] || { echo "could not read the backup's file list" >&2; exit 1; }
+
+replace=""
+if [ "$mode" = "--replace-live" ]; then
+  replace="REPLACE, "
+  sql -Q "IF DB_ID(N'$target') IS NOT NULL ALTER DATABASE [$target] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
+fi
+sql -Q "RESTORE DATABASE [$target] FROM DISK = N'$inside' WITH ${moves}${replace}CHECKSUM, STATS = 25"
+if [ "$mode" = "--replace-live" ]; then
+  sql -Q "ALTER DATABASE [$target] SET MULTI_USER"
+fi
+echo "restored $src into $target"

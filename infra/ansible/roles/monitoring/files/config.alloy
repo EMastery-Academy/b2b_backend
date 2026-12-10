@@ -1,0 +1,492 @@
+// Grafana Alloy: the single telemetry agent on every Hetzner node (and in the local
+// observability stack). One static file for every node; everything node-specific
+// comes from the environment (alloy.env rendered by ansible/hetzner.yml):
+//
+//   HOST_NAME, HOST_ROLE, DEPLOY_ENV         labels stamped on every metric / log stream
+//   COMPOSE_PROJECT                          only this compose project's containers (regex; default all)
+//   PROM_REMOTE_WRITE_URL / PROM_USERNAME    Grafana Cloud Prometheus (Mimir)
+//   LOKI_PUSH_URL / LOKI_USERNAME            Grafana Cloud Loki
+//   OTLP_ENDPOINT / OTLP_USERNAME            Grafana Cloud OTLP gateway (traces -> Tempo)
+//   GRAFANA_CLOUD_TOKEN                      access-policy token (metrics/logs/traces:write)
+//
+// Signals:
+//   metrics  host (unix exporter), containers (cAdvisor), Redis, the API's /metrics and the
+//            worker's Temporal SDK endpoint (containers opt in with mastery.metrics.* labels),
+//            nginx request metrics derived from its JSON access log
+//   logs     every container's stdout (JSON parsed) + the host nginx access log
+//   traces   OTLP from the API / worker on alloy:4317 (gRPC) and :4318 (HTTP)
+
+logging {
+	level  = "warn"
+	format = "json"
+}
+
+// ---------------------------------------------------------------------------- shared
+discovery.docker "containers" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "30s"
+}
+
+discovery.relabel "containers" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		regex         = coalesce(sys.env("COMPOSE_PROJECT"), ".+")
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+}
+
+// --------------------------------------------------------------------------- metrics
+prometheus.remote_write "cloud" {
+	endpoint {
+		url = sys.env("PROM_REMOTE_WRITE_URL")
+
+		basic_auth {
+			username = sys.env("PROM_USERNAME")
+			password = sys.env("GRAFANA_CLOUD_TOKEN")
+		}
+
+		queue_config {
+			max_samples_per_send = 2000
+		}
+	}
+
+	external_labels = {
+		host = sys.env("HOST_NAME"),
+		role = coalesce(sys.env("HOST_ROLE"), "unknown"),
+		env  = coalesce(sys.env("DEPLOY_ENV"), "production"),
+	}
+
+	wal {
+		truncate_frequency = "1h"
+	}
+}
+
+// App containers declare what to scrape with labels (docker-compose.hetzner.yml.j2):
+//   mastery.metrics.port=8000  mastery.metrics.path=/metrics
+discovery.relabel "app_metrics" {
+	targets = discovery.relabel.containers.output
+
+	rule {
+		source_labels = ["__meta_docker_container_label_mastery_metrics_port"]
+		regex         = ".+"
+		action        = "keep"
+	}
+	// One target per container: only the compose network address.
+	rule {
+		source_labels = ["__meta_docker_network_name"]
+		regex         = ".*app-network"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_network_ip", "__meta_docker_container_label_mastery_metrics_port"]
+		separator     = ":"
+		target_label  = "__address__"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_mastery_metrics_path"]
+		regex         = "(.+)"
+		target_label  = "__metrics_path__"
+	}
+
+	rule {
+		source_labels = ["service"]
+		target_label  = "job"
+	}
+
+	rule {
+		regex  = "__meta_docker_port_.*"
+		action = "labeldrop"
+	}
+}
+
+prometheus.scrape "app" {
+	targets         = discovery.relabel.app_metrics.output
+	scrape_interval = "30s"
+	scrape_timeout  = "10s"
+	forward_to      = [prometheus.relabel.app.receiver]
+}
+
+prometheus.relabel "app" {
+	forward_to = [prometheus.remote_write.cloud.receiver]
+
+	// Temporal client RPC latency per gRPC operation: ~130 bucket series for little
+	// signal; _count/_sum still give the rate and mean. Python runtime/GC internals
+	// are not dashboarded either.
+	rule {
+		source_labels = ["__name__"]
+		regex         = "temporal_(long_)?request_latency_bucket|python_gc_.*|python_info|process_(open_fds|max_fds|virtual_memory_bytes|start_time_seconds)"
+		action        = "drop"
+	}
+}
+
+prometheus.exporter.unix "host" {
+	procfs_path = "/host/proc"
+	sysfs_path  = "/host/sys"
+	rootfs_path = "/host/root"
+
+	set_collectors = [
+		"cpu", "diskstats", "filesystem", "loadavg", "meminfo", "pressure",
+		"stat", "time", "uname", "vmstat",
+	]
+
+	filesystem {
+		fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|tmpfs)$"
+		mount_points_exclude = "^/(dev|proc|run|sys|var/lib/docker/.+)($|/)"
+	}
+}
+
+prometheus.scrape "host" {
+	targets         = prometheus.exporter.unix.host.targets
+	scrape_interval = "30s"
+	forward_to      = [prometheus.relabel.host.receiver]
+}
+
+prometheus.relabel "host" {
+	forward_to = [prometheus.remote_write.cloud.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|node_(cpu_seconds_total|load1|load5|load15|memory_(MemTotal|MemAvailable|SwapTotal|SwapFree|Cached|Buffers)_bytes|filesystem_(avail|size)_bytes|disk_(read|written)_bytes_total|disk_io_time_seconds_total|boot_time_seconds|time_seconds|uname_info|pressure_(cpu|memory|io)_waiting_seconds_total|vmstat_oom_kill|vmstat_pswp(in|out)|context_switches_total|procs_running|procs_blocked)"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__name__", "device"]
+		regex         = "node_disk_.*;(loop|ram|sr).*"
+		action        = "drop"
+	}
+
+	// Only the root filesystem (Docker's data lives on it on these hosts).
+	rule {
+		source_labels = ["__name__", "mountpoint"]
+		regex         = "node_filesystem_.*;/.+"
+		action        = "drop"
+	}
+}
+
+// Docker 29 stores images in containerd: cAdvisor's docker factory then needs the
+// containerd socket (mounted at /run/containerd) to resolve container names.
+prometheus.exporter.cadvisor "containers" {
+	docker_host            = "unix:///var/run/docker.sock"
+	docker_only            = true
+	store_container_labels = false
+	storage_duration       = "2m"
+	enabled_metrics        = ["cpu", "memory", "network", "diskIO", "oom_event", "cpu_topology"]
+}
+
+prometheus.scrape "containers" {
+	targets         = prometheus.exporter.cadvisor.containers.targets
+	scrape_interval = "30s"
+	forward_to      = [prometheus.relabel.containers.receiver]
+}
+
+prometheus.relabel "containers" {
+	forward_to = [prometheus.remote_write.cloud.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "(up|container_(cpu_usage_seconds_total|cpu_cfs_(periods|throttled_periods)_total|memory_(working_set_bytes|rss|cache|swap)|spec_memory_limit_bytes|oom_events_total|network_(receive|transmit)_(bytes|errors|packets_dropped)_total|fs_(reads|writes)_bytes_total|start_time_seconds|last_seen)|machine_(cpu_cores|memory_bytes))"
+		action        = "keep"
+	}
+	// Exporter targets carry job="integrations/<name>" (unix, cadvisor, redis, self).
+	// Keep named containers, plus the root cgroup (id="/") whose network series are the
+	// host's NICs (the unix exporter runs in the container's network namespace).
+	rule {
+		source_labels = ["name", "id"]
+		separator     = ";"
+		regex         = ";(/.+)"
+		action        = "drop"
+	}
+
+	rule {
+		source_labels = ["id", "name"]
+		separator     = ";"
+		regex         = "/;"
+		target_label  = "name"
+		replacement   = "host"
+	}
+
+	rule {
+		source_labels = ["__name__", "interface"]
+		regex         = "container_network_.*;(veth.*|br-.*|docker0|lo)"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "id|image"
+		action = "labeldrop"
+	}
+}
+
+prometheus.exporter.redis "local" {
+	redis_addr = "redis:6379"
+}
+
+prometheus.scrape "redis" {
+	targets         = prometheus.exporter.redis.local.targets
+	scrape_interval = "30s"
+	forward_to      = [prometheus.relabel.redis.receiver]
+}
+
+prometheus.relabel "redis" {
+	forward_to = [prometheus.remote_write.cloud.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|redis_(up|uptime_in_seconds|memory_used_bytes|memory_max_bytes|connected_clients|blocked_clients|commands_processed_total|keyspace_(hits|misses)_total|evicted_keys_total|expired_keys_total|db_keys|net_(input|output)_bytes_total|rejected_connections_total)"
+		action        = "keep"
+	}
+}
+
+// Alloy's own registry: pipeline health plus the nginx metrics derived from logs below.
+prometheus.exporter.self "alloy" { }
+
+prometheus.scrape "alloy" {
+	targets         = prometheus.exporter.self.alloy.targets
+	scrape_interval = "30s"
+	forward_to      = [prometheus.relabel.alloy.receiver]
+}
+
+prometheus.relabel "alloy" {
+	forward_to = [prometheus.remote_write.cloud.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "(up|loki_process_custom_nginx_.*|alloy_build_info|loki_write_(sent_entries|dropped_entries|request_duration_seconds_count)_total|loki_write_sent_entries_total|loki_write_dropped_entries_total|prometheus_remote_storage_(samples_total|samples_failed_total|samples_dropped_total|highest_timestamp_in_seconds|queue_highest_sent_timestamp_seconds)|otelcol_exporter_(sent|send_failed)_spans(_total)?|otelcol_receiver_(accepted|refused)_spans(_total)?)"
+		action        = "keep"
+	}
+
+	// loki.write metrics carry host=<Loki endpoint>, which would block the node's
+	// external host label; keep it as loki_endpoint instead.
+	rule {
+		source_labels = ["__name__", "host"]
+		regex         = "loki_write_.*;(.+)"
+		target_label  = "loki_endpoint"
+	}
+
+	rule {
+		regex  = "host"
+		action = "labeldrop"
+	}
+
+	// loki.process metrics always carry the loki_process_custom_ prefix.
+	rule {
+		source_labels = ["__name__"]
+		regex         = "loki_process_custom_(nginx_.*)"
+		target_label  = "__name__"
+	}
+
+	rule {
+		regex  = "component_id|component_path|filename"
+		action = "labeldrop"
+	}
+}
+
+// ------------------------------------------------------------------------------ logs
+loki.write "cloud" {
+	endpoint {
+		url = sys.env("LOKI_PUSH_URL")
+
+		basic_auth {
+			username = sys.env("LOKI_USERNAME")
+			password = sys.env("GRAFANA_CLOUD_TOKEN")
+		}
+	}
+
+	external_labels = {
+		host = sys.env("HOST_NAME"),
+		env  = coalesce(sys.env("DEPLOY_ENV"), "production"),
+	}
+}
+
+loki.source.docker "containers" {
+	host          = "unix:///var/run/docker.sock"
+	targets       = discovery.relabel.containers.output
+	labels        = {source = "docker"}
+	relabel_rules = discovery.relabel.containers.rules
+	forward_to    = [loki.process.containers.receiver]
+}
+
+loki.process "containers" {
+	forward_to = [loki.write.cloud.receiver]
+
+	// Container health probes hit /api/v1/health every 30s; they carry no signal.
+	stage.drop {
+		expression = "\"path\": \"/api/v1/health(/database)?\""
+	}
+
+	// The API and worker write one JSON object per line (app/core/logging.py).
+	stage.json {
+		expressions = {
+			level       = "level",
+			logger      = "logger",
+			trace_id    = "trace_id",
+			span_id     = "span_id",
+			request_id  = "request_id",
+			customer_id = "customer_id",
+			route       = "route",
+		}
+	}
+
+	stage.template {
+		source   = "level"
+		template = "{{ if .level }}{{ ToLower .level }}{{ else }}{{ end }}"
+	}
+
+	// Low-cardinality values become labels; ids stay searchable as structured metadata.
+	stage.labels {
+		values = {level = ""}
+	}
+
+	stage.structured_metadata {
+		values = {
+			trace_id    = "",
+			span_id     = "",
+			request_id  = "",
+			customer_id = "",
+			logger      = "",
+			route       = "",
+		}
+	}
+}
+
+// Host Nginx JSON access log (backend nodes): shipped to Loki and turned into metrics.
+local.file_match "nginx" {
+	path_targets = [{
+		__path__ = "/host/nginx/access.json",
+		service  = "nginx",
+	}]
+}
+
+loki.source.file "nginx" {
+	targets    = local.file_match.nginx.targets
+	forward_to = [loki.process.nginx.receiver]
+}
+
+loki.process "nginx" {
+	forward_to = [loki.write.cloud.receiver]
+
+	stage.json {
+		expressions = {
+			status       = "status",
+			request_time = "request_time",
+			upstream     = "upstream_response_time",
+			request_id   = "request_id",
+			uri          = "uri",
+		}
+	}
+
+	stage.drop {
+		source = "uri"
+		value  = "/nginx-health"
+	}
+
+	stage.regex {
+		source     = "status"
+		expression = "^(?P<status_class>[1-5])"
+	}
+
+	stage.template {
+		source   = "status_class"
+		template = "{{ if .status_class }}{{ .status_class }}xx{{ else }}other{{ end }}"
+	}
+
+	stage.labels {
+		values = {status_class = ""}
+	}
+
+	stage.structured_metadata {
+		values = {request_id = ""}
+	}
+
+	stage.metrics {
+		metric.counter {
+			name              = "nginx_http_requests_total"
+			description       = "Requests served by the host Nginx (from the access log)."
+			match_all         = true
+			action            = "inc"
+			max_idle_duration = "24h"
+		}
+
+		metric.histogram {
+			name              = "nginx_request_duration_seconds"
+			description       = "Nginx request_time (client to last byte)."
+			source            = "request_time"
+			buckets           = [0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30]
+			max_idle_duration = "24h"
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------- traces
+otelcol.receiver.otlp "apps" {
+	grpc {
+		endpoint = "0.0.0.0:4317"
+	}
+
+	http {
+		endpoint = "0.0.0.0:4318"
+	}
+
+	output {
+		traces = [otelcol.processor.memory_limiter.apps.input]
+	}
+}
+
+otelcol.processor.memory_limiter "apps" {
+	check_interval         = "1s"
+	limit_percentage       = 70
+	spike_limit_percentage = 20
+
+	output {
+		traces = [otelcol.processor.attributes.apps.input]
+	}
+}
+
+otelcol.processor.attributes "apps" {
+	action {
+		key    = "host.name"
+		value  = sys.env("HOST_NAME")
+		action = "insert"
+	}
+
+	output {
+		traces = [otelcol.processor.batch.apps.input]
+	}
+}
+
+otelcol.processor.batch "apps" {
+	timeout         = "5s"
+	send_batch_size = 1024
+
+	output {
+		traces = [otelcol.exporter.otlphttp.cloud.input]
+	}
+}
+
+otelcol.auth.basic "cloud" {
+	username = sys.env("OTLP_USERNAME")
+	password = sys.env("GRAFANA_CLOUD_TOKEN")
+}
+
+otelcol.exporter.otlphttp "cloud" {
+	client {
+		endpoint = sys.env("OTLP_ENDPOINT")
+		auth     = otelcol.auth.basic.cloud.handler
+	}
+}

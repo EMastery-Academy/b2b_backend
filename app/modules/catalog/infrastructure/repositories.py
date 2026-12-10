@@ -718,6 +718,8 @@ class SQLB2BReadRepository:
             avatar, key = "COALESCE(NULLIF(i.avatar_url, ''), NULLIF(t.profileImage, ''))", "i.lms_instructor_id"
         else:
             expert, avatar, key = "", "NULLIF(t.profileImage, '')", "CAST(NULL AS NVARCHAR(64))"
+        # `tr` exists only with a track filter; without one every trainer has 0 track courses.
+        track_count = "CAST(COALESCE(tr.track_count, 0) AS INT)" if track_sql else "CAST(0 AS INT)"
         rows = (await self._session.execute(text(f"""
             WITH links AS ({links}){track_sql},
             counts AS (
@@ -727,7 +729,7 @@ class SQLB2BReadRepository:
             )
             SELECT t.Id AS trainer_id, t.name, {avatar} AS avatar_url, {key} AS expert_key,
                    co.course_count,
-                   CAST(COALESCE(tr.track_count, 0) AS INT) AS track_course_count
+                   {track_count} AS track_course_count
             FROM counts co
             JOIN [{LEGACY_SCHEMA}].[MAS_DEF_Trainers] t ON t.Id = co.trainer_id AND t.active = 1
             {"LEFT JOIN track tr ON tr.trainer_id = t.Id" if track_sql else ""}

@@ -1,0 +1,61 @@
+---
+# Non-secret settings for mastery-b2b-1. Secrets live in secrets/vault.yml (git-ignored).
+
+domain: api.b2b.emasteryacademy.com
+app_dir: /opt/mastery-b2b
+data_mount: /mnt/b2b-data
+docker_network: b2b
+
+# --- base
+swap_file: /swapfile
+swap_size_mb: 2048
+
+# --- SQL Server Express (4 GB server: keep it capped)
+mssql_image: mcr.microsoft.com/mssql/server:2022-latest
+mssql_container: b2b_sqlserver
+mssql_dir: "{{ data_mount }}/mssql"
+mssql_memory_limit_mb: 1536
+mssql_mem_limit: 1800m
+db_name: mastery_b2b
+db_app_user: mastery_b2b_app
+
+# --- application
+# Image reference. Until CI pushes to a registry (SEPARATION.md phase 3.7), pass a local
+# `docker save` archive with -e b2b_image_archive=/path/to/image.tar.gz.
+# CI deploys pass -e b2b_image_repo=ghcr.io/emastery-academy/b2b_backend (and registry_username /
+# registry_password for the pull); local deploys keep the plain name with an image archive.
+b2b_image_repo: mastery-b2b-backend
+b2b_image: "{{ b2b_image_repo }}:{{ image_tag | default('latest') }}"
+web_concurrency: 1
+backend_mem_limit: 600m
+worker_mem_limit: 500m
+redis_mem_limit: 128m
+# WORKER_MODULES for this server's worker ("" = no worker). Only "catalog" (the local copy of
+# the library's source tables, no Temporal) until workers-1's b2b_worker is stopped: both
+# servers poll the same Temporal queues, so sales/marketing/outbox here would write to the
+# wrong database. Set to "all" at the cutover (phase 5).
+b2b_worker_modules: all
+# Cutover (SEPARATION.md phase 5): mirror off before the copy, then CRM on. Both live in
+# infra.env and win over secrets/app.env.
+b2c_mirror_enabled: false
+crm_enabled: true
+
+# --- Nginx / TLS
+# B2C nodes forward the compatibility routes from api.v3; trust their X-Forwarded-For.
+b2c_node_ips: [5.161.33.106, 5.161.33.58, 5.161.33.163]
+b2c_private_cidr: 10.20.0.0/16
+
+# --- backups (R2, S3-compatible)
+r2_endpoint: https://55abcd014710955fd80257d6f3364824.r2.cloudflarestorage.com
+backup_bucket: mastery-b2b-backups
+backup_keep_daily_days: 14
+backup_keep_weekly_days: 56
+backup_keep_local: 2
+backup_time: "*-*-* 02:30:00"
+rclone_version: v1.76.1
+rclone_deb_sha256: 4518e2fe43af85d241153f03e85e0fc16f52d89c07425fc500cfa23b8b59d108
+
+# --- monitoring (Grafana Alloy; skipped while grafana_cloud_token is empty)
+alloy_image: grafana/alloy:v1.21.3
+alloy_mem_limit: 256m
+monitoring_enabled: "{{ (grafana_cloud_token | default('')) | length > 0 }}"

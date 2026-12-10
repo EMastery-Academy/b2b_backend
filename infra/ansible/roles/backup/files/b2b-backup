@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Full backup of $DB_NAME → $BACKUP_DIR → gzip → r2:$BUCKET/daily (and weekly on Sundays).
+# Environment: /etc/b2b-backup.env (systemd EnvironmentFile). Run by b2b-backup.timer, or by hand:
+#   systemctl start b2b-backup.service && journalctl -u b2b-backup -n 30
+set -euo pipefail
+
+ts="$(date -u +%Y%m%d_%H%M%S)"
+name="${DB_NAME}_${ts}.bak"
+
+# SQLCMDPASSWORD is passed by name, so the password never appears in a command line.
+docker exec -e SQLCMDPASSWORD "$MSSQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b \
+  -Q "BACKUP DATABASE [$DB_NAME] TO DISK = N'/var/opt/mssql/backup/$name' WITH INIT, CHECKSUM, STATS = 25"
+docker exec -e SQLCMDPASSWORD "$MSSQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b \
+  -Q "RESTORE VERIFYONLY FROM DISK = N'/var/opt/mssql/backup/$name' WITH CHECKSUM"
+
+gzip -6 "$BACKUP_DIR/$name"
+file="$BACKUP_DIR/$name.gz"
+size="$(du -h "$file" | cut -f1)"
+
+rclone copyto "$file" "r2:$BUCKET/daily/$name.gz"
+if [ "$(date -u +%u)" = "7" ]; then
+  rclone copyto "$file" "r2:$BUCKET/weekly/$name.gz"
+fi
+rclone delete --min-age "$KEEP_DAILY" "r2:$BUCKET/daily/"
+rclone delete --min-age "$KEEP_WEEKLY" "r2:$BUCKET/weekly/"
+
+# Keep the newest $KEEP_LOCAL local copies.
+ls -1t "$BACKUP_DIR"/"$DB_NAME"_*.bak.gz 2>/dev/null | tail -n +"$((KEEP_LOCAL + 1))" | xargs -r rm -f
+
+mkdir -p /var/lib/b2b-backup
+date -u +%FT%TZ > /var/lib/b2b-backup/last_success
+echo "backup ok: daily/$name.gz ($size)"

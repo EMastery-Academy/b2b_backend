@@ -2,8 +2,14 @@
 
 Live leads still run on the B2C backend; the ops dashboard reads this backend. While
 ``CRM_ENABLED`` is false here, the worker refreshes the tables the dashboard shows from B2C's
-database on the same server (``CRM_B2C_MIRROR_DATABASE``) every few minutes, in one transaction:
-the target rows are replaced by the source rows, so deletes on B2C come across too.
+database every few minutes, in one transaction: the target rows are replaced by the source rows,
+so deletes on B2C come across too. The source is either
+
+- ``CRM_B2C_MIRROR_URL``: B2C's database on another server (read-only login). Rows are read over
+  that connection first, then written here. The tables are small (under 1 MB in 2026-12).
+- ``CRM_B2C_MIRROR_DATABASE``: B2C's database on the same server, copied with INSERT ... SELECT.
+
+The URL wins when both are set.
 
 Turning ``CRM_ENABLED`` on (the cutover) stops the mirror by itself; ``scripts/cutover_from_b2c.py``
 then does the final copy.
@@ -59,6 +65,11 @@ def valid_database_name(name: str | None) -> bool:
     return bool(name and _NAME.match(name))
 
 
+def mirror_configured(settings) -> bool:
+    """A mirror source is set (URL to another server, or a database on this one)."""
+    return bool(getattr(settings, "crm_b2c_mirror_url", "") or settings.crm_b2c_mirror_database)
+
+
 async def _columns(session: AsyncSession, database: str | None, table: str) -> dict[str, bool]:
     """Writable columns -> is_identity (computed and rowversion columns left out)."""
     prefix = f"[{database}]." if database else ""
@@ -112,11 +123,28 @@ async def source_ready(session: AsyncSession, database: str) -> bool:
     return bool(found.scalar())
 
 
-async def plan_mirror(session: AsyncSession, database: str) -> list[MirrorTable]:
+async def remote_source_ready(session: AsyncSession, source: AsyncSession) -> bool:
+    """The source connection has the crm schema and is not this very database: mirroring a
+    database onto itself would delete every row."""
+    probe = text("SELECT CAST(SERVERPROPERTY('ServerName') AS NVARCHAR(256)), DB_NAME()")
+    here = tuple(str(v).lower() for v in (await session.execute(probe)).one())
+    there = tuple(str(v).lower() for v in (await source.execute(probe)).one())
+    if here == there:
+        return False
+    found = await source.execute(text("SELECT COUNT(*) FROM sys.schemas WHERE name = :s"), {"s": SCHEMA})
+    return bool(found.scalar())
+
+
+async def plan_mirror(
+    session: AsyncSession, database: str | None, *, source_session: AsyncSession | None = None
+) -> list[MirrorTable]:
     tables: list[MirrorTable] = []
     for name in await _fk_order(session, MIRRORED):
         target = await _columns(session, None, name)
-        source = await _columns(session, database, name)
+        if source_session is not None:
+            source = await _columns(source_session, None, name)
+        else:
+            source = await _columns(session, database, name)
         shared = tuple(c for c in target if c in source)
         if not target or not source or not shared:
             logger.warning("crm_b2c_mirror_table_skipped", extra={"table": name})
@@ -130,26 +158,70 @@ def select_list(table: MirrorTable) -> str:
     return ", ".join(f"{overrides[c]} AS [{c}]" if c in overrides else f"[{c}]" for c in table.columns)
 
 
-async def mirror_once(session: AsyncSession, database: str) -> dict[str, int]:
-    """Replace the mirrored tables with B2C's rows, in one transaction. Returns rows per table."""
-    if not await source_ready(session, database):
+async def mirror_once(
+    session: AsyncSession, database: str | None = None, *, source: AsyncSession | None = None
+) -> dict[str, int]:
+    """Replace the mirrored tables with B2C's rows, in one transaction. Returns rows per table.
+
+    ``source``: a session on B2C's database (another server); else ``database`` on this server.
+    """
+    if source is not None:
+        return await _mirror_remote(session, source)
+    if not database or not await source_ready(session, database):
         return {}
     tables = await plan_mirror(session, database)
     await session.commit()  # end the reads' implicit transaction
+
+    async def insert(table: MirrorTable) -> int:
+        cols = ", ".join(f"[{c}]" for c in table.columns)
+        result = await session.execute(
+            text(
+                f"INSERT INTO [{SCHEMA}].[{table.name}] ({cols}) "
+                f"SELECT {select_list(table)} FROM [{database}].[{SCHEMA}].[{table.name}]"
+            )
+        )
+        return int(result.rowcount or 0)
+
+    return await _replace(session, tables, insert)
+
+
+async def _mirror_remote(session: AsyncSession, source: AsyncSession) -> dict[str, int]:
+    if not await remote_source_ready(session, source):
+        return {}
+    tables = await plan_mirror(session, None, source_session=source)
+    # Read everything first: the target transaction below stays short and never waits on the network.
+    rows: dict[str, list[tuple]] = {}
+    for table in tables:
+        result = await source.execute(text(f"SELECT {select_list(table)} FROM [{SCHEMA}].[{table.name}]"))
+        rows[table.name] = [tuple(row) for row in result.all()]
+    await source.rollback()  # read-only: end the implicit transaction
+    await session.commit()
+
+    async def insert(table: MirrorTable) -> int:
+        batch = rows[table.name]
+        if not batch:
+            return 0
+        cols = ", ".join(f"[{c}]" for c in table.columns)
+        values = ", ".join(f":p{i}" for i in range(len(table.columns)))
+        await session.execute(
+            text(f"INSERT INTO [{SCHEMA}].[{table.name}] ({cols}) VALUES ({values})"),
+            [{f"p{i}": value for i, value in enumerate(row)} for row in batch],
+        )
+        return len(batch)
+
+    return await _replace(session, tables, insert)
+
+
+async def _replace(session: AsyncSession, tables: list[MirrorTable], insert) -> dict[str, int]:
+    """Delete children first, insert parents first, all in one transaction."""
     counts: dict[str, int] = {}
     try:
         for table in reversed(tables):
             await session.execute(text(f"DELETE FROM [{SCHEMA}].[{table.name}]"))
         for table in tables:
-            cols = ", ".join(f"[{c}]" for c in table.columns)
-            insert = (
-                f"INSERT INTO [{SCHEMA}].[{table.name}] ({cols}) "
-                f"SELECT {select_list(table)} FROM [{database}].[{SCHEMA}].[{table.name}]"
-            )
             if table.identity:
                 await session.execute(text(f"SET IDENTITY_INSERT [{SCHEMA}].[{table.name}] ON"))
-            result = await session.execute(text(insert))
-            counts[table.name] = int(result.rowcount or 0)
+            counts[table.name] = await insert(table)
             if table.identity:
                 await session.execute(text(f"SET IDENTITY_INSERT [{SCHEMA}].[{table.name}] OFF"))
         await session.commit()
@@ -159,4 +231,14 @@ async def mirror_once(session: AsyncSession, database: str) -> dict[str, int]:
     return counts
 
 
-__all__ = ["MIRRORED", "MirrorTable", "mirror_once", "plan_mirror", "select_list", "source_ready", "valid_database_name"]
+__all__ = [
+    "MIRRORED",
+    "MirrorTable",
+    "mirror_configured",
+    "mirror_once",
+    "plan_mirror",
+    "remote_source_ready",
+    "select_list",
+    "source_ready",
+    "valid_database_name",
+]
