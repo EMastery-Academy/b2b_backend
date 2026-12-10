@@ -1,0 +1,52 @@
+# Rendered by infra/ansible (app role) on {{ inventory_hostname }}. Do not edit on the server.
+name: mastery-b2b
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: b2b_redis
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: {{ redis_mem_limit }}
+    restart: unless-stopped
+    networks: [b2b]
+
+  backend:
+    image: {{ b2b_image | to_json }}
+    container_name: b2b_backend
+    env_file: [.env, infra.env]
+    environment:
+      WEB_CONCURRENCY: "{{ web_concurrency }}"
+      OTEL_SERVICE_NAME: mastery-b2b-api
+    ports:
+      - "127.0.0.1:8100:8000"
+    mem_limit: {{ backend_mem_limit }}
+    depends_on: [redis]
+    restart: unless-stopped
+    networks: [b2b]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+{% if b2b_worker_modules | default('') | length > 0 %}
+
+  worker:
+    image: {{ b2b_image | to_json }}
+    container_name: b2b_worker
+    command: ["python", "-m", "app.worker"]
+    env_file: [.env, infra.env]
+    environment:
+      OTEL_SERVICE_NAME: mastery-b2b-worker
+      WORKER_MODULES: {{ b2b_worker_modules | to_json }}
+    mem_limit: {{ worker_mem_limit }}
+    depends_on: [backend]
+    restart: unless-stopped
+    stop_grace_period: 60s
+    networks: [b2b]
+{% endif %}
+
+networks:
+  b2b:
+    name: {{ docker_network }}
+    external: true

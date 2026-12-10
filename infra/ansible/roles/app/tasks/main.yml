@@ -1,0 +1,163 @@
+---
+# API + worker + Redis as the compose project "mastery-b2b" in {{ app_dir }}. SQL Server runs
+# outside this project (sqlserver role), on the shared Docker network.
+#   .env       application settings (secrets/app.env, copied as is)
+#   infra.env  what this server decides: database, Redis, proxies, OTEL. Listed second, so it wins.
+
+- name: Require the application settings file
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/secrets/app.env"
+  delegate_to: localhost
+  become: false
+  register: app_env_file
+
+- name: Fail without secrets/app.env
+  ansible.builtin.assert:
+    that: app_env_file.stat.exists
+    fail_msg: infra/ansible/secrets/app.env is missing (application settings, git-ignored).
+
+- name: Create the application directory
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Write the application settings
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/secrets/app.env"
+    dest: "{{ app_dir }}/.env"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  diff: false
+
+- name: Write the server settings
+  ansible.builtin.template:
+    src: infra.env.j2
+    dest: "{{ app_dir }}/infra.env"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  diff: false
+
+# --- image: a local archive (until CI pushes to a registry) or a registry reference
+- name: Upload the image archive
+  ansible.builtin.copy:
+    src: "{{ b2b_image_archive }}"
+    dest: "{{ app_dir }}/image.tar.gz"
+    mode: '0600'
+  when: b2b_image_archive is defined
+  register: image_upload
+
+- name: Load the image archive
+  ansible.builtin.shell: gunzip -c {{ app_dir }}/image.tar.gz | docker load
+  when: b2b_image_archive is defined and image_upload.changed
+
+- name: Remove the uploaded archive
+  ansible.builtin.file:
+    path: "{{ app_dir }}/image.tar.gz"
+    state: absent
+  when: b2b_image_archive is defined
+
+- name: Look for the image on the server
+  community.docker.docker_image_info:
+    name: "{{ b2b_image }}"
+  register: image_local
+
+# Rollbacks reuse images already on the server; only a missing image is pulled. A private
+# registry gets a login just for the pull (CI passes its short-lived token), then a logout.
+- name: Log in to the image registry
+  community.docker.docker_login:
+    registry_url: "{{ b2b_image_repo.split('/')[0] }}"
+    username: "{{ registry_username }}"
+    password: "{{ registry_password }}"
+  no_log: true
+  when: image_local.images | length == 0 and registry_password | default('') | length > 0
+
+- name: Pull the image from the registry
+  community.docker.docker_image_pull:
+    name: "{{ b2b_image }}"
+  when: image_local.images | length == 0
+
+- name: Log out of the image registry
+  community.docker.docker_login:
+    registry_url: "{{ b2b_image_repo.split('/')[0] }}"
+    state: absent
+  when: image_local.images | length == 0 and registry_password | default('') | length > 0
+
+- name: Require the image on the server
+  community.docker.docker_image_info:
+    name: "{{ b2b_image }}"
+  register: image_info
+  failed_when: image_info.images | length == 0
+
+- name: Write the compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ app_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Validate the compose file
+  ansible.builtin.command: docker compose -f {{ app_dir }}/docker-compose.yml config --quiet
+  changed_when: false
+
+- name: Apply pending migrations
+  ansible.builtin.command: >-
+    docker run --rm --network {{ docker_network }}
+    --env-file {{ app_dir }}/.env --env-file {{ app_dir }}/infra.env
+    {{ b2b_image }} python scripts/apply_sql_migration.py --apply-pending
+  register: migrations
+  changed_when: "'Applying 2' in migrations.stdout"
+
+- name: Show the migration result
+  ansible.builtin.debug:
+    msg: "{{ migrations.stdout_lines | select('match', '^(Applying 2|[0-9]+ migration)') | list }}"
+
+- name: Start or update the stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_dir }}"
+    state: present
+    pull: missing
+    remove_orphans: true
+  register: compose_up
+
+- name: Wait for the API health endpoint
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8100/api/v1/health
+    status_code: 200
+  register: health
+  until: health.status == 200
+  retries: 30
+  delay: 3
+
+- name: Check the API through the public hostname
+  ansible.builtin.uri:
+    url: https://{{ domain }}/api/v1/health
+    status_code: 200
+  delegate_to: localhost
+  become: false
+  register: public_health
+  until: public_health.status == 200
+  retries: 10
+  delay: 3
+
+- name: Record the deployed image
+  ansible.builtin.copy:
+    dest: "{{ app_dir }}/DEPLOYED"
+    content: "{{ b2b_image }}\n"
+    mode: '0644'
+
+- name: Show the running containers
+  ansible.builtin.command: docker ps --filter name=b2b_ --format '{{ '{{' }}.Names{{ '}}' }}  {{ '{{' }}.Status{{ '}}' }}'
+  register: running
+  changed_when: false
+
+- name: Running containers
+  ansible.builtin.debug:
+    var: running.stdout_lines

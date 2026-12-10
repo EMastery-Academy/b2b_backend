@@ -1,0 +1,27 @@
+---
+# List or terminate Temporal workflows from this server (no temporal CLI needed): runs
+# scripts/temporal_workflows.py inside b2b_backend, fed on stdin, so it works before the image has it.
+#
+#   ansible-playbook temporal-workflows.yml -e "query='TaskQueue=\"mastery-b2c-crm\" AND ExecutionStatus=\"Running\"'"
+#   ... -e terminate=true [-e apply=true]
+
+- name: Temporal workflows
+  hosts: b2b
+  become: true
+  gather_facts: false
+  vars:
+    terminate: false
+    apply: false
+    reason: cutover
+  tasks:
+    - name: Run temporal_workflows.py
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'exec', '-i', '-e', 'PYTHONPATH=/app', '-w', '/app', 'b2b_backend', 'python', '-', query]
+                  + (['--terminate', '--reason', reason] if terminate | bool else []) + (['--apply'] if apply | bool else []) }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../scripts/temporal_workflows.py') }}"
+      register: wf
+      changed_when: apply | bool and 'Terminated' in wf.stdout
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ wf.stdout_lines | reject('match', '^\\{') | list }}"

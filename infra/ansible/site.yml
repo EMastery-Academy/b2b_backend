@@ -1,0 +1,33 @@
+---
+# mastery-b2b-1: everything on the server comes from here (SEPARATION.md, phase 2).
+#
+#   cd infra/ansible
+#   ansible-playbook site.yml --tags setup          # packages, Docker, UFW, swap, SSH, data volume, Nginx + TLS
+#   ansible-playbook site.yml --tags db             # SQL Server Express, database and app login
+#   ansible-playbook site.yml --tags backup         # nightly backup to R2 + restore script
+#   ansible-playbook site.yml --tags deploy -e image_tag=<sha> [-e b2b_image_archive=/tmp/b2b.tar.gz]
+#   ansible-playbook site.yml --tags monitoring     # Grafana Alloy (needs grafana_* in secrets/vault.yml)
+#
+# Secrets: secrets/vault.yml (passwords, R2 key, Grafana) and secrets/app.env (application settings).
+
+- name: B2B server
+  hosts: b2b
+  become: true
+  gather_facts: true
+  vars_files:
+    - secrets/vault.yml
+
+  pre_tasks:
+    - name: Require an Ubuntu/Debian host
+      ansible.builtin.assert:
+        that: ansible_facts['os_family'] == 'Debian'
+      tags: [always]
+
+  roles:
+    - {role: base, tags: [setup]}
+    - {role: volume, tags: [setup]}
+    - {role: nginx_tls, tags: [setup, tls]}
+    - {role: sqlserver, tags: [db]}
+    - {role: backup, tags: [backup]}
+    - {role: app, tags: [deploy]}
+    - {role: monitoring, tags: [monitoring, deploy]}

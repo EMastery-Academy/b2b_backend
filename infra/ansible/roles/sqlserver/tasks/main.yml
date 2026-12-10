@@ -1,0 +1,99 @@
+---
+# SQL Server 2022 Express in its own container, data on the Hetzner volume. Lives apart from the
+# app's compose project, so app deploys never restart the database. Only reachable on the Docker
+# network (b2b_sqlserver:1433) and on 127.0.0.1:1433 (backups, one-off tools); never public.
+
+- name: Require the SQL Server passwords
+  ansible.builtin.assert:
+    that:
+      - mssql_sa_password | length >= 16
+      - db_app_password | length >= 16
+    fail_msg: Set mssql_sa_password and db_app_password in secrets/vault.yml.
+  no_log: true
+
+- name: Create the SQL Server directories (owned by the image's mssql user, uid 10001)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "10001"
+    group: "0"
+    mode: '0770'
+  loop:
+    - "{{ mssql_dir }}"
+    - "{{ mssql_dir }}/backup"
+
+- name: Run SQL Server Express
+  community.docker.docker_container:
+    name: "{{ mssql_container }}"
+    image: "{{ mssql_image }}"
+    pull: missing
+    restart_policy: unless-stopped
+    memory: "{{ mssql_mem_limit }}"
+    env:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Express
+      MSSQL_SA_PASSWORD: "{{ mssql_sa_password }}"
+      MSSQL_MEMORY_LIMIT_MB: "{{ mssql_memory_limit_mb | string }}"
+      MSSQL_AGENT_ENABLED: "false"
+      TZ: UTC
+    volumes:
+      - "{{ mssql_dir }}:/var/opt/mssql"
+    published_ports:
+      - "127.0.0.1:1433:1433"
+    networks:
+      - name: "{{ docker_network }}"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -b -Q 'SELECT 1' -o /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+    log_driver: json-file
+    log_options:
+      max-size: 10m
+      max-file: "3"
+  no_log: true
+
+- name: Wait for SQL Server to be healthy
+  community.docker.docker_container_info:
+    name: "{{ mssql_container }}"
+  register: mssql_info
+  until: mssql_info.container.State.Health.Status | default('') == 'healthy'
+  retries: 30
+  delay: 5
+
+# Passwords travel as environment variables (sqlcmd scripting variables), never in the command line.
+- name: Create the database and the application login
+  community.docker.docker_container_exec:
+    container: "{{ mssql_container }}"
+    env:
+      SQLCMDPASSWORD: "{{ mssql_sa_password }}"
+      APP_PASSWORD: "{{ db_app_password }}"
+      DB_NAME: "{{ db_name }}"
+      APP_USER: "{{ db_app_user }}"
+    argv:
+      - /opt/mssql-tools18/bin/sqlcmd
+      - -C
+      - -S
+      - localhost
+      - -U
+      - sa
+      - -b
+      - -Q
+      - >-
+        SET NOCOUNT ON;
+        IF DB_ID(N'$(DB_NAME)') IS NULL BEGIN CREATE DATABASE [$(DB_NAME)]; PRINT 'created database'; END;
+        ALTER DATABASE [$(DB_NAME)] SET RECOVERY SIMPLE;
+        IF SUSER_ID(N'$(APP_USER)') IS NULL
+          BEGIN CREATE LOGIN [$(APP_USER)] WITH PASSWORD = N'$(APP_PASSWORD)', DEFAULT_DATABASE = [$(DB_NAME)], CHECK_POLICY = ON; PRINT 'created login'; END
+        ELSE ALTER LOGIN [$(APP_USER)] WITH PASSWORD = N'$(APP_PASSWORD)';
+        EXEC (N'USE [$(DB_NAME)];
+          IF USER_ID(N''$(APP_USER)'') IS NULL CREATE USER [$(APP_USER)] FOR LOGIN [$(APP_USER)];
+          ALTER ROLE db_owner ADD MEMBER [$(APP_USER)];');
+  register: db_init
+  changed_when: "'created' in db_init.stdout"
+  no_log: true
+
+- name: Show the database setup result
+  ansible.builtin.debug:
+    msg: "{{ db_init.stdout_lines | default([]) | select('match', '^created') | list or ['database and login already present'] }}"

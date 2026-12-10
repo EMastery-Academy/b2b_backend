@@ -1,0 +1,38 @@
+---
+# Phase 4 (SEPARATION.md): copy RDS mastery_b2b into this server's database with
+# scripts/copy_database.py, run inside the running b2b_backend container.
+#
+#   ansible-playbook copy-database.yml                               # dry run
+#   ansible-playbook copy-database.yml -e apply=true -e replace=true # write (stop writers first)
+#   ansible-playbook copy-database.yml -e cutover=true                # phase 5 copy from B2C, dry run
+#
+# Sources (secrets/vault.yml): rds_b2b_url for copy_database.py, crm_b2c_mirror_url (RDS
+# mastery_b2c) for `cutover_from_b2c.py copy`. They reach the script through the environment,
+# never the command line.
+
+- name: Copy into this server's database from RDS
+  hosts: b2b
+  become: true
+  gather_facts: false
+  vars_files:
+    - secrets/vault.yml
+  vars:
+    apply: false
+    replace: false
+    cutover: false
+    script: "{{ ['scripts/cutover_from_b2c.py', 'copy'] if cutover | bool else ['scripts/copy_database.py'] }}"
+    source_url: "{{ crm_b2c_mirror_url if cutover | bool else rds_b2b_url }}"
+  tasks:
+    - name: Run {{ script | join(' ') }}
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'exec', '-e', 'SOURCE_DATABASE_URL', 'b2b_backend', 'python'] + script
+                  + (['--apply'] if apply | bool else []) + (['--replace'] if replace | bool else []) }}"
+      environment:
+        SOURCE_DATABASE_URL: "{{ source_url }}"
+      register: copy
+      changed_when: apply | bool and 'Done.' in copy.stdout
+      failed_when: copy.rc != 0 or 'Traceback' in copy.stderr
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ copy.stdout_lines | reject('match', '^\\{') | list }}"

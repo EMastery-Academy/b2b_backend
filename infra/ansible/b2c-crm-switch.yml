@@ -1,0 +1,69 @@
+---
+# B2C's CRM switch on its Hetzner nodes (CUTOVER.md §1 / rollback §3): sets CRM_ENABLED in
+# /opt/mastery-backend/.env and recreates the API (every node) and the unified worker, one node
+# at a time. Also set the PROD_CRM_ENABLED repo secret in newwebsitebackend, or B2C's next
+# deploy puts the old value back.
+#
+#   ansible-playbook -i inventory-b2c.ini b2c-crm-switch.yml -e crm_enabled=false   # freeze
+#   ansible-playbook -i inventory-b2c.ini b2c-crm-switch.yml -e crm_enabled=true    # rollback
+
+- name: B2C CRM switch
+  hosts: b2c_nodes
+  become: true
+  gather_facts: false
+  serial: 1
+  vars:
+    project: /opt/mastery-backend
+    value: "{{ 'true' if crm_enabled | bool else 'false' }}"
+  tasks:
+    - name: Require crm_enabled
+      ansible.builtin.assert:
+        that: crm_enabled is defined
+
+    - name: Set CRM_ENABLED
+      ansible.builtin.lineinfile:
+        path: "{{ project }}/.env"
+        regexp: '^CRM_ENABLED='
+        line: "CRM_ENABLED={{ value }}"
+      register: env_line
+
+    - name: Validate the compose project
+      ansible.builtin.command: docker compose -f {{ project }}/docker-compose.yml config -q
+      args:
+        chdir: "{{ project }}"
+      changed_when: false
+      check_mode: false
+
+    - name: Recreate the API
+      ansible.builtin.command: docker compose -f {{ project }}/docker-compose.yml up -d --no-deps backend
+      args:
+        chdir: "{{ project }}"
+      when: env_line.changed
+
+    - name: Wait for the API to be healthy
+      ansible.builtin.command: docker inspect -f '{{ '{{' }}.State.Health.Status{{ '}}' }}' fastapi_backend
+      register: health
+      until: health.stdout == 'healthy'
+      retries: 40
+      delay: 3
+      changed_when: false
+      check_mode: false
+
+    - name: Recreate the unified worker
+      ansible.builtin.command: docker compose -f {{ project }}/docker-compose.yml up -d --no-deps worker
+      args:
+        chdir: "{{ project }}"
+      when: env_line.changed and inventory_hostname in groups['b2c_workers']
+
+    - name: Running value
+      ansible.builtin.shell: |
+        for c in fastapi_backend unified_worker; do
+          docker inspect "$c" >/dev/null 2>&1 && echo "$c $(docker exec "$c" printenv CRM_ENABLED) $(docker inspect -f '{{ '{{' }}.State.Status{{ '}}' }}' "$c")"
+        done; true
+      register: running
+      changed_when: false
+      check_mode: false
+
+    - name: Containers
+      ansible.builtin.debug:
+        var: running.stdout_lines

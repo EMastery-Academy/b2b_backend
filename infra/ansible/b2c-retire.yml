@@ -1,0 +1,57 @@
+---
+# The old b2b stack on workers-1 (/opt/mastery-b2b: b2b_backend, b2b_worker, b2b_redis).
+#
+#   ansible-playbook -i inventory-b2c.ini b2c-retire.yml -e services=worker   # phase 4: stop the worker
+#   ansible-playbook -i inventory-b2c.ini b2c-retire.yml                      # phase 4: stop everything
+#   ansible-playbook -i inventory-b2c.ini b2c-retire.yml -e remove=true       # phase 6: delete it
+#
+# Rollback (phase 4): `docker update --restart=unless-stopped` + `docker start` on the containers, then
+# b2c-routes.yml with the old private target.
+
+- name: Retire the b2b stack on workers-1
+  hosts: b2c_workers
+  become: true
+  gather_facts: false
+  vars:
+    services: ""
+    remove: false
+    project: /opt/mastery-b2b
+  tasks:
+    # The old compose file needs the IMAGE variable deploy.sh passed, so containers are handled by
+    # name. restart=no keeps them down after a reboot.
+    - name: Stop containers
+      ansible.builtin.shell: |
+        set -e
+        for c in {{ (services.split(',') | select | map('regex_replace', '^', 'b2b_') | list if services else ['b2b_worker', 'b2b_backend', 'b2b_redis']) | join(' ') }}; do
+          if [ "$(docker inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' "$c" 2>/dev/null)" = "true" ]; then
+            docker update --restart=no "$c" >/dev/null && docker stop -t 60 "$c" >/dev/null && echo "stopped $c"
+          fi
+        done
+      register: stopped
+      changed_when: "'stopped' in stopped.stdout"
+      when: not remove | bool
+
+    - name: Remove the containers, their images and volumes
+      ansible.builtin.shell: |
+        images=$(docker inspect -f '{{ '{{' }}.Config.Image{{ '}}' }}' b2b_backend b2b_worker 2>/dev/null | sort -u)
+        docker rm -f -v b2b_worker b2b_backend b2b_redis 2>/dev/null || true
+        [ -n "$images" ] && docker rmi $images 2>/dev/null || true
+        docker network rm mastery-b2b_default mastery-b2b_b2b 2>/dev/null || true
+        docker volume ls -q --filter label=com.docker.compose.project=mastery-b2b | xargs -r docker volume rm
+      changed_when: true
+      when: remove | bool
+
+    - name: Delete the project directory
+      ansible.builtin.file:
+        path: "{{ project }}"
+        state: absent
+      when: remove | bool
+
+    - name: What is left
+      ansible.builtin.command: docker ps -a --filter name=b2b_ --format '{{ '{{' }}.Names{{ '}}' }} {{ '{{' }}.Status{{ '}}' }}'
+      register: left
+      changed_when: false
+
+    - name: Containers
+      ansible.builtin.debug:
+        var: left.stdout_lines

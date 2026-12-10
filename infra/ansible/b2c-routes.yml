@@ -1,0 +1,50 @@
+---
+# Routes on api.v3 (B2C's Nginx) that lead to this backend: /etc/nginx/mastery.d/b2b.conf on
+# every B2C node, included by B2C's nginx-mastery.conf.j2.
+#
+#   ansible-playbook -i inventory-b2c.ini b2c-routes.yml                  # /_b2b/ + Sales Academy paths (since the cutover, 2026-12-10)
+#   ansible-playbook -i inventory-b2c.ini b2c-routes.yml -e cutover=false # /_b2b/ only (rollback: B2C serves Sales Academy again)
+#
+# A bad config never reaches a reload: the old file comes back if `nginx -t` fails.
+
+- name: B2B routes on the B2C nodes
+  hosts: b2c_nodes
+  become: true
+  gather_facts: false
+  vars_files:
+    - group_vars/b2b.yml
+  vars:
+    cutover: true
+    b2c_forwarded_paths: "{{ ['/api/v1/crm/', '/api/v1/b2b/', '/api/v1/admin/crm/'] if cutover | bool else [] }}"
+  tasks:
+    - name: Write the routes file
+      ansible.builtin.template:
+        src: templates/b2c-b2b-routes.conf.j2
+        dest: /etc/nginx/mastery.d/b2b.conf
+        mode: '0644'
+        backup: true
+      register: routes
+
+    - name: Test and reload Nginx
+      when: routes.changed
+      block:
+        - name: Test the configuration
+          ansible.builtin.command: nginx -t
+          changed_when: false
+
+        - name: Reload Nginx
+          ansible.builtin.systemd:
+            name: nginx
+            state: reloaded
+      rescue:
+        - name: Put the previous file back
+          ansible.builtin.copy:
+            src: "{{ routes.backup_file }}"
+            dest: /etc/nginx/mastery.d/b2b.conf
+            remote_src: true
+            mode: '0644'
+          when: routes.backup_file is defined
+
+        - name: Stop here
+          ansible.builtin.fail:
+            msg: nginx -t failed; the previous b2b.conf is back and Nginx was not reloaded.

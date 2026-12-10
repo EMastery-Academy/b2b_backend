@@ -1,0 +1,21 @@
+---
+# Run a repo script inside b2b_backend, fed on stdin (works before the image ships it).
+#   ansible-playbook run-script.yml -e script=cutover_admin.py -e args=snapshot
+
+- name: Run a script in b2b_backend
+  hosts: b2b
+  become: true
+  gather_facts: false
+  vars:
+    args: ""
+  tasks:
+    - name: Run scripts/{{ script }} {{ args }}
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'exec', '-i', '-e', 'PYTHONPATH=/app', '-w', '/app', 'b2b_backend', 'python', '-'] + (args | split if args else []) }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../scripts/' ~ script) }}"
+      register: out
+      changed_when: true
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines | reject('match', '^\\{') | list }}"
