@@ -124,7 +124,7 @@ async def test_worker_loop_mirrors_only_while_crm_is_off(monkeypatch) -> None:
 
     calls: list[str] = []
 
-    async def fake_mirror(session, database):
+    async def fake_mirror(session, database=None, *, source=None):
         calls.append(database)
         return {"leads": 1}
 
@@ -140,7 +140,9 @@ async def test_worker_loop_mirrors_only_while_crm_is_off(monkeypatch) -> None:
     monkeypatch.setattr("app.modules.sales.infrastructure.database.crm_session", lambda: Session())
     for enabled, expected in ((False, ["mastery_b2c"]), (True, [])):
         calls.clear()
-        settings = get_settings().model_copy(update={"crm_enabled": enabled, "crm_b2c_mirror_database": "mastery_b2c"})
+        settings = get_settings().model_copy(
+            update={"crm_enabled": enabled, "crm_b2c_mirror_database": "mastery_b2c", "crm_b2c_mirror_url": ""}
+        )
         monkeypatch.setattr(worker, "get_settings", lambda s=settings: s)
         stop = asyncio.Event()
         task = asyncio.create_task(worker.run_b2c_mirror(settings, stop))
@@ -148,6 +150,140 @@ async def test_worker_loop_mirrors_only_while_crm_is_off(monkeypatch) -> None:
         stop.set()
         await task
         assert calls == expected
+
+
+# ------------------------------------------------------------- another server (CRM_B2C_MIRROR_URL)
+
+
+class RemoteTarget(FakeSession):
+    """The b2b database: answers the identity probe, records writes with their parameters."""
+
+    def __init__(self, *, ident=("b2b-sql", "mastery_b2b"), fail_on=None) -> None:
+        super().__init__(fail_on=fail_on)
+        self.ident = ident
+        self.params: dict[str, list] = {}
+
+    async def execute(self, statement, params=None):
+        sql = " ".join(str(statement).split())
+        if "SERVERPROPERTY('ServerName')" in sql:
+            return Result([self.ident])
+        result = await super().execute(statement, params if isinstance(params, dict) else None)
+        if sql.startswith("INSERT"):
+            self.params[sql] = params
+        return result
+
+
+class RemoteSource:
+    """B2C's database on another server: schema, columns and rows; never written."""
+
+    ROWS = {
+        "leads": [("L1", "Acme"), ("L2", "Beta")],
+        "lead_tags": [(10, "L1", "hot")],
+        "form_submissions": [("S1", "sent", 1000, 1000)],
+    }
+
+    def __init__(self, *, ident=("rds-host", "mastery_b2c"), has_schema=True) -> None:
+        self.ident, self.has_schema = ident, has_schema
+        self.selects: list[str] = []
+        self.rollbacks = 0
+
+    async def execute(self, statement, params=None):
+        sql = " ".join(str(statement).split())
+        params = params or {}
+        if "SERVERPROPERTY('ServerName')" in sql:
+            return Result([self.ident])
+        if "sys.schemas WHERE name" in sql:
+            return Result([(1 if self.has_schema else 0,)])
+        if "sys.columns" in sql:
+            return Result(COLUMNS.get(params["t"], []))
+        if sql.startswith("SELECT") and "FROM [crm]." in sql:
+            self.selects.append(sql)
+            table = re.search(r"FROM \[crm\]\.\[(\w+)\]", sql).group(1)
+            return Result(self.ROWS.get(table, []))
+        raise AssertionError(f"unexpected source statement: {sql}")
+
+    async def rollback(self):
+        self.rollbacks += 1
+
+
+async def test_remote_mirror_reads_first_then_replaces_in_one_transaction() -> None:
+    target, source = RemoteTarget(), RemoteSource()
+    counts = await b2c_mirror.mirror_once(target, source=source)
+
+    assert counts == {"leads": 2, "lead_tags": 1, "form_submissions": 1}
+    # Overrides are applied in the source SELECT, so B2C's counters never come across.
+    assert any("1000 AS [notify_attempts]" in s for s in source.selects)
+    assert source.rollbacks == 1  # read-only transaction ended
+    # Same ordering and identity handling as the same-server mirror.
+    deletes = [w for w in target.writes if w.startswith("DELETE")]
+    assert deletes.index("DELETE FROM [crm].[lead_tags]") < deletes.index("DELETE FROM [crm].[leads]")
+    on = target.writes.index("SET IDENTITY_INSERT [crm].[lead_tags] ON")
+    assert target.writes[on + 1].startswith("INSERT INTO [crm].[lead_tags]")
+    assert target.writes[on + 2] == "SET IDENTITY_INSERT [crm].[lead_tags] OFF"
+    # Rows travel as parameters, one dict per row.
+    leads_insert = next(k for k in target.params if k.startswith("INSERT INTO [crm].[leads]"))
+    assert "VALUES (:p0, :p1)" in leads_insert
+    assert target.params[leads_insert] == [{"p0": "L1", "p1": "Acme"}, {"p0": "L2", "p1": "Beta"}]
+    assert target.rollbacks == 0 and target.commits == 2
+
+
+async def test_remote_mirror_rolls_back_on_error() -> None:
+    target = RemoteTarget(fail_on="INSERT INTO [crm].[lead_tags]")
+    with pytest.raises(RuntimeError):
+        await b2c_mirror.mirror_once(target, source=RemoteSource())
+    assert target.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [RemoteSource(ident=("B2B-SQL", "MASTERY_B2B")), RemoteSource(has_schema=False)],
+    ids=["same-database", "no-crm-schema"],
+)
+async def test_remote_mirror_refuses_itself_and_sources_without_crm(source) -> None:
+    target = RemoteTarget()
+    assert await b2c_mirror.mirror_once(target, source=source) == {}
+    assert target.writes == [] and source.selects == []
+
+
+async def test_worker_prefers_the_url_over_the_database(monkeypatch) -> None:
+    from contextlib import asynccontextmanager
+
+    from app.modules.sales import worker
+
+    calls: list[tuple] = []
+
+    async def fake_mirror(session, database=None, *, source=None):
+        calls.append((database, source))
+        return {"leads": 1}
+
+    @asynccontextmanager
+    async def fake_crm_session():
+        yield "target"
+
+    @asynccontextmanager
+    async def fake_source(url):
+        yield f"source:{url}"
+
+    monkeypatch.setattr(b2c_mirror, "mirror_once", fake_mirror)
+    monkeypatch.setattr("app.modules.sales.infrastructure.database.crm_session", fake_crm_session)
+    monkeypatch.setattr("app.modules.sales.infrastructure.database.mirror_source_session", fake_source)
+    settings = get_settings().model_copy(
+        update={"crm_enabled": False, "crm_b2c_mirror_url": "mssql+aioodbc://r@rds/mastery_b2c", "crm_b2c_mirror_database": "mastery_b2c"}
+    )
+    monkeypatch.setattr(worker, "get_settings", lambda: settings)
+    stop = asyncio.Event()
+    task = asyncio.create_task(worker.run_b2c_mirror(settings, stop))
+    await asyncio.sleep(0.05)
+    stop.set()
+    await task
+    assert calls == [(None, "source:mssql+aioodbc://r@rds/mastery_b2c")]
+
+
+def test_mirror_counts_as_configured_with_only_a_url() -> None:
+    base = get_settings().model_copy(update={"crm_b2c_mirror_database": "", "crm_b2c_mirror_url": ""})
+    assert not b2c_mirror.mirror_configured(base)
+    assert b2c_mirror.mirror_configured(base.model_copy(update={"crm_b2c_mirror_url": "mssql+aioodbc://r@h/db"}))
+    assert admin_router._mirror_active(base.model_copy(update={"crm_enabled": False, "crm_b2c_mirror_url": "mssql+aioodbc://r@h/db"}))
 
 
 # ---------------------------------------------------------------------- router

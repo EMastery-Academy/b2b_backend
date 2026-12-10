@@ -35,6 +35,8 @@ TEMPORAL_MODULES: dict[str, str] = {
 # Module name -> "module.path:function" of a loop ``async def run(settings, stop)``.
 BACKGROUND_MODULES: dict[str, tuple[str, ...]] = {
     "outbox": ("app.platform.outbox:run_outbox_dispatcher",),
+    # Local copy of the B2B library's source tables (no Temporal: safe to run on its own).
+    "catalog": ("app.modules.catalog.worker:run_catalog_sync",),
 }
 # Loops that run alongside a Temporal module (its webhook safety nets and pollers).
 COMPANION_LOOPS: dict[str, tuple[str, ...]] = {

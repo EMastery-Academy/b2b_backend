@@ -10,8 +10,11 @@ from pydantic_settings import BaseSettings
 class SalesSettings(BaseSettings):
     # Off until Bitrix is configured: intake still stores leads, workflows don't start.
     crm_enabled: bool = False
-    # Until the cutover (CRM_ENABLED off): the worker mirrors B2C's Sales Academy rows from this
-    # database on the same server so the ops dashboard shows live leads. Empty = no mirror.
+    # Until the cutover (CRM_ENABLED off): the worker mirrors B2C's Sales Academy rows so the ops
+    # dashboard shows live leads. CRM_B2C_MIRROR_URL = B2C's database on another server (read-only
+    # login, mssql+aioodbc://…); it wins over CRM_B2C_MIRROR_DATABASE = a database on this server.
+    # Both empty = no mirror.
+    crm_b2c_mirror_url: str = ""
     crm_b2c_mirror_database: str = "mastery_b2c"
     crm_b2c_mirror_interval_seconds: int = 120
     # Shared secret the landing-page Pages Function sends as X-Intake-Key.

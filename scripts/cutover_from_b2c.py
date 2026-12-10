@@ -14,6 +14,8 @@ copy
     or a NOT NULL target column without a default the source lacks, stops the copy before anything
     is written. The target tables must be empty unless --replace (which deletes them first).
     Simulator tables and ``crm.app_settings`` (B2C keeps those settings in env) are skipped.
+    Also copies the B2B showcase (``b2c.b2b_companies/stories/stats`` → ``catalog.b2b_*``); like
+    email documents, a showcase table already edited here keeps its rows.
     The source is B2C's database: ``SOURCE_DATABASE_URL`` / --source-url (a sync SQLAlchemy URL),
     or --source-database NAME for a database on the same server with this backend's login.
 
@@ -55,6 +57,13 @@ SKIP = frozenset({"sim_calls", "sim_records", "app_settings"})
 TARGET_WINS = frozenset(
     {"email_documents", "email_document_versions", "flow_definitions", "flow_versions", "site_config"}
 )
+# B2C table -> this backend's table, outside the crm schema. Parents first. Always "target wins":
+# the showcase is curated in the ops dashboard here.
+SHOWCASE: tuple[tuple[str, str, str, str], ...] = (
+    ("b2c", "b2b_companies", "catalog", "b2b_companies"),
+    ("b2c", "b2b_stories", "catalog", "b2b_stories"),
+    ("b2c", "b2b_stats", "catalog", "b2b_stats"),
+)
 BATCH = 500
 # Open journey states (crm.leads.status, crm.workflow_executions.status, crm.marketing_runs.status).
 OPEN = ("running", "waiting")
@@ -73,25 +82,42 @@ class Column:
 class TablePlan:
     name: str
     columns: list[str] = field(default_factory=list)
+    target_schema: str = SCHEMA
+    source_schema: str = SCHEMA
+    source_name: str | None = None  # None = same name as the target
     identity: bool = False
     source_rows: int = 0
     target_rows: int = 0
     problems: list[str] = field(default_factory=list)
     note: str = ""
 
+    @property
+    def target(self) -> str:
+        return f"[{self.target_schema}].[{self.name}]"
+
+    @property
+    def source(self) -> str:
+        return f"[{self.source_schema}].[{self.source_name or self.name}]"
+
+    @property
+    def label(self) -> str:
+        if self.target_schema == SCHEMA and self.source_schema == SCHEMA:
+            return self.name
+        return f"{self.target_schema}.{self.name} <- {self.source_schema}.{self.source_name or self.name}"
+
 
 # --------------------------------------------------------------------------- introspection
 
 
-def _tables(conn: Connection) -> set[str]:
+def _tables(conn: Connection, schema: str = SCHEMA) -> set[str]:
     rows = conn.execute(
         text("SELECT t.name FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE s.name = :s"),
-        {"s": SCHEMA},
+        {"s": schema},
     )
     return {row[0] for row in rows}
 
 
-def _columns(conn: Connection, table: str) -> list[Column]:
+def _columns(conn: Connection, table: str, schema: str = SCHEMA) -> list[Column]:
     rows = conn.execute(
         text(
             """
@@ -105,13 +131,13 @@ def _columns(conn: Connection, table: str) -> list[Column]:
             ORDER BY c.column_id
             """
         ),
-        {"s": SCHEMA, "t": table},
+        {"s": schema, "t": table},
     )
     return [Column(r[0], bool(r[1]), bool(r[2]), bool(r[3]), bool(r[4])) for r in rows]
 
 
-def _count(conn: Connection, table: str) -> int:
-    return int(conn.execute(text(f"SELECT COUNT_BIG(*) FROM [{SCHEMA}].[{table}]")).scalar() or 0)
+def _count(conn: Connection, table: str, schema: str = SCHEMA) -> int:
+    return int(conn.execute(text(f"SELECT COUNT_BIG(*) FROM [{schema}].[{table}]")).scalar() or 0)
 
 
 def _fk_order(conn: Connection, names: set[str]) -> list[str]:
@@ -159,18 +185,8 @@ def plan_copy(source: Connection, target: Connection) -> list[TablePlan]:
         if name not in source_tables:
             plan.note = "not in source (B2C has no such table yet): left empty"
             continue
-        src = {c.name: c for c in _columns(source, name) if not c.skip}
-        tgt = [c for c in _columns(target, name) if not c.skip]
-        tgt_names = {c.name for c in tgt}
-        plan.columns = [c.name for c in tgt if c.name in src]
-        plan.identity = any(c.identity for c in tgt if c.name in src)
-        plan.source_rows = _count(source, name)
-        lost = sorted(set(src) - tgt_names)
-        if lost and plan.source_rows:
-            plan.problems.append(f"source columns missing in target (data would be lost): {', '.join(lost)}")
-        required = [c.name for c in tgt if c.name not in src and not c.nullable and not c.has_default and not c.identity]
-        if required and plan.source_rows:
-            plan.problems.append(f"target NOT NULL columns without default absent in source: {', '.join(required)}")
+        _match_columns(source, target, plan)
+    plans.extend(plan_showcase(source, target))
     for name in sorted((source_tables & SKIP) | (source_tables - target_tables - SKIP)):
         plan = TablePlan(name, note="skipped" if name in SKIP else "source only: target has no such table")
         plan.source_rows = _count(source, name)
@@ -180,34 +196,73 @@ def plan_copy(source: Connection, target: Connection) -> list[TablePlan]:
     return plans
 
 
+def _match_columns(source: Connection, target: Connection, plan: TablePlan) -> None:
+    """Columns copied by name; flags data loss and NOT NULL target columns the source can't fill."""
+    src = {c.name: c for c in _columns(source, plan.source_name or plan.name, plan.source_schema) if not c.skip}
+    tgt = [c for c in _columns(target, plan.name, plan.target_schema) if not c.skip]
+    tgt_names = {c.name for c in tgt}
+    plan.columns = [c.name for c in tgt if c.name in src]
+    plan.identity = any(c.identity for c in tgt if c.name in src)
+    plan.source_rows = _count(source, plan.source_name or plan.name, plan.source_schema)
+    lost = sorted(set(src) - tgt_names)
+    if lost and plan.source_rows:
+        plan.problems.append(f"source columns missing in target (data would be lost): {', '.join(lost)}")
+    required = [c.name for c in tgt if c.name not in src and not c.nullable and not c.has_default and not c.identity]
+    if required and plan.source_rows:
+        plan.problems.append(f"target NOT NULL columns without default absent in source: {', '.join(required)}")
+
+
+def plan_showcase(source: Connection, target: Connection) -> list[TablePlan]:
+    plans: list[TablePlan] = []
+    for source_schema, source_name, target_schema, name in SHOWCASE:
+        plan = TablePlan(name, target_schema=target_schema, source_schema=source_schema, source_name=source_name)
+        plans.append(plan)
+        if name not in _tables(target, target_schema):
+            plan.note = "target has no such table (missing migration?)"
+            if source_name in _tables(source, source_schema) and _count(source, source_name, source_schema):
+                plan.problems.append("rows would be lost: target has no such table")
+            continue
+        plan.target_rows = _count(target, name, target_schema)
+        in_source = source_name in _tables(source, source_schema)
+        if plan.target_rows:
+            plan.source_rows = _count(source, source_name, source_schema) if in_source else 0
+            plan.note = "kept: curated in the dashboard on this backend (B2C rows not copied)"
+            continue
+        if not in_source:
+            plan.note = "not in source: left empty"
+            continue
+        _match_columns(source, target, plan)
+    return plans
+
+
 def run_copy(source: Connection, target: Connection, plans: list[TablePlan], *, replace: bool) -> None:
     copyable = [p for p in plans if p.columns]
     if replace:
         for plan in reversed(copyable):
-            target.execute(text(f"DELETE FROM [{SCHEMA}].[{plan.name}]"))
+            target.execute(text(f"DELETE FROM {plan.target}"))
     for plan in copyable:
         cols = ", ".join(f"[{c}]" for c in plan.columns)
         params = ", ".join(f":p{i}" for i in range(len(plan.columns)))
-        insert = text(f"INSERT INTO [{SCHEMA}].[{plan.name}] ({cols}) VALUES ({params})")
+        insert = text(f"INSERT INTO {plan.target} ({cols}) VALUES ({params})")
         if plan.identity:
-            target.execute(text(f"SET IDENTITY_INSERT [{SCHEMA}].[{plan.name}] ON"))
-        result = source.execution_options(stream_results=True).execute(text(f"SELECT {cols} FROM [{SCHEMA}].[{plan.name}]"))
+            target.execute(text(f"SET IDENTITY_INSERT {plan.target} ON"))
+        result = source.execution_options(stream_results=True).execute(text(f"SELECT {cols} FROM {plan.source}"))
         while batch := result.fetchmany(BATCH):
             target.execute(insert, [{f"p{i}": value for i, value in enumerate(row)} for row in batch])
         if plan.identity:
-            target.execute(text(f"SET IDENTITY_INSERT [{SCHEMA}].[{plan.name}] OFF"))
-        copied = _count(target, plan.name)
+            target.execute(text(f"SET IDENTITY_INSERT {plan.target} OFF"))
+        copied = _count(target, plan.name, plan.target_schema)
         if copied != plan.source_rows:
-            raise RuntimeError(f"{plan.name}: copied {copied} rows, source has {plan.source_rows}")
-        print(f"  copied {plan.name}: {copied}")
+            raise RuntimeError(f"{plan.label}: copied {copied} rows, source has {plan.source_rows}")
+        print(f"  copied {plan.label}: {copied}")
 
 
 def _print_plan(plans: list[TablePlan]) -> None:
-    width = max(len(p.name) for p in plans)
+    width = max(len(p.label) for p in plans)
     print(f"{'table'.ljust(width)}  source  target  note")
     for p in plans:
         note = "; ".join(filter(None, [p.note, *p.problems]))
-        print(f"{p.name.ljust(width)}  {p.source_rows:>6}  {p.target_rows:>6}  {note}")
+        print(f"{p.label.ljust(width)}  {p.source_rows:>6}  {p.target_rows:>6}  {note}")
 
 
 def _source_engine(args: argparse.Namespace) -> Engine:
@@ -234,7 +289,7 @@ def copy_command(args: argparse.Namespace) -> int:
         if problems:
             print(f"\nStopped: {len(problems)} table(s) need attention (above). Nothing was written.")
             return 2
-        busy = [p.name for p in plans if p.columns and p.target_rows]
+        busy = [p.label for p in plans if p.columns and p.target_rows]
         if busy and not args.replace:
             print(f"\nStopped: target tables already have rows ({', '.join(busy)}). Use --replace to overwrite.")
             return 2

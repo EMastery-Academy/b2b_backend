@@ -115,18 +115,21 @@ async def run_whatsapp_poller(settings: Settings, stop: asyncio.Event) -> None:
 async def run_b2c_mirror(settings: Settings, stop: asyncio.Event) -> None:
     """Until the cutover: every CRM_B2C_MIRROR_INTERVAL_SECONDS, copy B2C's Sales Academy rows here
     (read-only for the dashboard). Stops by itself once CRM_ENABLED is on."""
-    from app.modules.sales.infrastructure.b2c_mirror import mirror_once
-    from app.modules.sales.infrastructure.database import crm_session
+    from app.modules.sales.infrastructure.b2c_mirror import mirror_configured, mirror_once
+    from app.modules.sales.infrastructure.database import crm_session, mirror_source_session
 
     logger.info("crm_b2c_mirror_started")
     last: dict[str, int] | None = None
     while not stop.is_set():
         current = get_settings()
-        database = current.crm_b2c_mirror_database
-        if database and not current.crm_enabled:
+        if mirror_configured(current) and not current.crm_enabled:
             try:
                 async with crm_session() as session:
-                    counts = await mirror_once(session, database)
+                    if current.crm_b2c_mirror_url:
+                        async with mirror_source_session(current.crm_b2c_mirror_url) as source:
+                            counts = await mirror_once(session, source=source)
+                    else:
+                        counts = await mirror_once(session, current.crm_b2c_mirror_database)
                 if counts != last:
                     logger.info("crm_b2c_mirror_pass", extra={"rows": counts})
                     last = counts

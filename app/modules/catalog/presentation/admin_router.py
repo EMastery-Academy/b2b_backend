@@ -10,12 +10,12 @@ from dataclasses import asdict
 from typing import Annotated
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core.config import Settings, get_settings
+from app.core.database import get_async_session
 from app.core.http import run_admin_call
-from app.modules.identity import AdminUser, get_audit_service, require_permissions
-from app.modules.identity.application.services import AuditService
-from app.modules.identity.domain.scopes import CATALOG_READ, CATALOG_WRITE
 from app.modules.catalog.application.services import B2BContentService
 from app.modules.catalog.domain.models import CompanyRecord, StatRecord, StoryRecord
 from app.modules.catalog.presentation.dependencies import get_b2b_content_service
@@ -34,6 +34,9 @@ from app.modules.catalog.presentation.schemas import (
     StoryKind,
     StoryUpdate,
 )
+from app.modules.identity import AdminUser, get_audit_service, require_permissions
+from app.modules.identity.application.services import AuditService
+from app.modules.identity.domain.scopes import CATALOG_READ, CATALOG_WRITE
 
 admin_router = APIRouter(prefix="/admin/b2b", tags=["Admin B2B"])
 
@@ -274,3 +277,46 @@ async def update_stat(
 def _stat_id(key: str) -> UUID:
     """Stats are keyed by a string; audits need a UUID. Deterministic, so edits group per key."""
     return uuid5(NAMESPACE_URL, f"b2c:b2b_stats:{key}")
+
+
+# ------------------------------------------------------------- local copy of the library source
+
+
+@admin_router.get("/catalog-sync", summary="Local copy of the library's source tables: status")
+async def catalog_sync_status(
+    _admin: AdminUser = Depends(require_permissions(CATALOG_READ)),
+    session: AsyncSession = Depends(get_async_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    from app.modules.catalog.infrastructure.database import (
+        sync_source_url,
+        use_local_copy,
+    )
+    from app.modules.catalog.infrastructure.source_sync import sync_status
+
+    return {
+        "enabled": settings.catalog_sync_enabled,
+        "source_configured": bool(sync_source_url(settings)),
+        "interval_seconds": settings.catalog_sync_interval_seconds,
+        "reading_local_copy": await use_local_copy(settings),
+        "tables": await sync_status(session),
+    }
+
+
+@admin_router.post("/catalog-sync/run", summary="Copy the library's source tables now")
+async def catalog_sync_run(
+    _admin: AdminUser = Depends(require_permissions(CATALOG_WRITE)),
+    session: AsyncSession = Depends(get_async_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    from app.modules.catalog.infrastructure.database import (
+        sync_source_session,
+        sync_source_url,
+    )
+    from app.modules.catalog.infrastructure.source_sync import sync_once
+
+    if not sync_source_url(settings):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No catalog source configured.")
+    async with sync_source_session(settings) as source:
+        result = await sync_once(session, source)
+    return {"rows": result.rows, "skipped": result.skipped}

@@ -943,7 +943,9 @@ MIRROR_READ_ONLY = (
 
 
 def _mirror_active(settings: Settings) -> bool:
-    return bool(settings.crm_b2c_mirror_database) and not settings.crm_enabled
+    from app.modules.sales.infrastructure.b2c_mirror import mirror_configured
+
+    return mirror_configured(settings) and not settings.crm_enabled
 
 
 @router.post("/pages")
