@@ -377,6 +377,12 @@ Follow `CUTOVER.md`, with the changes below. **First update `CUTOVER.md` in a PR
 
 **Goal:** nothing B2B runs on `mastery-workers-1` any more.
 
+**Status (2026-12-10, done, about 2 hours after the cutover at the user's request):**
+- Gate: a post-cutover backup was taken first (`daily/mastery_b2b_20261210_174723.bak.gz`, 2.4 MB, verified). The 2-day wait was skipped: the old stack is in no rollback path (rollback turns B2C's CRM back on).
+- `/opt/mastery-b2b/.env` archived to `infra/ansible/secrets/workers1-mastery-b2b.env` (git-ignored), then `b2c-retire.yml -e remove=true` removed `b2b_backend`, `b2b_worker`, `b2b_redis`, image `mastery-b2b-backend:646b1ed`, network `mastery-b2b_b2b` and the directory. `redis:7-alpine` stays: B2C's `redis_cache` uses it.
+- Step 4 does not apply: `/etc/nginx/mastery.d/b2b.conf` is now the doors file (`b2c-routes.yml`) and stays on all three nodes.
+- Checks: workers-1 runs only `unified_worker`, `fastapi_backend`, `alloy`, `redis_cache`. Nothing listens on 8100. `nginx -t` passes on all nodes, and the doors point at `api.b2b` with no old target. `api.v3/api/v1/b2b/tracks` equals `api.b2b`, and B2C health is green. Memory on workers-1 was already freed in phase 4, when the stack was stopped.
+
 Only start once phase 5 has been stable for 2 days and a VPS backup from after the cutover exists in R2.
 
 **`infra/ansible/retire_b2c.yml`**, run against group `b2c_nodes` (workers-1 for the containers, all three nodes for the Nginx files):
