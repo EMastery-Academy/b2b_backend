@@ -25,7 +25,8 @@ DEFAULT_FORMS: dict[str, dict[str, Any]] = {
         "notify": ["ebrahim@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
         "forward_url": None,  # e.g. the old Zapier hook, once Bitrix behind it works again
-        "bitrix": {"enabled": True},
+        # Responsible: Hossam Anwar (Bitrix user 16, hossam.anwar@emasteryacademy.com).
+        "bitrix": {"enabled": True, "assigned_by_id": 16},
     },
     # b2b_sales_academy/emastry.html — the support team's page (business.emasteryacademy.com).
     # Same lead mapping as their Hostinger lead.php, plus a source so the leads can be told apart.

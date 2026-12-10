@@ -130,3 +130,8 @@ async def test_forward_posts_the_raw_fields_when_configured() -> None:
     assert seen == [{"الاسم": "سارة", "البريد الإلكتروني": "sara@elite.sa"}]
     assert "forwarded_at" in repo.marks[-1]
     assert await FormNotifier(repo, Sender(), SETTINGS).forward(ROW) is False  # off by default
+
+
+def test_integrated_marketing_leads_go_to_hossam() -> None:
+    form = load_forms(None, None)["integrated-marketing"]
+    assert form.bitrix_enabled and form.bitrix_assigned_by_id == 16
