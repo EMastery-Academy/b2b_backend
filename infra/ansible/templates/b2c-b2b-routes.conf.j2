@@ -1,8 +1,16 @@
 # Managed by b2b_backend/infra/ansible/b2c-routes.yml. Do not edit by hand.
 # B2B now lives on {{ domain }} (mastery-b2b-1, Helsinki, no private network): these paths on
 # api.v3 are forwarded there over HTTPS. Its Nginx trusts X-Forwarded-For from these nodes.
+#
+# The host is a variable, resolved per request: a literal host is resolved when Nginx starts, and
+# on 2026-12-11 one failed DNS lookup at boot kept Nginx down on mastery-backend-2 all day.
+resolver 1.1.1.1 8.8.8.8 valid=300s ipv6=off;
+resolver_timeout 5s;
+
 location ^~ /_b2b/ {
-    proxy_pass https://{{ domain }}/;
+    set $b2b_host {{ domain }};
+    rewrite ^/_b2b/(.*)$ /$1 break;
+    proxy_pass https://$b2b_host;
     proxy_http_version 1.1;
     proxy_ssl_server_name on;
     proxy_ssl_name {{ domain }};
@@ -19,7 +27,8 @@ location ^~ /_b2b/ {
 {% for path in b2c_forwarded_paths %}
 
 location ^~ {{ path }} {
-    proxy_pass https://{{ domain }};
+    set $b2b_host {{ domain }};
+    proxy_pass https://$b2b_host;
     proxy_http_version 1.1;
     proxy_ssl_server_name on;
     proxy_ssl_name {{ domain }};
