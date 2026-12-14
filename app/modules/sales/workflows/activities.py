@@ -571,7 +571,8 @@ video_links = b2b_email.video_links
 
 
 def _unsubscribe_url(settings: Settings, template: str | None, email: str | None) -> str | None:
-    if template not in MARKETING_EMAIL_KEYS:
+    # Matrix marketing emails, and marketing-copy emails (mkt_*) sent by segment campaigns.
+    if template not in MARKETING_EMAIL_KEYS and not (template or "").startswith("mkt_"):
         return None
     return build_unsubscribe_url(settings.api_public_base_url, settings.crm_unsubscribe_secret, email)
 
@@ -1072,7 +1073,8 @@ async def _marketing_event(target: "_Target", settings: Settings, params: dict[s
 
 
 async def _campaign_email(settings: Settings, params: dict[str, Any]) -> str:
-    """One webinar invitation (row 20) to a tagged customer."""
+    """One campaign email to one address: a webinar invitation (row 20), a segment campaign
+    (``EmailCampaignWorkflow``) or a one-off send without a CRM record (``outreach.send_to_lead``)."""
     email_to = params.get("email")
     if not email_to:
         raise _Skip("no_customer_email")
@@ -1088,7 +1090,7 @@ async def _campaign_email(settings: Settings, params: dict[str, Any]) -> str:
         recipient_name=str(params.get("name") or "").split()[0] if params.get("name") else "عميلنا العزيز",
         company=params.get("company"),
         booking_url=_tracked(settings.crm_booking_url, "email", params.get("template") or "webinar_invite"),
-        extra={"webinar": params.get("webinar") or {}},
+        extra={**(params.get("extra") or {}), "webinar": params.get("webinar") or {}},
         videos=video_links(settings),
         unsubscribe_url=unsubscribe,
     )
@@ -1470,8 +1472,22 @@ async def crm_campaign_audience(tag: str, exclude: list[str]) -> list[dict]:
     ]
 
 
+@activity.defn
+async def crm_email_campaign_audience(filters: dict) -> list[dict]:
+    """A segment campaign's recipients (same filters as the lead list), resolved when the run starts:
+    unsubscribed, bounced, excluded-tag and (outside production) non-test addresses are left out."""
+    from app.modules.sales.application.outreach import AudienceFilters, EmailOutreachService
+
+    spec = dict(filters)
+    async with crm_session() as session:
+        plan = await EmailOutreachService(session, _settings()).plan_campaign(
+            spec.pop("template"), AudienceFilters.from_json(spec))
+    return plan.recipients
+
+
 ACTIVITIES = [
     crm_campaign_audience,
+    crm_email_campaign_audience,
     crm_sequence_gate,
     crm_start_nurture,
     crm_load_lead,

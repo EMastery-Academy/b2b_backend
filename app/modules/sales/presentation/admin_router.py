@@ -557,6 +557,39 @@ async def lead_tags(
     return {"lead_id": str(lead_id), "tags": await CrmRepository(session).tags_for(f"lead:{lead_id}")}
 
 
+class LeadTagIn(BaseModel):
+    tag: str = Field(min_length=3, max_length=91, description="`area:value`, e.g. campaign:ramadan")
+
+
+@router.post("/leads/{lead_id}/tags", status_code=status.HTTP_201_CREATED)
+async def add_lead_tag(
+    lead_id: UUID,
+    body: LeadTagIn,
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Tag a lead by hand. Starts marketing flows triggered by this tag and mirrors it to
+    ActiveCampaign. System tags (SA-*, booking-answer, event and form families) are refused."""
+    from app.modules.sales.application.admin_crm import LeadTagService
+
+    return await LeadTagService(CrmRepository(session), settings).add(lead_id, body.tag)
+
+
+@router.delete("/leads/{lead_id}/tags/{tag}")
+async def remove_lead_tag(
+    lead_id: UUID,
+    tag: str,
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Remove a manual tag from the lead (the marketing contact and ActiveCampaign keep it)."""
+    from app.modules.sales.application.admin_crm import LeadTagService
+
+    return await LeadTagService(CrmRepository(session), settings).remove(lead_id, tag)
+
+
 @router.post("/campaigns/webinar", status_code=status.HTTP_202_ACCEPTED)
 async def webinar_campaign(
     body: WebinarCampaignIn,

@@ -93,6 +93,13 @@ class SalesSettings(BaseSettings):
     crm_onboarding_url_field: str | None = "UF_CRM_SA_ONBOARDING_URL"
     # Public base URL of this API (signed click redirects /crm/r, unsubscribe links).
     api_public_base_url: str = "http://localhost:8000"
+    # One-off email campaigns to a lead segment (POST /admin/crm/campaigns/email, AI emails.send_to_segment).
+    # On by default; set false as a kill switch. A campaign sends at most CRM_CAMPAIGN_DAILY_CAP emails per
+    # KSA day (the rest waits for the next day), CRM_CAMPAIGN_BATCH_SIZE at a time with a pause between batches.
+    crm_email_campaigns_enabled: bool = True
+    crm_campaign_daily_cap: int = Field(default=500, ge=1, le=50000)
+    crm_campaign_batch_size: int = Field(default=10, ge=1, le=100)
+    crm_campaign_batch_pause_seconds: float = Field(default=20.0, ge=0)
 
     @field_validator("crm_deal_category_id", mode="before")
     @classmethod

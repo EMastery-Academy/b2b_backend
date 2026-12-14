@@ -36,6 +36,21 @@ def disable_shared_caches_for_unit_tests():
 
 
 @pytest.fixture(autouse=True)
+def no_outbound_webhooks_in_unit_tests():
+    # The in-memory outbox runs every subscriber; the webhook sender would open a database session.
+    # tests/unit/ai/test_webhooks_hub.py drives WebhookService directly with its own settings.
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    previous = settings.webhooks_outbound_enabled
+    settings.webhooks_outbound_enabled = False
+    try:
+        yield
+    finally:
+        settings.webhooks_outbound_enabled = previous
+
+
+@pytest.fixture(autouse=True)
 def outbox(monkeypatch):
     """Unit tests never write platform.outbox: published events land in memory."""
     from app.platform import events

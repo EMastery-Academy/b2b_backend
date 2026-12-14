@@ -4,8 +4,9 @@ Marketing mirror only: our ``crm.leads`` / ``crm.lead_tags`` rows stay the sourc
 The client can reach only an explicit allowlist — sync a contact by email (with B2B custom
 field values), find/create a tag, tag a contact, subscribe it to a list, send a custom
 event (trackcmp.net) and, from the admin setup only, create the B2B fields / event names and
-switch Event Tracking on. It never deletes, never reads other contacts' data in bulk and
-never touches automations.
+switch Event Tracking on. For the admin and AI tools it can also look up ONE contact by email (its
+tags and automations), list the account's lists and automations, and add one contact to an
+automation. It never deletes, never reads contacts in bulk and never edits automations.
 
 The API key (``Api-Token`` header) never appears in logs or exceptions.
 """
@@ -26,10 +27,10 @@ from app.modules.integrations.infrastructure.bitrix.client import _RateLimiter
 
 logger = logging.getLogger("app.crm.activecampaign")
 
-# (method, path pattern under /api/3). Nothing else is ever called.
-_ALLOWED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
-    (method, re.compile(pattern))
-    for method, pattern in (
+# (method, path pattern under /api/3[, query parameter that must be present]). Nothing else is ever called.
+_ALLOWED: tuple[tuple[str, re.Pattern[str], str | None], ...] = tuple(
+    (entry[0], re.compile(entry[1]), entry[2] if len(entry) > 2 else None)
+    for entry in (
         ("POST", r"/contact/sync"),
         ("GET", r"/tags"),
         ("POST", r"/tags"),
@@ -43,6 +44,15 @@ _ALLOWED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("PUT", r"/eventTracking"),
         ("GET", r"/eventTrackingEvents"),
         ("POST", r"/eventTrackingEvents"),
+        # Admin / AI reads: one contact by email (never the bulk list), its tags and automations.
+        ("GET", r"/contacts", "email"),
+        ("GET", r"/contacts/\d+/contactTags"),
+        ("GET", r"/contacts/\d+/contactAutomations"),
+        ("GET", r"/tags/\d+"),
+        ("GET", r"/lists"),
+        ("GET", r"/automations"),
+        # Admin / AI write: add one contact to an automation (two-step confirm in the tools).
+        ("POST", r"/contactAutomations"),
     )
 )
 
@@ -66,8 +76,11 @@ class ActiveCampaignEndpointNotAllowed(RuntimeError):
     """A call outside the allowlist: a programming error, never sent."""
 
 
-def allowed(method: str, path: str) -> bool:
-    return any(method == m and pattern.fullmatch(path) for m, pattern in _ALLOWED)
+def allowed(method: str, path: str, params: dict[str, Any] | None = None) -> bool:
+    return any(
+        method == m and pattern.fullmatch(path) and (need is None or bool((params or {}).get(need)))
+        for m, pattern, need in _ALLOWED
+    )
 
 
 def parse_tags(raw: str | None) -> list[str]:
@@ -124,7 +137,7 @@ class ActiveCampaignClient:
         json: dict[str, Any] | None = None,
     ) -> Any:
         method = method.upper()
-        if not allowed(method, path):
+        if not allowed(method, path, params):
             raise ActiveCampaignEndpointNotAllowed(f"{method} {path} is not an allowed ActiveCampaign endpoint")
         attempt = 0
         while True:
@@ -201,6 +214,63 @@ class ActiveCampaignClient:
         if not contact_id:
             raise ActiveCampaignError("/contact/sync", "NO_ID", "response without a contact id")
         return str(contact_id)
+
+    # ------------------------------------------------------------------ reads (admin / AI tools)
+
+    async def get_contact(self, email: str) -> dict[str, Any] | None:
+        """One contact by exact email, or None."""
+        email = (email or "").strip().lower()
+        if "@" not in email:
+            return None
+        body = await self.request("GET", "/contacts", params={"email": email})
+        for contact in (body or {}).get("contacts") or []:
+            if str(contact.get("email", "")).strip().lower() == email:
+                return {key: contact.get(key) for key in (
+                    "id", "email", "firstName", "lastName", "phone", "cdate", "udate", "deleted")}
+        return None
+
+    async def contact_tags(self, contact_id: str) -> list[str]:
+        body = await self.request("GET", f"/contacts/{int(contact_id)}/contactTags")
+        names: list[str] = []
+        for row in (body or {}).get("contactTags") or []:
+            tag_id = str(row.get("tag") or "")
+            if not tag_id.isdigit():
+                continue
+            name = next((n for n, i in self._tag_ids.items() if i == tag_id), None)
+            if name is None:
+                tag = ((await self.request("GET", f"/tags/{tag_id}")) or {}).get("tag") or {}
+                name = str(tag.get("tag") or tag_id)
+                self._tag_ids.setdefault(name, tag_id)
+            names.append(name)
+        return sorted(set(names))
+
+    async def contact_automations(self, contact_id: str) -> list[dict[str, Any]]:
+        body = await self.request("GET", f"/contacts/{int(contact_id)}/contactAutomations")
+        return [
+            {"automation_id": str(row.get("automation") or ""), "status": row.get("status"),
+             "added_at": row.get("adddate"), "completed_at": row.get("completedate") or None}
+            for row in (body or {}).get("contactAutomations") or []
+        ]
+
+    async def lists(self, limit: int = 100) -> list[dict[str, Any]]:
+        body = await self.request("GET", "/lists", params={"limit": min(max(limit, 1), 100)})
+        return [{"id": str(row.get("id")), "name": row.get("name")} for row in (body or {}).get("lists") or []]
+
+    async def automations(self, limit: int = 100) -> list[dict[str, Any]]:
+        body = await self.request("GET", "/automations", params={"limit": min(max(limit, 1), 100)})
+        return [
+            {"id": str(row.get("id")), "name": row.get("name"), "status": row.get("status"),
+             "entered": row.get("entered"), "exited": row.get("exited")}
+            for row in (body or {}).get("automations") or []
+        ]
+
+    async def add_to_automation(self, contact_id: str, automation_id: str) -> str:
+        """Add one contact to an automation; returns the contactAutomation id."""
+        body = await self.request(
+            "POST", "/contactAutomations",
+            json={"contactAutomation": {"contact": str(int(contact_id)), "automation": str(int(automation_id))}},
+        )
+        return str(((body or {}).get("contactAutomation") or {}).get("id") or "")
 
     async def tag_id(self, name: str) -> str:
         """Id of the contact tag ``name``; created when missing. Cached per process."""

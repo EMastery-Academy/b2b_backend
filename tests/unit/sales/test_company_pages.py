@@ -272,10 +272,11 @@ def test_offer_viewed_scores_intent() -> None:
 
 def test_company_page_events_reach_marketing() -> None:
     from app.platform.events import subscriptions
+    from app.platform.webhooks import SUBSCRIBER as WEBHOOKS
 
     routes = subscriptions()
-    assert routes["sales.company_page_linked"] == ("app.modules.marketing.application.mirror:on_company_page_linked",)
-    assert routes["sales.company_page_viewed"] == ("app.modules.marketing.application.mirror:on_company_page_viewed",)
+    assert routes["sales.company_page_linked"] == ("app.modules.marketing.application.mirror:on_company_page_linked", WEBHOOKS)
+    assert routes["sales.company_page_viewed"] == ("app.modules.marketing.application.mirror:on_company_page_viewed", WEBHOOKS)
 
 
 def test_routes_keep_the_b2c_paths() -> None:

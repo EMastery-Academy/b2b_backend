@@ -5,7 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.modules.integrations.domain.models import CrmRecord, EntityKind, EntityRef, StageGroup
+from app.modules.integrations.domain.models import (
+    CrmRecord,
+    EntityKind,
+    EntityRef,
+    StageGroup,
+)
 from app.modules.marketing.domain import events as mkt_events
 from app.modules.marketing.domain.intent import email_key
 from app.modules.marketing.workflows import activities as mkt_activities
@@ -13,8 +18,10 @@ from app.modules.sales.domain.automation_matrix import Tag as SalesTag
 from app.modules.sales.domain.signals import SALES_SIGNALS
 from app.modules.sales.workflows import activities
 from app.platform.events import subscriptions
+from app.platform.webhooks import SUBSCRIBER as WEBHOOKS
 from tests.unit.marketing import bridge
-from tests.unit.sales.crm_fakes import crm_record, user as crm_user
+from tests.unit.sales.crm_fakes import crm_record
+from tests.unit.sales.crm_fakes import user as crm_user
 
 pytestmark = pytest.mark.anyio
 
@@ -23,8 +30,8 @@ def test_vocabulary_matches_on_both_sides() -> None:
     assert {t.value for t in mkt_events.Tag} <= {t.value for t in SalesTag}
     assert mkt_events.SALES_SIGNAL_KEYS == frozenset(SALES_SIGNALS)
     routes = subscriptions()
-    assert routes["sales.milestone"] == ("app.modules.marketing.application.mirror:on_sales_milestone",)
-    assert routes["marketing.sales_signal"] == ("app.modules.sales.application.subscribers:on_sales_signal",)
+    assert routes["sales.milestone"] == ("app.modules.marketing.application.mirror:on_sales_milestone", WEBHOOKS)
+    assert routes["marketing.sales_signal"] == ("app.modules.sales.application.subscribers:on_sales_signal", WEBHOOKS)
     assert "marketing.unsubscribed" in routes and "sales.form_submitted" in routes
 
 
@@ -200,7 +207,8 @@ async def test_signal_row_becomes_a_sales_task(monkeypatch, outbox) -> None:
     (event,) = outbox.named("marketing.sales_signal")
     assert event.key == "signal:crm-mkt-pricing_return-k:pricing_return:r1"
 
-    from app.modules.sales.application import subscribers, signals as sales_signals
+    from app.modules.sales.application import signals as sales_signals
+    from app.modules.sales.application import subscribers
 
     handled = []
 

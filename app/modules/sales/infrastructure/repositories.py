@@ -272,6 +272,23 @@ class CrmRepository:
         )
         await self._session.commit()
 
+    async def replay_event(self, event_id: str) -> bool:
+        """Queue a CRM webhook for another run: the reconcile loop re-routes it within a minute or two.
+
+        ActiveCampaign signals are never replayed (they would create a second task for the rep).
+        """
+        result = await self._execute(
+            """
+            UPDATE crm.inbound_events
+            SET status = N'received', attempts = 0, error = NULL, processed_at = NULL,
+                received_at = DATEADD(second, -61, SYSUTCDATETIME())
+            WHERE event_id = :event_id AND source <> N'activecampaign'
+            """,
+            {"event_id": event_id},
+        )
+        await self._session.commit()
+        return bool(result.rowcount)
+
     async def events_to_retry(self, *, max_attempts: int = 10, limit: int = 100) -> list[dict[str, Any]]:
         result = await self._execute(
             """
@@ -627,6 +644,14 @@ class CrmRepository:
         created = bool(result.scalar_one())
         await self._session.commit()
         return created
+
+    async def remove_tag(self, *, subject_key: str, tag: str) -> bool:
+        """Delete one tag of one lead/deal; True when a row was removed."""
+        result = await self._execute(
+            "DELETE FROM crm.lead_tags WHERE subject_key = :s AND tag = :t", {"s": subject_key, "t": tag}
+        )
+        await self._session.commit()
+        return bool(result.rowcount)
 
     async def email_has_tag(self, email: str, tag: str) -> bool:
         """Any customer record with this email carries ``tag`` (e.g. SA-Unsubscribed)."""

@@ -344,6 +344,17 @@ class SalesDashboardQueries(_Base):
         )
         return rows, int(total)
 
+    async def get_inbound_event(self, event_id: str) -> dict[str, Any] | None:
+        rows = await self._rows(
+            """
+            SELECT event_id, source, event_type, entity_type, entity_id, dedupe_key, status, attempts, error,
+                   received_at, processed_at, payload_json
+            FROM crm.inbound_events WHERE event_id = :event_id
+            """,
+            {"event_id": event_id},
+        )
+        return rows[0] if rows else None
+
     async def inbound_health(self) -> list[dict[str, Any]]:
         """Last 24 hours of webhooks per source and status, with the newest arrival."""
         return await self._rows(

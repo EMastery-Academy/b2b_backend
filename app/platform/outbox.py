@@ -13,7 +13,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from sqlalchemy import text
@@ -40,7 +40,7 @@ class Delivery:
     attempts: int
 
     def event(self) -> IntegrationEvent:
-        occurred = self.occurred_at if self.occurred_at.tzinfo else self.occurred_at.replace(tzinfo=timezone.utc)
+        occurred = self.occurred_at if self.occurred_at.tzinfo else self.occurred_at.replace(tzinfo=UTC)
         return IntegrationEvent(self.event_name, self.event_key, self.payload, occurred)
 
 
@@ -77,7 +77,7 @@ class OutboxDispatcher:
     async def _deliver(self, delivery: Delivery) -> None:
         try:
             await self._handler(delivery.subscriber)(delivery.event())
-        except Exception as exc:  # noqa: BLE001 - every failure is recorded and retried
+        except Exception as exc:
             final = delivery.attempts >= self._max_attempts
             logger.warning(
                 "outbox_delivery_failed",
@@ -166,6 +166,22 @@ class SQLOutboxStore:
         await self._session.commit()
 
 
+async def requeue(session: AsyncSession, outbox_id: int) -> bool:
+    """Deliver a dead (or waiting) row again now, with a fresh attempt budget. False when no such row."""
+    result = await session.execute(
+        text(
+            """
+            UPDATE platform.outbox
+            SET status = 'pending', attempts = 0, available_at = SYSUTCDATETIME(), locked_until = NULL
+            WHERE outbox_id = :id AND status IN ('dead', 'pending')
+            """
+        ),
+        {"id": outbox_id},
+    )
+    await session.commit()
+    return bool(result.rowcount)
+
+
 async def run_outbox_dispatcher(settings: Settings, stop: asyncio.Event) -> None:
     """Background loop for the unified worker."""
     logger.info("outbox_dispatcher_started", extra={"poll_seconds": settings.outbox_poll_seconds})
@@ -175,11 +191,11 @@ async def run_outbox_dispatcher(settings: Settings, stop: asyncio.Event) -> None
             async with AsyncSession(get_async_engine()) as session:
                 dispatcher = OutboxDispatcher(SQLOutboxStore(session), max_attempts=settings.outbox_max_attempts)
                 claimed = await dispatcher.run_once(settings.outbox_batch_size)
-        except Exception:  # noqa: BLE001 - a DB blip must not kill the worker
+        except Exception:
             logger.exception("outbox_dispatch_failed")
         if claimed >= settings.outbox_batch_size:
             continue  # backlog: next batch at once
         try:
             await asyncio.wait_for(stop.wait(), timeout=settings.outbox_poll_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass

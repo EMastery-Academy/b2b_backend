@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -60,7 +60,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # Admin overrides (crm.app_settings) over env; never blocks startup.
     await boot_settings_runtime()
     try:
-        yield
+        async with AsyncExitStack() as stack:
+            # The MCP endpoint's session manager lives as long as the app (B2B_MCP_ENABLED).
+            b2b_mcp = getattr(application.state, "b2b_mcp", None)
+            if b2b_mcp is not None:
+                await stack.enter_async_context(b2b_mcp.lifespan())
+            yield
     finally:
         await shutdown_settings_runtime()
         await dispose_async_engine()
@@ -107,8 +112,33 @@ def create_app() -> FastAPI:
         application.router.routes.append(
             Route("/metrics", endpoint=metrics_endpoint, methods=["GET"], include_in_schema=False)
         )
+    _mount_mcp(application, settings)
     instrument_fastapi(application)
     return application
+
+
+def _mount_mcp(application: FastAPI, settings: Settings) -> None:
+    """B2B operations over MCP at `/mcp` (Claude, ChatGPT, …) and its OAuth 2.1 server. On by default."""
+    if not settings.b2b_mcp_enabled:
+        return
+    from app.ai.mcp import B2BMcp
+    from app.ai.oauth.setup import oauth_enabled, oauth_policy
+
+    b2b_mcp = B2BMcp(settings)
+    application.state.b2b_mcp = b2b_mcp
+    # A plain route, not a mount, so `/mcp` is served without a trailing-slash redirect.
+    application.router.routes.append(Route("/mcp", endpoint=b2b_mcp.asgi, methods=["GET", "POST", "DELETE"]))
+    if oauth_enabled(settings):
+        # The API root is the issuer (/authorize, /token, /register, /revoke, /.well-known/*); consent
+        # happens in the dashboard.
+        from app.core.mcp.oauth.routes import oauth_routes
+
+        taken = {getattr(route, "path", None) for route in application.router.routes}
+        routes = oauth_routes(oauth_policy(settings))
+        clash = sorted(taken & {route.path for route in routes})
+        if clash:
+            raise RuntimeError(f"MCP OAuth paths already in use: {', '.join(clash)}")
+        application.router.routes.extend(routes)
 
 
 app = create_app()

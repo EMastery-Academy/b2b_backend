@@ -11,7 +11,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.database import get_async_session
 from app.modules.identity import AdminUser, get_audit_service, require_permissions
 from app.modules.identity.application.services import AuditService
-from app.modules.identity.domain.scopes import INTEGRATIONS_ADMIN, INTEGRATIONS_READ
+from app.modules.identity.domain.scopes import INTEGRATIONS_ADMIN, INTEGRATIONS_READ, WEBHOOKS_MANAGE, WEBHOOKS_READ
 
 router = APIRouter(prefix="/admin/platform", tags=["Admin: platform"])
 
@@ -21,7 +21,7 @@ async def list_outbox(
     status_filter: Literal["pending", "done", "dead"] | None = Query(default=None, alias="status"),
     event_name: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=100, ge=1, le=500),
-    _a: AdminUser = Depends(require_permissions(INTEGRATIONS_READ, INTEGRATIONS_ADMIN)),
+    _a: AdminUser = Depends(require_permissions(INTEGRATIONS_READ, INTEGRATIONS_ADMIN, WEBHOOKS_READ, WEBHOOKS_MANAGE)),
     session: AsyncSession = Depends(get_async_session),
 ) -> list[dict]:
     clauses, params = [], {"limit": limit}
@@ -48,21 +48,12 @@ async def list_outbox(
 @router.post("/outbox/{outbox_id}/retry", status_code=status.HTTP_204_NO_CONTENT)
 async def retry_outbox(
     outbox_id: int,
-    admin: AdminUser = Depends(require_permissions(INTEGRATIONS_ADMIN)),
+    admin: AdminUser = Depends(require_permissions(INTEGRATIONS_ADMIN, WEBHOOKS_MANAGE)),
     session: AsyncSession = Depends(get_async_session),
     audit: AuditService = Depends(get_audit_service),
 ) -> None:
-    result = await session.execute(
-        text(
-            """
-            UPDATE platform.outbox
-            SET status = 'pending', attempts = 0, available_at = SYSUTCDATETIME(), locked_until = NULL
-            WHERE outbox_id = :id AND status IN ('dead', 'pending')
-            """
-        ),
-        {"id": outbox_id},
-    )
-    await session.commit()
-    if not result.rowcount:
+    from app.platform.outbox import requeue
+
+    if not await requeue(session, outbox_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No retryable delivery with this id")
     await audit.record(actor=admin, action="platform.outbox.retry", entity_type="outbox", entity_id=str(outbox_id))

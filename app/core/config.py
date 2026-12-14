@@ -16,6 +16,7 @@ from typing import Annotated
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.ai.settings import AiSettings
 from app.modules.catalog.settings import CatalogSettings
 from app.modules.identity.settings import IdentitySettings
 from app.modules.integrations.settings import IntegrationsSettings
@@ -142,6 +143,13 @@ class PlatformSettings(BaseSettings):
     outbox_batch_size: int = Field(default=50, ge=1, le=500)
     outbox_max_attempts: int = Field(default=12, ge=1)
 
+    # --- Platform: outbound webhooks (app/platform/webhooks.py) -----------------------
+    # Signed POSTs of integration events to subscribed URLs. Kill switch; on by default.
+    webhooks_outbound_enabled: bool = True
+    # Derives each subscription's signing secret; falls back to IDENTITY_JWT_SECRET.
+    webhooks_signing_key: str | None = None
+    webhooks_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+
     # --- Platform: runtime settings (app/core/settings_runtime.py) --------------------
     # Admin overrides from crm.app_settings layered over env. Kill switch; on by default.
     settings_runtime_enabled: bool = True
@@ -229,6 +237,7 @@ def _normalize_list_item(value: object) -> str:
 
 
 class Settings(
+    AiSettings,
     SalesSettings,
     MarketingSettings,
     MessagingSettings,

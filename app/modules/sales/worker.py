@@ -16,6 +16,7 @@ from app.core.config import Settings, get_settings
 from app.modules.integrations.infrastructure.registry import crm_ready
 from app.modules.sales.workflows.activities import ACTIVITIES
 from app.modules.sales.workflows.deal_workflow import DealJourneyWorkflow
+from app.modules.sales.workflows.email_campaign_workflow import EmailCampaignWorkflow
 from app.modules.sales.workflows.lead_workflow import LeadJourneyWorkflow
 from app.modules.sales.workflows.nurture_workflow import NurtureWorkflow
 from app.modules.sales.workflows.sequence_workflow import HesitantSequenceWorkflow
@@ -32,6 +33,7 @@ SPEC = WorkerSpec(
         DealJourneyWorkflow,
         NurtureWorkflow,
         WebinarCampaignWorkflow,
+        EmailCampaignWorkflow,
         HesitantSequenceWorkflow,
     ],
     activities=ACTIVITIES,

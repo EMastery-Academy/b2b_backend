@@ -28,6 +28,20 @@ CONTENT_WRITE = "content:write"
 CONTENT_PUBLISH = "content:publish"
 # Service API keys (machine callers) — never given to people.
 SALES_INTAKE = "sales:intake"
+# AI access (MCP at /mcp): use it, mint full-access connections, and connections that never expire.
+AI_USE = "ai:use"
+AI_FULL_ACCESS = "ai:full_access"
+AI_NO_EXPIRY = "ai:no_expiry"
+# Bitrix CRM records (leads, deals, contacts) read and write-back (notes, tasks).
+CRM_READ = "crm:read"
+CRM_WRITE = "crm:write"
+# Bulk email to a segment of leads (one-off campaigns).
+CAMPAIGNS_SEND = "campaigns:send"
+# Publishing marketing flows (automations) so they run on real leads.
+FLOWS_PUBLISH = "flows:publish"
+# Inbound webhook events (replay, token rotation) and outbound webhook subscriptions.
+WEBHOOKS_READ = "webhooks:read"
+WEBHOOKS_MANAGE = "webhooks:manage"
 
 KNOWN_SCOPES: frozenset[str] = frozenset(
     {
@@ -47,6 +61,15 @@ KNOWN_SCOPES: frozenset[str] = frozenset(
         CONTENT_WRITE,
         CONTENT_PUBLISH,
         SALES_INTAKE,
+        AI_USE,
+        AI_FULL_ACCESS,
+        AI_NO_EXPIRY,
+        CRM_READ,
+        CRM_WRITE,
+        CAMPAIGNS_SEND,
+        FLOWS_PUBLISH,
+        WEBHOOKS_READ,
+        WEBHOOKS_MANAGE,
     }
 )
 

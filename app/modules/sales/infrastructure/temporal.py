@@ -138,6 +138,23 @@ class CrmWorkflowStarter:
         )
         return workflow_id
 
+    async def start_email_campaign(self, campaign_id: str, spec: dict) -> str:
+        """A segment email campaign: one run per id (a repeated id is refused, never re-sent)."""
+        from app.modules.sales.workflows.email_campaign_workflow import (
+            EmailCampaignWorkflow,
+            email_campaign_workflow_id,
+        )
+
+        workflow_id = email_campaign_workflow_id(campaign_id)
+        await self._client.start_workflow(
+            EmailCampaignWorkflow.run,
+            spec,
+            id=workflow_id,
+            task_queue=self._queue,
+            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        )
+        return workflow_id
+
     async def notify_deal_reply(self, bitrix_deal_id: int) -> bool:
         return await self._notify_reply(deal_workflow_id(bitrix_deal_id))
 
@@ -185,3 +202,6 @@ class LazyCrmStarter:
 
     async def start_webinar(self, campaign_id: str, campaign: dict) -> str:
         return await (await get_crm_starter(self._settings)).start_webinar(campaign_id, campaign)
+
+    async def start_email_campaign(self, campaign_id: str, spec: dict) -> str:
+        return await (await get_crm_starter(self._settings)).start_email_campaign(campaign_id, spec)

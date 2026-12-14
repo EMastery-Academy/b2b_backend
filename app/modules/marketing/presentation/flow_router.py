@@ -24,6 +24,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.modules.identity import AdminUser, require_permissions
 from app.modules.identity.domain.scopes import MARKETING_READ, MARKETING_WRITE
+from app.modules.marketing.application import flow_builder
 from app.modules.marketing.application.flows import sales_rep_tasks, sales_whatsapp_templates
 from app.modules.marketing.domain import flows
 from app.modules.marketing.domain.automations import AUTOMATIONS
@@ -158,6 +159,30 @@ class EmailChoice(BaseModel):
     subject: str | None = None
 
 
+class TriggerIn(BaseModel):
+    kind: Literal["tag", "segment"]
+    value: str = Field(min_length=2, max_length=92, description="group:value tag, or a segment code S01-S17")
+
+
+class FromTriggerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    trigger: TriggerIn
+    steps: list[dict[str, Any]] = Field(min_length=1, max_length=78,
+                                        description='[{"type": "send_email", "template_key": ...}, {"type": "wait", "amount": 2, "unit": "days"}, ...]')
+    exit_tags: list[str] | None = Field(default=None, max_length=20)
+    exit_intent: int | None = Field(default=None, ge=1, le=500)
+    reentry: Literal["once", "monthly"] = "once"
+    daily_cap: int = Field(default=flows.DEFAULT_DAILY_CAP, ge=1, le=100000)
+
+
+class FromTriggerOut(BaseModel):
+    flow_id: str
+    graph: dict[str, Any]
+    issues: list[dict[str, Any]]
+    simulation: dict[str, Any]
+
+
 class CatalogOut(BaseModel):
     node_types: list[dict[str, Any]]
     trigger_on: list[str]
@@ -181,12 +206,7 @@ def _who(admin: AdminUser) -> str:
 
 
 async def _studio_documents() -> list[dict[str, Any]]:
-    """Email studio documents (messaging owns them, in its own session)."""
-    from app.modules.messaging.infrastructure.database import messaging_session
-    from app.modules.messaging.infrastructure.email_document_repository import EmailDocumentRepository
-
-    async with messaging_session() as session:
-        return await EmailDocumentRepository(session).list()
+    return await flow_builder.studio_documents()
 
 
 def _whatsapp() -> list[dict[str, Any]]:
@@ -195,22 +215,14 @@ def _whatsapp() -> list[dict[str, Any]]:
 
 async def _email_choices(session: AsyncSession) -> list[EmailChoice]:
     """Emails a flow may send: published studio documents and ready marketing copy."""
-    out: dict[str, EmailChoice] = {}
-    for row in await _studio_documents():
-        if row.get("published_version"):
-            out[str(row["template_key"])] = EmailChoice(key=str(row["template_key"]), source="studio")
-    for row in await MarketingRepository(session).list_marketing_templates():
-        key = str(row["template_key"])
-        if row.get("ready") and key not in out:
-            out[key] = EmailChoice(key=key, source="copy", subject=row.get("subject"))
-    return sorted(out.values(), key=lambda c: c.key)
+    choices = await flow_builder.email_choices(session, documents=await _studio_documents(),
+                                               repository=MarketingRepository)
+    return [EmailChoice(**choice) for choice in choices]
 
 
 async def _issues(session: AsyncSession, graph: dict[str, Any]) -> list[dict[str, Any]]:
-    emails = [c.key for c in await _email_choices(session)]
-    templates = sales_whatsapp_templates()
-    whatsapp = [str(t["key"]) for t in templates] if templates is not None else None
-    return flows.validate(graph, emails=emails, whatsapp=whatsapp)
+    emails = [choice.key for choice in await _email_choices(session)]
+    return await flow_builder.graph_issues(session, graph, emails=emails)
 
 
 def _check_size(graph: dict[str, Any]) -> None:
@@ -284,6 +296,26 @@ async def create_flow(
     )
     logger.info("crm_flow_created", extra={"flow": flow_id, "builtin": body.from_builtin, "by": _who(admin)})
     return FlowCreated(flow_id=flow_id)
+
+
+@router.post("/from-trigger", response_model=FromTriggerOut, status_code=201,
+             summary="New draft flow from a tag or a segment and a list of steps (validated and simulated first)")
+async def create_flow_from_trigger(
+    body: FromTriggerIn,
+    admin: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_marketing_session),
+) -> FromTriggerOut:
+    try:
+        built = await flow_builder.FlowBuilder(session).from_trigger(
+            name=body.name, description=body.description,
+            trigger=flow_builder.Trigger(body.trigger.kind, body.trigger.value.strip()), steps=body.steps,
+            by=_who(admin), exit_tags=body.exit_tags, exit_intent=body.exit_intent, reentry=body.reentry,
+            daily_cap=body.daily_cap,
+        )
+    except flow_builder.FlowBuildError as exc:
+        raise HTTPException(status_code=422, detail={"message": str(exc), "errors": exc.issues}) from exc
+    logger.info("crm_flow_created_from_trigger", extra={"flow": built.flow_id, "trigger": body.trigger.kind, "by": _who(admin)})
+    return FromTriggerOut(flow_id=str(built.flow_id), graph=built.graph, issues=built.issues, simulation=built.simulation)
 
 
 @router.get("/{flow_id}", response_model=FlowOut, summary="One flow: draft, live version, problems")

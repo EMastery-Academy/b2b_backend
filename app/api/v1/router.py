@@ -2,11 +2,14 @@
 
 from fastapi import APIRouter
 
+from app.ai.router import router as ai_router
+
 from app.modules.catalog.presentation.admin_router import admin_router as catalog_admin_router
 from app.modules.catalog.presentation.router import router as catalog_router
 from app.modules.health.presentation.router import router as health_router
 from app.modules.identity.presentation.router import admin_router as identity_admin_router
 from app.modules.identity.presentation.router import router as identity_router
+from app.modules.marketing.presentation.activecampaign_router import router as activecampaign_admin_router
 from app.modules.marketing.presentation.admin_router import router as marketing_admin_router
 from app.modules.marketing.presentation.dashboard_router import router as marketing_dashboard_router
 from app.modules.marketing.application.flows import register_sales_catalog as register_flow_sales_catalog
@@ -21,11 +24,15 @@ from app.modules.sales.application.email_catalog import email_source as sales_em
 from app.modules.sales.domain.signals import SALES_SIGNALS
 from app.modules.sales.domain.whatsapp_catalog import CATALOG as WHATSAPP_CATALOG
 from app.modules.sales.presentation.admin_router import router as sales_admin_router
+from app.modules.sales.presentation.bitrix_router import router as sales_bitrix_router
 from app.modules.sales.presentation.dashboard_router import router as sales_dashboard_router
+from app.modules.sales.presentation.inbound_router import router as sales_inbound_router
+from app.modules.sales.presentation.outreach_router import router as sales_outreach_router
 from app.modules.sales.presentation.router import router as sales_router
 from app.modules.sales.presentation.sim_router import router as sales_sim_router
 from app.platform.router import router as platform_router
 from app.platform.settings_router import router as platform_settings_router
+from app.platform.webhooks_router import router as platform_webhooks_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -33,14 +40,19 @@ api_router.include_router(identity_router)
 api_router.include_router(identity_admin_router)
 api_router.include_router(platform_router)
 api_router.include_router(platform_settings_router)
+api_router.include_router(platform_webhooks_router)
 # Public paths kept identical to the B2C backend (/crm/*, /b2b/*) so the cutover only
 # switches base URLs (landing Pages Functions, Bitrix/AC/Framer webhooks).
 api_router.include_router(sales_router)
 api_router.include_router(sales_admin_router)
+api_router.include_router(sales_bitrix_router)
 api_router.include_router(sales_dashboard_router)
+api_router.include_router(sales_inbound_router)
+api_router.include_router(sales_outreach_router)
 api_router.include_router(sales_sim_router)
 api_router.include_router(marketing_router)
 api_router.include_router(marketing_admin_router)
+api_router.include_router(activecampaign_admin_router)
 api_router.include_router(marketing_dashboard_router)
 api_router.include_router(site_config_admin_router)
 api_router.include_router(site_config_public_router)
@@ -48,6 +60,8 @@ api_router.include_router(marketing_flow_router)
 api_router.include_router(email_studio_router)
 api_router.include_router(catalog_router)
 api_router.include_router(catalog_admin_router)
+# AI access (tokens, OAuth consent, connected apps) for the MCP endpoint at /mcp.
+api_router.include_router(ai_router)
 
 # Composition root: the email studio (messaging) learns which keys sales and marketing send.
 email_catalog.register(sales_email_source())

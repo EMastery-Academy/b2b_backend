@@ -33,6 +33,7 @@ SUBSCRIPTION_MODULES: tuple[str, ...] = (
     "app.modules.sales.subscriptions",
     "app.modules.marketing.subscriptions",
     "app.modules.hr.subscriptions",
+    "app.platform.subscriptions",  # outbound webhooks (app/platform/webhooks.py)
 )
 
 Handler = Callable[["IntegrationEvent"], Awaitable[None]]
