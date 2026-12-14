@@ -384,7 +384,9 @@ async def sync_stage_map(repo: "CrmRepository", crm: CrmPort, *, sales_category_
     from app.modules.sales.domain.models import guess_semantic_key
 
     count = 0
-    for stage in await crm.list_stages(EntityKind.LEAD):
+    lead_stages = await crm.list_stages(EntityKind.LEAD)
+    await repo.prune_stages(entity_type="lead", category_id=0, keep=[stage.id for stage in lead_stages])
+    for stage in lead_stages:
         semantics = _stage_semantics(stage)
         await repo.upsert_stage(
             entity_type="lead",
@@ -401,7 +403,9 @@ async def sync_stage_map(repo: "CrmRepository", crm: CrmPort, *, sales_category_
         if str(pipeline.id).isdigit():
             categories.add(int(pipeline.id))
     for category_id in sorted(categories):
-        for stage in await crm.list_stages(EntityKind.DEAL, str(category_id)):
+        deal_stages = await crm.list_stages(EntityKind.DEAL, str(category_id))
+        await repo.prune_stages(entity_type="deal", category_id=category_id, keep=[stage.id for stage in deal_stages])
+        for stage in deal_stages:
             semantics = _stage_semantics(stage)
             await repo.upsert_stage(
                 entity_type="deal",

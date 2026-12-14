@@ -57,6 +57,8 @@ async def sync_lead_row(repo: Any, row: dict[str, Any], record: CrmRecord | None
         logger.info("crm_lead_deleted_in_crm", extra={"lead_id": lead_id, "bitrix_lead_id": row.get("bitrix_lead_id")})
         return {"status": DELETED}
     changes = contact_changes(row, record)
+    if record.status and record.status != row.get("bitrix_status_id"):
+        changes["bitrix_status_id"] = str(record.status)[:50]
     stage = resolve_lead_stage(record.status, await repo.stage_map("lead"), record.stage_group)
     if stage is not None and stage.value != row.get("stage"):
         changes["stage"] = stage.value

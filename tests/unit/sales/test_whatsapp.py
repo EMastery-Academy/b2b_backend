@@ -357,6 +357,9 @@ class _StageRepo:
         self.keys: dict[str, str | None] = {}
         self.upserts = 0
 
+    async def prune_stages(self, **kw):
+        return 0
+
     async def upsert_stage(self, **kw):
         self.upserts += 1
 

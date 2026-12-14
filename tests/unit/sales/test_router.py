@@ -96,7 +96,8 @@ async def test_rep_edits_are_copied_onto_the_lead_row(monkeypatch) -> None:
     repo, starter = FakeRepo(by_bitrix={5: row}), FakeStarter()
     assert await CrmRouter(repo, bitrix(FakeCrm(record)), starter, SETTINGS).route("lead", 5, "ONCRMLEADUPDATE") == "signalled"
     assert repo.updates == [("L5", {"full_name": "Sara Ali", "email": "new@elite.sa", "phone": "+966511111111",
-                                    "company": "Elite Co", "stage": "no_answer", "assigned_user_id": 16})]
+                                    "company": "Elite Co", "bitrix_status_id": "UC_NOANS1", "stage": "no_answer",
+                                    "assigned_user_id": 16})]
     assert published and published[0].name == "sales.contact_snapshot"
     assert published[0].payload["email"] == "new@elite.sa"
     assert starter.signalled == ["L5"]
@@ -173,6 +174,10 @@ async def test_stage_sync_gives_sales_meanings_only_to_the_sales_pipeline() -> N
     class Repo:
         def __init__(self):
             self.rows = {}
+
+        async def prune_stages(self, **kw):
+            self.pruned = [*getattr(self, "pruned", []), kw]
+            return 0
 
         async def upsert_stage(self, **row):
             self.rows[(row["entity_type"], row["bitrix_stage_id"])] = row["guessed_key"]

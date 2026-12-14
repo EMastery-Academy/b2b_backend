@@ -30,11 +30,12 @@ KSA_DAY = "CAST(DATEADD(hour, 3, {col}) AS date)"
 LEAD_LIST_COLUMNS = (
     "lead_id, source, status, stage, company, full_name, email, phone, employees_band, sales_employees, "
     "country_code, utm_source, utm_medium, utm_campaign, bitrix_lead_id, bitrix_deal_id, assigned_user_id, "
-    "created_at, updated_at, payload_json"
+    "created_at, updated_at, payload_json, bitrix_status_id"
 )
 
 
 NOT_DELETED = "{t}.status <> N'deleted'"
+NO_STATUS = "none"  # board column for leads whose CRM status is not known yet
 
 
 def _like(value: str) -> str:
@@ -69,6 +70,7 @@ class SalesDashboardQueries(_Base):
         q: str | None = None,
         source: str | None = None,
         status: str | None = None,
+        bitrix_status: str | None = None,
         utm_source: str | None = None,
         country_code: str | None = None,
         assigned_user_id: int | None = None,
@@ -89,7 +91,12 @@ class SalesDashboardQueries(_Base):
             clauses.append("l.status = :status")
             params["status"] = status
         else:
-            clauses.append(NOT_DELETED.format(t="l"))  # a lead deleted in Bitrix is gone from lists and counts
+            clauses.append(NOT_DELETED.format(t="l"))
+        if bitrix_status == NO_STATUS:
+            clauses.append("l.bitrix_status_id IS NULL")
+        elif bitrix_status:
+            clauses.append("l.bitrix_status_id = :bitrix_status")
+            params["bitrix_status"] = bitrix_status  # a lead deleted in Bitrix is gone from lists and counts
         if utm_source:
             clauses.append("l.utm_source = :utm_source")
             params["utm_source"] = utm_source

@@ -215,6 +215,12 @@ demand and lists the leads it found deleted.
 | `POST /admin/crm/leads/{id}/wake` | `leads_wake` | Re-read the CRM now (refused for deleted leads) |
 | `POST /admin/crm/leads/sync` | `leads_sync_from_crm` | Re-read every open lead from the CRM now (deletes + edits) |
 
+Each lead keeps its exact CRM status in `crm.leads.bitrix_status_id` (migration `20270219`), next to
+the semantic `stage`. Every CRM sync of the lead and the hourly sweep fill it, and a move from the
+dashboard or MCP sets it right away. `GET /admin/crm/leads?bitrix_status=<id>` (`none` = not known
+yet) serves the dashboard board, which has one column per Bitrix lead status. The stage sync
+(`/stages/sync`, `/setup/ensure`) also forgets statuses that were deleted in Bitrix.
+
 ### Bitrix simulator (`CRM_BITRIX_MODE=simulate`)
 
 While the portal's REST API answers `FEATURE_NOT_AVAILABLE_ON_CURRENT_PLAN`,

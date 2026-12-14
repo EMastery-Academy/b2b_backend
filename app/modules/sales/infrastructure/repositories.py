@@ -19,7 +19,7 @@ LEAD_COLUMNS = (
     "lead_id, idempotency_key, source, status, company, full_name, email, phone, employees_band, "
     "sales_employees, country_code, country_name, website, utm_source, utm_medium, utm_campaign, "
     "utm_content, utm_term, gclid, fbclid, referrer, landing_path, bitrix_lead_id, bitrix_deal_id, "
-    "assigned_user_id, stage, workflow_id, created_at, updated_at, payload_json"
+    "assigned_user_id, stage, workflow_id, created_at, updated_at, payload_json, bitrix_status_id"
 )
 
 
@@ -191,6 +191,7 @@ class CrmRepository:
             "status", "stage", "bitrix_lead_id", "bitrix_deal_id", "assigned_user_id", "workflow_id",
             # contact details edited in the CRM (application/lead_sync.py)
             "full_name", "email", "phone", "company",
+            "bitrix_status_id",  # the exact CRM status, for the admin board
         }
         sets = [f"{key} = :{key}" for key in values if key in allowed]
         if not sets:
@@ -467,6 +468,21 @@ class CrmRepository:
             "SELECT * FROM crm.stage_map ORDER BY entity_type, category_id, sort_order, bitrix_stage_id"
         )
         return [dict(row) for row in result.mappings().all()]
+
+    async def prune_stages(self, *, entity_type: str, category_id: int, keep: list[str]) -> int:
+        """Forget stages the CRM no longer has (deleted there). Never called with an empty list."""
+        if not keep:
+            return 0
+        names = {f"k{i}": value for i, value in enumerate(keep)}
+        result = await self._execute(
+            f"""
+            DELETE FROM crm.stage_map
+            WHERE entity_type = :e AND category_id = :cat AND bitrix_stage_id NOT IN ({", ".join(":" + k for k in names)})
+            """,
+            {"e": entity_type, "cat": category_id, **names},
+        )
+        await self._session.commit()
+        return int(result.rowcount or 0)
 
     async def upsert_stage(
         self,
