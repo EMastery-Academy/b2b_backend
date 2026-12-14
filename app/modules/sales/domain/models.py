@@ -26,6 +26,7 @@ from app.modules.integrations.domain.conventions import (  # noqa: F401 - re-exp
 class LeadStage(StrEnum):
     NEW = "new"
     CONTACT_ATTEMPT = "contact_attempt"
+    NO_ANSWER = "no_answer"  # No Answer 1/2/3: the customer did not pick up (domain/no_answer.py)
     CONTACTED = "contacted"
     MEETING = "meeting"  # a discovery meeting is booked on the lead (before conversion)
     MEETING_RESCHEDULE = "meeting_reschedule"  # Meeting Postponed / Missed: no reminders
@@ -119,7 +120,8 @@ def guess_semantic_key(entity_type: str, stage_id: str, name: str, semantics: st
         if stage is not None:
             return stage.value
         hints = {
-            LeadStage.NURTURE: ("retarget", "not a lead", "نيرتشر"),
+            LeadStage.NO_ANSWER: ("no answer", "لم يرد", "لا يرد"),
+            LeadStage.NURTURE: ("retarget", "not a lead", "نيرتشر", "nurtur", "متردد"),
             LeadStage.ATTENDED: ("meeting done", "attended", "حضر", "تم الاجتماع"),
             LeadStage.MEETING_RESCHEDULE: ("postpon", "missed", "مؤجل", "فائت"),
             LeadStage.MEETING: ("meeting sch", "scheduled", "موعد"),

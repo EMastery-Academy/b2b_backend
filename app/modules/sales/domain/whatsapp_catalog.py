@@ -83,6 +83,15 @@ CATALOG: dict[str, WhatsAppTemplate] = {
             ),
             examples=("أحمد", "سارة", "https://emasteryacademy.com/book"),
         ),
+        # The rep's call was not answered (No Answer 1/2/3, domain/no_answer.py). Wording from the
+        # sales team; it starts and ends with text, as Meta requires.
+        _sa(
+            "sa_no_answer",
+            "UTILITY",
+            ("first_name",),
+            "*فريق اكاديمية المبيعات*\n\nمرحبا {{1}} ، حاولنا نتواصل معك بمكالمة بس ما قدرنا نوصلك\n"
+            "متى يكون الوقت المناسب نتصل فيك و نحدد موعد لمناقشة التفاصيل؟",
+        ),
         _t(
             "lead_call_attempt",
             "mb_call_attempt",

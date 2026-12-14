@@ -32,6 +32,16 @@ class SalesSettings(BaseSettings):
     crm_deal_category_id: int | None = None
     # Lead statuses that mean "meeting missed" (the rest of meeting_reschedule = postponed).
     crm_lead_missed_status_ids: str = "UC_JJYS0W"
+    # "No answer" ladder (domain/no_answer.py). The rep moves an unanswered lead to No Answer 1;
+    # the journey sends the «حاولنا نتواصل معك» WhatsApp on every No Answer status, moves No Answer 1
+    # to No Answer 2 after CRM_NO_ANSWER_ADVANCE_HOURS and No Answer 2/3 to the nurture status
+    # («متردد / Nurturing») after CRM_NO_ANSWER_NURTURE_DAYS. Ordered status ids, comma list.
+    # On by default; set CRM_NO_ANSWER_ENABLED=false as a kill switch.
+    crm_no_answer_enabled: bool = True
+    crm_lead_no_answer_status_ids: str = "UC_NOANS1,UC_NOANS2,UC_NOANS3"
+    crm_lead_nurture_status_id: str = "UC_NURTURE"
+    crm_no_answer_advance_hours: float = Field(default=24.0, gt=0)
+    crm_no_answer_nurture_days: float = Field(default=7.0, gt=0)
     # Lead/deal custom field with the online-meeting link (Zoom/Meet); empty = generic text.
     crm_meeting_link_field: str | None = None
     # Deal custom fields (UF_CRM_*): meeting date-time, proposal link, loss reason.
@@ -49,6 +59,8 @@ class SalesSettings(BaseSettings):
     crm_proposal_url_field: str | None = None
     crm_loss_reason_field: str | None = None
     crm_reconcile_interval_seconds: int = Field(default=300, ge=30)
+    # Re-read every open lead from Bitrix this often (catches deletes/edits whose webhook was lost). 0 = off.
+    crm_lead_sweep_minutes: int = Field(default=60, ge=0)
     crm_webhook_max_payload_bytes: int = Field(default=65536, gt=0)
     # "live" = Bitrix REST; "simulate" = the in-DB Bitrix simulator (crm.sim_records), used
     # while the portal's REST is unavailable. Refused in production.

@@ -160,7 +160,7 @@ class CrmRepository:
             await self._execute(
                 f"""
                 SELECT TOP (1) {LEAD_COLUMNS} FROM crm.leads
-                WHERE created_at > DATEADD(hour, -:hours, SYSUTCDATETIME())
+                WHERE created_at > DATEADD(hour, -:hours, SYSUTCDATETIME()) AND status <> N'deleted'
                   AND source IN (N'booking_form', N'direct_form')
                   AND ((:email IS NOT NULL AND email = :email) OR (:phone IS NOT NULL AND phone = :phone))
                 ORDER BY created_at DESC
@@ -187,7 +187,11 @@ class CrmRepository:
         )
 
     async def update_lead(self, lead_id: str | UUID, **values: Any) -> None:
-        allowed = {"status", "stage", "bitrix_lead_id", "bitrix_deal_id", "assigned_user_id", "workflow_id"}
+        allowed = {
+            "status", "stage", "bitrix_lead_id", "bitrix_deal_id", "assigned_user_id", "workflow_id",
+            # contact details edited in the CRM (application/lead_sync.py)
+            "full_name", "email", "phone", "company",
+        }
         sets = [f"{key} = :{key}" for key in values if key in allowed]
         if not sets:
             return
@@ -208,8 +212,20 @@ class CrmRepository:
         )
         return [dict(row) for row in result.mappings().all()]
 
+    async def leads_to_sweep(self, *, limit: int = 1000) -> list[dict[str, Any]]:
+        """Leads still in the CRM as far as we know (have a Bitrix id, not deleted), newest first."""
+        result = await self._execute(
+            f"""
+            SELECT TOP (:limit) {LEAD_COLUMNS} FROM crm.leads
+            WHERE bitrix_lead_id IS NOT NULL AND status <> N'deleted'
+            ORDER BY created_at DESC
+            """,
+            {"limit": limit},
+        )
+        return [dict(row) for row in result.mappings().all()]
+
     async def list_leads(self, *, limit: int, offset: int, stage: str | None = None) -> tuple[list[dict[str, Any]], int]:
-        where = "WHERE stage = :stage" if stage else ""
+        where = "WHERE status <> N'deleted'" + (" AND stage = :stage" if stage else "")
         params: dict[str, Any] = {"limit": limit, "offset": offset, "stage": stage}
         total = (await self._execute(f"SELECT COUNT(*) FROM crm.leads {where}", params)).scalar_one()
         result = await self._execute(
@@ -672,7 +688,7 @@ class CrmRepository:
         result = await self._execute(
             """
             SELECT TOP (:limit) lead_id, email, full_name, company, bitrix_lead_id, bitrix_deal_id, created_at
-            FROM crm.leads WHERE email IS NOT NULL AND (:after IS NULL OR created_at > :after)
+            FROM crm.leads WHERE email IS NOT NULL AND status <> N'deleted' AND (:after IS NULL OR created_at > :after)
             ORDER BY created_at
             """,
             {"limit": limit, "after": after},

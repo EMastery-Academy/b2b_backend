@@ -9,7 +9,7 @@ from app.modules.sales.application.services import CrmReconciler
 
 pytestmark = pytest.mark.anyio
 
-SETTINGS = SimpleNamespace(crm_deal_category_id=0, crm_adopt_bitrix_leads=True)
+SETTINGS = SimpleNamespace(crm_deal_category_id=0, crm_adopt_bitrix_leads=True, crm_lead_sweep_minutes=0)
 
 
 class FakeRepo:
@@ -35,6 +35,9 @@ class FakeRepo:
     async def get_lead_by_bitrix(self, bitrix_id):
         return self.leads.get(bitrix_id)
 
+    async def update_lead(self, lead_id, **values):
+        return None
+
 
 class FakeCrm:
     def __init__(self, rows):
@@ -42,6 +45,9 @@ class FakeCrm:
 
     async def modified_since(self, entity, since_iso):
         return self.rows if entity == "lead" else []
+
+    async def get_lead(self, bitrix_id):
+        return next((row for row in self.rows if str(row["ID"]) == str(bitrix_id)), None)
 
 
 class FakeStarter:

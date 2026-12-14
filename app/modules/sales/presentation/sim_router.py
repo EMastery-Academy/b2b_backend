@@ -250,6 +250,21 @@ async def _convert(session: AsyncSession, settings: Settings, sim: SimulatedBitr
     return {"lead_id": lead_id, "deal_id": deal_id, "routed": {"lead": lead_routed, "deal": deal_routed}}
 
 
+@router.delete("/leads/{lead_id}")
+async def delete_lead(
+    lead_id: int,
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """The rep deletes the lead (Bitrix sends ONCRMLEADDELETE; later reads answer "Not found")."""
+    sim = _sim(settings)
+    await _lead_or_404(sim, lead_id)
+    await sim.store.delete("lead", lead_id)
+    routed = await _emit(session, settings, "ONCRMLEADDELETE", lead_id)
+    return {"lead_id": lead_id, "event": "ONCRMLEADDELETE", "routed": routed}
+
+
 @router.post("/leads/{lead_id}/fields")
 async def set_lead_fields(
     lead_id: int,

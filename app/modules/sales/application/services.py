@@ -19,7 +19,9 @@ from typing import TYPE_CHECKING, Any
 from app.core.config import Settings
 from app.modules.integrations.domain.models import CrmEvent, CrmRecord, EntityKind, Stage, StageGroup
 from app.modules.integrations.domain.models import StageSpec as CrmStageSpec
+from app.modules.integrations.domain.errors import CrmRecordNotFound
 from app.modules.sales.application.crm import deal_ref, int_id, lead_ref
+from app.modules.sales.application.lead_sync import DELETED, sync_lead_row
 from app.modules.sales.application.ports import CrmPort, WorkflowStarterPort
 from app.modules.sales.domain.models import (
     LEAD_TERMINAL,
@@ -92,8 +94,7 @@ class CrmRouter:
     async def _route_lead(self, bitrix_lead_id: int, *, deleted: bool) -> str:
         row = await self._repo.get_lead_by_bitrix(bitrix_lead_id)
         if row is not None:
-            await self._starter.signal_lead_journey(str(row["lead_id"]))
-            return "signalled"
+            return await self._route_known_lead(row, bitrix_lead_id, deleted=deleted)
         if deleted:
             return "ignored"
         record: CrmRecord | None = await self._crm.get(lead_ref(bitrix_lead_id))
@@ -136,6 +137,28 @@ class CrmRouter:
         )
         await self._starter.signal_lead_journey(str(adopted["lead_id"]))
         return "signalled"
+
+    async def _route_known_lead(self, row: dict[str, Any], bitrix_lead_id: int, *, deleted: bool) -> str:
+        """Copy the rep's edit onto our row first (lead_sync.py), then wake the journey. A deleted
+        lead only wakes a journey that is still open (it stops itself); it never starts one."""
+        lead_id = str(row["lead_id"])
+        if row.get("status") == DELETED:
+            return "ignored"
+        record = None if deleted else await self._get_or_none(lead_ref(bitrix_lead_id))
+        await sync_lead_row(self._repo, row, record)
+        if record is None:
+            wake = getattr(self._starter, "wake_lead_journey", None)
+            if wake is not None:
+                await wake(lead_id)
+            return "signalled"
+        await self._starter.signal_lead_journey(lead_id)
+        return "signalled"
+
+    async def _get_or_none(self, entity_ref: Any) -> CrmRecord | None:
+        try:
+            return await self._crm.get(entity_ref)
+        except CrmRecordNotFound:
+            return None
 
     async def _route_deal(self, bitrix_deal_id: int) -> str:
         from app.modules.sales.application.company_pages import CompanyPageService, pages_on
@@ -220,7 +243,23 @@ class CrmReconciler:
 
         stats["leads"] = await self._poll("lead")
         stats["deals"] = await self._poll("deal")
+        stats["swept_deleted"] = await self._sweep_if_due()
         return stats
+
+    async def _sweep_if_due(self) -> int:
+        """Deletes never show up in the change poll, and a missed delete webhook would keep a
+        deleted lead in every list and count. So every CRM_LEAD_SWEEP_MINUTES the reconciler
+        re-reads each open lead from the CRM (``sweep_leads``)."""
+        minutes = self._settings.crm_lead_sweep_minutes
+        if minutes <= 0:
+            return 0
+        now = datetime.now(UTC).replace(tzinfo=None)
+        last = await self._repo.get_cursor(SWEEP_CURSOR)
+        if last is not None and now - last < timedelta(minutes=minutes):
+            return 0
+        await self._repo.set_cursor(SWEEP_CURSOR, now)
+        result = await sweep_leads(self._repo, self._crm, self._starter)
+        return result["deleted"]
 
     async def _poll(self, entity: str) -> int:
         cursor = await self._repo.get_cursor(entity)
@@ -266,6 +305,45 @@ class CrmReconciler:
         if newest > cursor:
             await self._repo.set_cursor(entity, newest)
         return touched
+
+
+SWEEP_CURSOR = "lead_sweep"  # crm.sync_cursor.entity_type is NVARCHAR(10)
+
+
+async def sweep_leads(
+    repo: CrmRepository, crm: CrmPort, starter: WorkflowStarterPort, *, limit: int = 1000
+) -> dict[str, Any]:
+    """Re-read every open Sales Academy lead from the CRM and copy what changed there: a lead the
+    rep deleted becomes ``deleted`` (gone from lists and counts, its journey stops), an edited
+    name / email / phone / company / status / rep is copied. Reads only our own leads."""
+    stats: dict[str, Any] = {"checked": 0, "deleted": 0, "updated": 0, "errors": 0, "deleted_leads": []}
+    for row in await repo.leads_to_sweep(limit=limit):
+        try:
+            record = await crm.get(lead_ref(int(row["bitrix_lead_id"])))
+        except CrmRecordNotFound:
+            record = None
+        except Exception:  # noqa: BLE001  - a CRM hiccup never marks a lead deleted
+            logger.exception("crm_sweep_read_failed", extra={"lead_id": str(row["lead_id"])})
+            stats["errors"] += 1
+            continue
+        stats["checked"] += 1
+        changes = await sync_lead_row(repo, row, record)
+        if record is None:
+            stats["deleted"] += 1
+            stats["deleted_leads"].append(
+                {"lead_id": str(row["lead_id"]), "bitrix_lead_id": row["bitrix_lead_id"], "name": row.get("full_name")}
+            )
+            wake = getattr(starter, "wake_lead_journey", None)
+            if wake is not None:
+                try:
+                    await wake(str(row["lead_id"]))
+                except Exception:  # noqa: BLE001
+                    logger.exception("crm_sweep_wake_failed", extra={"lead_id": str(row["lead_id"])})
+        elif changes:
+            stats["updated"] += 1
+    if stats["deleted"] or stats["updated"]:
+        logger.info("crm_lead_sweep", extra={k: v for k, v in stats.items() if k != "deleted_leads"})
+    return stats
 
 
 _TERMINAL_LEAD_STAGES = frozenset(stage.value for stage in LEAD_TERMINAL)

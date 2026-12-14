@@ -34,6 +34,7 @@ from app.modules.integrations.domain.models import (
     CrmRecord,
     EntityKind,
     EntityRef,
+    RecordChanges,
     TaskDraft,
 )
 from app.modules.sales.application.crm import int_id, ref
@@ -296,6 +297,40 @@ class SalesAcademyCrm:
             deadline=deadline, links=(record.ref,)))
         return {"entity": entity, "id": str(entity_id), "task_id": task_id, "assignee_id": assignee,
                 "deadline": deadline.isoformat()}
+
+
+    async def move(self, entity: str, entity_id: str | int, status_id: str) -> dict[str, Any]:
+        """Move a Sales Academy lead to a status, or a deal to a stage of its own pipeline. The id must
+        exist in the CRM (``stages``). The journey reacts like after a rep's move (outbound webhook)."""
+        target = (status_id or "").strip()
+        if not target:
+            raise ValidationError("status_id is required")
+        record = await self._scoped(entity, entity_id)
+        pipeline = None if entity == "lead" else (str(record.pipeline) if record.pipeline not in (None, "") else "0")
+        stages = await self._crm.list_stages(EntityKind(entity), pipeline)
+        match = next((stage for stage in stages if stage.id == target), None)
+        if match is None:
+            names = ", ".join(f"{stage.id} ({stage.name})" for stage in stages[:40])
+            raise ValidationError(f"{target} is not a {entity} stage here. Valid: {names}")
+        before = record.status
+        if before != target:
+            await self._crm.update(record.ref, RecordChanges(status=target))
+        return {"entity": entity, "id": str(entity_id), "from": before, "to": target, "to_name": match.name,
+                "changed": before != target}
+
+    async def mark_no_answer(self, bitrix_lead_id: str | int) -> dict[str, Any]:
+        """The rep's call was not answered: move the lead to No Answer 1 (the journey runs the ladder)."""
+        from app.modules.sales.domain.no_answer import rules_from
+
+        rules = rules_from(self._settings)
+        if not rules.enabled or not rules.statuses:
+            raise ValidationError("The no-answer ladder is off (CRM_NO_ANSWER_ENABLED)")
+        record = await self._scoped("lead", bitrix_lead_id)
+        level = rules.level(record.status)
+        if level:
+            return {"entity": "lead", "id": str(bitrix_lead_id), "from": record.status, "to": record.status,
+                    "changed": False, "detail": f"already in No Answer {level}"}
+        return await self.move("lead", bitrix_lead_id, rules.statuses[0])
 
 
 __all__ = [

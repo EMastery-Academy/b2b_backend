@@ -38,7 +38,7 @@ from app.modules.sales.domain.whatsapp_catalog import (
     placeholder_count,
 )
 from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
-from app.core.errors import IntegrationUnavailableError
+from app.core.errors import IntegrationUnavailableError, NotFoundError
 from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured
 from app.modules.integrations.domain.models import CustomField, EntityKind, FieldSpec
 from app.modules.integrations.domain.models import StageSpec as CrmStageSpec
@@ -180,11 +180,50 @@ async def wake_lead(
     row = await repo.get_lead(lead_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    if row["status"] == "deleted":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The lead was deleted in the CRM")
     starter = LazyCrmStarter(settings)
     await starter.signal_lead_journey(str(lead_id))
     if row["status"] == "pending_start":
         await repo.update_lead(lead_id, status="running")
     return {"workflow_id": lead_workflow_id(str(lead_id))}
+
+
+@router.get("/leads/{lead_id}/journey")
+async def lead_journey(
+    lead_id: UUID,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Every automation of the lead (journey, sequences, nurture, deal) with its live state."""
+    from app.modules.sales.application.journey_control import JourneyControl
+
+    try:
+        return await JourneyControl(CrmRepository(session), LazyCrmStarter(settings)).state(lead_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+class JourneyStopIn(BaseModel):
+    workflow_ids: list[str] | None = Field(default=None, description="Default: everything still running")
+
+
+@router.post("/leads/{lead_id}/journey/stop")
+async def stop_lead_journey(
+    lead_id: UUID,
+    body: JourneyStopIn,
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Stop the lead's automations (cancel signal). Nothing more is sent; the CRM record is untouched."""
+    from app.modules.sales.application.journey_control import JourneyControl
+
+    try:
+        return await JourneyControl(CrmRepository(session), LazyCrmStarter(settings)).stop(lead_id, body.workflow_ids)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.get("/stages", response_model=list[StageMapOut])
@@ -493,6 +532,19 @@ async def reconcile_now(
     return await reconciler.run_once()
 
 
+@router.post("/leads/sync")
+async def sync_leads_from_crm(
+    _: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Re-read every open lead from Bitrix now: deleted there → ``deleted`` here (gone from lists and
+    counts, journey stopped); edited there → copied here. The reconciler also does this hourly."""
+    from app.modules.sales.application.services import sweep_leads
+
+    return await sweep_leads(CrmRepository(session), _crm(settings), LazyCrmStarter(settings))
+
+
 # --------------------------------------------------------------------------- automation matrix
 
 
@@ -661,6 +713,25 @@ SETUP_DEAL_FIELDS = (
 )
 
 
+def _ladder_statuses(settings: Settings) -> list[tuple[CrmStageSpec, str]]:
+    """The no-answer statuses and the nurture status, ids from settings, names/sort from the defaults."""
+    from app.modules.sales.domain.no_answer import DEFAULT_NO_ANSWER_STATUSES, DEFAULT_NURTURE_STATUS, rules_from
+
+    rules = rules_from(settings)
+    if not rules.enabled:
+        return []
+    specs: list[tuple[CrmStageSpec, str]] = []
+    for index, status_id in enumerate(rules.statuses):
+        _, name, sort = DEFAULT_NO_ANSWER_STATUSES[min(index, len(DEFAULT_NO_ANSWER_STATUSES) - 1)]
+        if index >= len(DEFAULT_NO_ANSWER_STATUSES):
+            name, sort = f"No Answer {index + 1} / لم يرد {index + 1}", sort + index
+        specs.append((CrmStageSpec(id=status_id, name=name, sort=sort, color="#FF5752"), "no_answer"))
+    if rules.nurture_status:
+        _, name, sort = DEFAULT_NURTURE_STATUS
+        specs.append((CrmStageSpec(id=rules.nurture_status, name=name, sort=sort, color="#FFA900"), "nurture"))
+    return specs
+
+
 @router.post("/setup/ensure")
 async def ensure_matrix_setup(
     dry_run: bool = Query(default=True),
@@ -668,12 +739,14 @@ async def ensure_matrix_setup(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """What the matrix needs in the CRM: the lead status "Meeting Done" (attended), the SA-* tags
+    """What the matrix needs in the CRM: the lead statuses "Meeting Done" (attended), No Answer 1/2/3 and
+    «متردد / Nurturing» (the no-answer ladder), the SA-* tags
     field and the "customer replied" checkbox on leads and deals, and the company-page deal fields
     (offer users / years / discount, offer and onboarding links). Idempotent; needs an
     administrator webhook."""
     crm = _crm(settings)
     report: list[dict] = []
+    resolved_keys: dict[str, str] = {}
     try:
         if crm.capabilities.custom_stages:
             statuses = await crm.list_stages(EntityKind.LEAD)
@@ -688,6 +761,23 @@ async def ensure_matrix_setup(
             else:
                 await crm.ensure_stage(EntityKind.LEAD, MEETING_DONE_STAGE)
                 report.append({"item": "lead status Meeting Done", "action": "created"})
+            # The no-answer ladder (domain/no_answer.py): No Answer 1/2/3 and «متردد / Nurturing».
+            for spec, key in _ladder_statuses(settings):
+                found = next((st for st in statuses if st.id == spec.id or st.name.lower() == spec.name.lower()), None)
+                item = f"lead status {spec.name}"
+                if found:
+                    resolved_keys[found.id] = key
+                    entry = {"item": item, "action": "exists", "id": found.id}
+                    if found.id != spec.id:
+                        entry["warning"] = (f"configured id is {spec.id}: set CRM_LEAD_NO_ANSWER_STATUS_IDS / "
+                                            "CRM_LEAD_NURTURE_STATUS_ID to the portal's id")
+                    report.append(entry)
+                elif dry_run:
+                    report.append({"item": item, "action": "would_create", "id": spec.id})
+                else:
+                    await crm.ensure_stage(EntityKind.LEAD, spec)
+                    resolved_keys[spec.id] = key
+                    report.append({"item": item, "action": "created", "id": spec.id})
         for spec in SETUP_FIELDS if crm.capabilities.custom_fields else ():
             code = getattr(settings, SETUP_FIELD_SETTINGS[spec.key], None)
             if not code:
@@ -718,6 +808,10 @@ async def ensure_matrix_setup(
             await CrmRepository(session).set_stage_key(
                 entity_type="lead", bitrix_stage_id=MEETING_DONE_STAGE.id, semantic_key="attended"
             )
+            for status_id, key in resolved_keys.items():
+                # Pinned: Bitrix gives statuses sorted after "Good Lead" the failure semantics, which
+                # would otherwise read as junk.
+                await CrmRepository(session).set_stage_key(entity_type="lead", bitrix_stage_id=status_id, semantic_key=key)
     except CrmError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     return {"dry_run": dry_run, "items": report}
