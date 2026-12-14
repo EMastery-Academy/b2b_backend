@@ -50,7 +50,7 @@ def anyio_backend() -> str:
 
 def test_tools_registered_with_scopes_matching_the_routes() -> None:
     ours = {name: item for name, item in TOOLKIT.items() if name.startswith(OURS)}
-    assert len(ours) == 25
+    assert len(ours) == 30
     for name, item in ours.items():
         assert item.scopes, name
         if name.startswith("crm."):
@@ -61,6 +61,9 @@ def test_tools_registered_with_scopes_matching_the_routes() -> None:
     assert TOOLKIT["leads.tag_remove"].risk is Risk.DESTRUCTIVE
     assert TOOLKIT["leads.tag_remove"].capability == "destructive"
     assert TOOLKIT["leads.tag_add"].risk is Risk.WRITE and TOOLKIT["leads.tag_add"].capability is None
+    assert TOOLKIT["leads.journey_stop"].risk is Risk.DESTRUCTIVE
+    assert TOOLKIT["crm.move"].risk is Risk.WRITE and TOOLKIT["crm.mark_no_answer"].risk is Risk.WRITE
+    assert TOOLKIT["leads.sync_from_crm"].risk is Risk.WRITE
 
 
 def test_reference_resources_and_prompts_registered() -> None:

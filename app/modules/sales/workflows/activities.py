@@ -33,7 +33,9 @@ from app.modules.sales.domain.models import (
     resolve_lead_stage,
 )
 from app.modules.sales.domain.automation_matrix import MARKETING_EMAIL_KEYS, Sequence, Tag, ref_to_datetime
+from app.modules.sales.domain.no_answer import rules_from as no_answer_rules
 from app.modules.sales.domain.policies import BusinessCalendar
+from app.modules.sales.application.lead_sync import DELETED, sync_lead_row
 from app.modules.sales.domain.whatsapp_catalog import (
     NURTURE_TAG,
     SENDPULSE_TAG,
@@ -330,7 +332,11 @@ def _journey_config(settings: Settings) -> dict[str, Any]:
 
 @activity.defn
 async def crm_sync_lead(lead_id: str) -> dict:
-    """Current stage from the CRM; also refreshes the local projection."""
+    """Current stage from the CRM; also copies the rep's edits onto the lead row (lead_sync.py).
+
+    ``no_answer`` (only when the lead sits in a No Answer status): the ladder step the journey runs
+    next (domain/no_answer.py). Absent otherwise, so older journeys replay unchanged."""
+    settings = _settings()
     crm = _crm()
     async with crm_session() as session:
         repo = CrmRepository(session)
@@ -344,25 +350,24 @@ async def crm_sync_lead(lead_id: str) -> dict:
         else:
             stage = resolve_lead_stage(record.status, await repo.stage_map("lead"), record.stage_group)
         status_id = record.status if record else None
-        await repo.update_lead(
-            lead_id,
-            stage=stage.value if stage else None,
-            assigned_user_id=int_id(record.assignee_id) if record else None,
-        )
+        await sync_lead_row(repo, row, record)
         await repo.upsert_execution(
             lead_workflow_id(lead_id),
             kind="lead",
             stage=stage.value if stage else None,
             bitrix_stage_id=status_id,
         )
-    settings = _settings()
     meeting_at = _parse_crm_datetime(custom_value(record, CustomField.MEETING_AT))
-    return {
+    snapshot = {
         "stage": stage.value if stage else None,
         "status_id": status_id,
         "meeting_at": meeting_at.isoformat() if meeting_at else None,
         "missed": str(status_id or "") in _missed_status_ids(settings),
     }
+    ladder = no_answer_rules(settings).snapshot(status_id) if record is not None else None
+    if ladder is not None:
+        snapshot["no_answer"] = ladder
+    return snapshot
 
 
 @activity.defn
@@ -390,7 +395,10 @@ async def crm_finish_execution(workflow_id: str, kind: str, status: str, step: s
         repo = CrmRepository(session)
         await repo.upsert_execution(workflow_id, kind=kind, status=status, current_step=step)
         if kind == "lead" and workflow_id.startswith("crm-lead-"):
-            await repo.update_lead(workflow_id.removeprefix("crm-lead-"), status="completed")
+            lead_id = workflow_id.removeprefix("crm-lead-")
+            row = await repo.get_lead(lead_id)
+            if row is not None and row["status"] != DELETED:  # a deleted lead stays deleted
+                await repo.update_lead(lead_id, status="completed")
 
 
 @activity.defn
@@ -1139,6 +1147,9 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         await crm.update(subject, RecordChanges(status=status_id))
         return status_id
 
+    if action == "move_lead_status":
+        return await _move_lead_status(crm, subject, settings, params)
+
     target = await _load_target(entity, bitrix_id, cmd.get("lead_id"))
 
     if action == "duplicate_check":
@@ -1278,6 +1289,30 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
     raise ApplicationError(f"Unknown CRM action: {action}", type="CrmUnknownAction", non_retryable=True)
 
 
+async def _move_lead_status(crm: CrmProvider, subject: EntityRef, settings: Settings, params: dict[str, Any]) -> str:
+    """No-answer ladder: move the lead to ``params["to"]``, but only while it still sits in
+    ``params["expect"]`` and nobody reached the customer meanwhile (domain/no_answer.py)."""
+    if not no_answer_rules(settings).enabled:
+        raise _Skip("no_answer_disabled")
+    current = await crm.get(subject)
+    if current is None:
+        raise _Skip("lead_deleted")
+    if str(current.status or "") != str(params["expect"]):
+        raise _Skip(f"status_changed:{current.status}")  # the rep moved it: the rep decides
+    if is_truthy(custom_value(current, CustomField.REPLIED)):
+        raise _Skip("customer_replied")
+    meeting = _parse_crm_datetime(custom_value(current, CustomField.MEETING_AT))
+    if meeting is not None and meeting > datetime.now(timezone.utc):
+        raise _Skip("meeting_booked")
+    await crm.update(subject, RecordChanges(status=str(params["to"])))
+    if params.get("note"):
+        try:
+            await crm.add_note(subject, str(params["note"]))  # the adapter adds the "from mastery backend" footer
+        except CrmError:
+            logger.warning("crm_no_answer_comment_failed", extra={"id": subject.id})
+    return str(params["to"])
+
+
 @activity.defn
 async def crm_step(cmd: dict) -> dict:
     """Run one guarded side effect.
@@ -1344,7 +1379,7 @@ def _ksa_day(value: datetime) -> Any:
     return value.astimezone(BusinessCalendar().tz).date()
 
 
-ALLOWED_NOBOOKING_STAGES = frozenset({LeadStage.NEW, LeadStage.CONTACT_ATTEMPT})
+ALLOWED_NOBOOKING_STAGES = frozenset({LeadStage.NEW, LeadStage.CONTACT_ATTEMPT, LeadStage.NO_ANSWER})
 QUOTE_DONE = frozenset({DealStage.NEGOTIATION, DealStage.WON, DealStage.LOST})
 
 

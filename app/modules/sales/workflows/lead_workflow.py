@@ -30,6 +30,11 @@ Legacy mode (``CRM_MATRIX_ONLY=false``) keeps the earlier journey: customer foll
 business days, "we tried to call" on Call attempts, warm-up 48h, reminders 24h/1h, immediate
 reschedule message on Postponed/Missed, Retarget -> SendPulse newsletter.
 
+No-answer ladder (patch ``crm-no-answer-v1``, domain/no_answer.py; any journey, the first time it
+sees a No Answer status): every No Answer status sends the «حاولنا نتواصل معك» WhatsApp and tags
+SA-NoAnswer; No Answer 1 untouched for 24 h -> the journey moves it to No Answer 2; No Answer 2/3
+untouched for 7 days -> the nurture status («متردد / Nurturing») -> SA-Nurture + nurture emails.
+
 ``bitrix_changed`` (outbound webhook / reconciler) wakes any wait; the workflow re-reads the
 lead from Bitrix and decides. ``customer_replied`` (WhatsApp reply poller) stops chasers.
 """
@@ -120,6 +125,12 @@ class LeadJourneyWorkflow:
         self._prev_stage: str | None = None
         self._prev_missed = False
         self._v2 = False  # hesitant-customer sequences (patch crm-sequences-v2)
+        # no-answer ladder (patch crm-no-answer-v1, decided the first time a No Answer status is seen)
+        self._na: bool | None = None
+        self._status_id: str | None = None
+        self._status_since: str | None = None  # when the workflow first saw the current status
+        self._ladder: dict | None = None  # crm_sync_lead["no_answer"] for the current status
+        self._na_entries: list[str] = []  # "status@since" whose WhatsApp was handled
 
     @workflow.signal
     async def bitrix_changed(self) -> None:
@@ -146,6 +157,8 @@ class LeadJourneyWorkflow:
             "cancelled": self._cancelled,
             "replied": self._replied,
             "v2": self._v2,
+            "status_id": self._status_id,
+            "no_answer": self._ladder if self._na else None,
         }
 
     # ------------------------------------------------------------------ run
@@ -174,6 +187,8 @@ class LeadJourneyWorkflow:
                 self._observe()
             if self._stage != self._entered_stage:
                 await self._on_enter(lead_id, self._stage)
+            if self._na:
+                await self._on_no_answer(lead_id)
             if self._meeting_live():
                 # The appointment field is the truth: portal robots may move the lead between
                 # "Meeting Scheduling" / "Scheduled" statuses on their own.
@@ -405,6 +420,8 @@ class LeadJourneyWorkflow:
         return calendar.add_business_hours(start, hours)
 
     def _fingerprint(self) -> tuple:
+        if self._na:  # No Answer 1 -> 2 is a status change inside one stage
+            return (self._stage, self._meeting_at, self._missed, self._status_id)
         return (self._stage, self._meeting_at, self._missed)
 
     def _terminal(self) -> bool:
@@ -421,6 +438,7 @@ class LeadJourneyWorkflow:
             # A02 step 2: a hot lead nobody touched within 4 business hours goes to the manager.
             due = self._business_hours(calendar, started, float(escalate_after))
             timers.append((due, "hot_escalation", ("hot_escalation", None)))
+        timers.extend(self._no_answer_timers())
         if self._matrix:
             return timers + self._matrix_timers()
         if self._meeting_live():
@@ -485,6 +503,9 @@ class LeadJourneyWorkflow:
 
     async def _run_matrix_timer(self, lead_id: str, key: str, kind: str, row, calendar: BusinessCalendar) -> None:
         meeting = self._meeting_at
+        if kind == "no_answer_move":
+            await self._move_no_answer(lead_id, key, row)
+            return
         if kind == "hot_escalation":
             if self._stage == LeadStage.NEW and not meeting:
                 await self._do(
@@ -547,6 +568,41 @@ class LeadJourneyWorkflow:
             await self._do(lead_id, f"{tag}:email", "email", {"template": "meeting_reschedule"})
             await self._do(lead_id, f"{tag}:whatsapp", "whatsapp", {"template": "meeting_reschedule"})
 
+    # ------------------------------------------------------------------ no-answer ladder
+
+    def _no_answer_key(self) -> str:
+        return f"{self._status_id}@{self._status_since}"
+
+    async def _on_no_answer(self, lead_id: str) -> None:
+        """Entering a No Answer status: the «حاولنا نتواصل معك» WhatsApp, once per entry."""
+        ladder = self._ladder
+        if not ladder or self._no_answer_key() in self._na_entries:
+            return
+        self._na_entries.append(self._no_answer_key())
+        self._step = f"no_answer_{ladder['level']}"
+        await self._do(lead_id, "no_answer:tag", "tag", {"tag": Tag.NO_ANSWER.value})
+        await self._do(lead_id, f"no_answer:{self._no_answer_key()}", "whatsapp", {"template": "sa_no_answer"})
+
+    def _no_answer_timers(self) -> list[tuple[datetime, str, object]]:
+        ladder = self._ladder
+        if not self._na or not ladder or not ladder.get("move_to") or not self._status_since:
+            return []
+        due = datetime.fromisoformat(self._status_since) + self._d(timedelta(seconds=float(ladder["move_after_seconds"])))
+        return [(due, f"no_answer_move:{self._no_answer_key()}", ("no_answer_move", dict(ladder)))]
+
+    async def _move_no_answer(self, lead_id: str, key: str, ladder: dict) -> None:
+        """Still unanswered: No Answer 1 -> No Answer 2, or No Answer 2/3 -> nurture («متردد»)."""
+        if self._replied:
+            return  # the customer answered on WhatsApp: the rep takes it from here
+        if ladder.get("to_nurture"):
+            note = ("📵 لم يرد العميل منذ أسبوع بعد آخر محاولة اتصال: نُقل تلقائيًا إلى «متردد / Nurturing» "
+                    "(رسائل النيرتشر البريدية + جمهور إعادة الاستهداف SA-Nurture).")
+        else:
+            note = ("📵 لم يرد العميل خلال 24 ساعة من «No Answer 1»: نُقل تلقائيًا إلى «No Answer 2» "
+                    "وأُرسلت له رسالة واتساب.")
+        await self._do(lead_id, key, "move_lead_status", {"to": ladder["move_to"], "expect": ladder["status"], "note": note})
+        await self._refresh(lead_id)
+
     def _meeting_live(self) -> bool:
         """A booked appointment that is still on (not marked Meeting Postponed / Missed)."""
         if not self._meeting_at:
@@ -604,6 +660,15 @@ class LeadJourneyWorkflow:
         self._stage = snapshot["stage"]
         self._meeting_at = snapshot.get("meeting_at")
         self._missed = bool(snapshot.get("missed"))
+        status_id = snapshot.get("status_id")
+        if status_id != self._status_id:
+            self._status_id = status_id
+            self._status_since = workflow.now().isoformat()
+        self._ladder = snapshot.get("no_answer")
+        if self._ladder and self._na is None:
+            # First No Answer status this journey sees: journeys already running get the ladder
+            # too, and their earlier history replays unchanged.
+            self._na = workflow.patched("crm-no-answer-v1")
 
     async def _do(self, lead_id: str, step_key: str, action: str, params: dict | None = None) -> dict:
         """A failed side effect is logged and recorded, never blocks the journey."""

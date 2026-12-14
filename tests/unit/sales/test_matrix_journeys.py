@@ -23,6 +23,7 @@ from app.modules.sales.domain.automation_matrix import (
     Tag,
     sequence_ref,
 )
+from app.modules.sales.domain.no_answer import NoAnswerRules
 from app.modules.sales.domain.policies import BusinessCalendar
 from app.modules.sales.domain.whatsapp_catalog import CATALOG
 from app.modules.messaging.infrastructure.b2b_emails import MESSAGES
@@ -33,6 +34,7 @@ from app.modules.sales.workflows.sequence_workflow import HesitantSequenceWorkfl
 
 pytestmark = pytest.mark.anyio
 TOL = timedelta(minutes=1)
+LADDER = NoAnswerRules(statuses=("UC_NOANS1", "UC_NOANS2", "UC_NOANS3"), nurture_status="UC_NURTURE")
 
 
 class Portal:
@@ -56,6 +58,7 @@ class Portal:
         self.unsubscribed = False
         self.throttle_rows: set[str] = set()  # rows whose first gate answers "one WhatsApp a day"
         self.gates: list[tuple[str, str, str | None]] = []  # (sequence, row, stop)
+        self.status_id: str | None = None  # raw CRM status (the no-answer ladder keys off it)
 
     def keys(self) -> list[str]:
         return [key for key, _, _, _ in self.steps]
@@ -92,7 +95,12 @@ class Portal:
 
         @activity.defn(name="crm_sync_lead")
         async def crm_sync_lead(lead_id: str) -> dict:
-            return {"stage": portal.lead_stage, "status_id": "X", "meeting_at": portal.meeting_at, "missed": portal.missed}
+            snapshot = {"stage": portal.lead_stage, "status_id": portal.status_id or "X",
+                        "meeting_at": portal.meeting_at, "missed": portal.missed}
+            ladder = LADDER.snapshot(portal.status_id)
+            if ladder is not None:
+                snapshot["no_answer"] = ladder
+            return snapshot
 
         @activity.defn(name="crm_lead_converted")
         async def crm_lead_converted(lead_id: str) -> int | None:
@@ -126,6 +134,13 @@ class Portal:
                 if params["tag"] in portal.tags:
                     result = {"status": "skipped", "ref": None, "detail": "already_tagged"}
                 portal.tags.add(params["tag"])
+            if cmd["action"] == "move_lead_status":
+                # activities._move_lead_status: only while the lead still sits where the journey saw it
+                if portal.status_id != params["expect"] or portal.replied or portal.meeting_at:
+                    result = {"status": "skipped", "ref": None, "detail": "status_changed"}
+                else:
+                    portal.status_id = params["to"]
+                    portal.lead_stage = "nurture" if params["to"] == LADDER.nurture_status else "no_answer"
             if cmd["action"] == "start_sequence":
                 deal = cmd["entity"] == "deal"
                 spec = {
@@ -174,7 +189,7 @@ class Portal:
                 stop = "replied"
             elif sequence == "nobooking" and portal.meeting_at:
                 stop = "booked"
-            elif sequence == "nobooking" and portal.lead_stage not in ("new", "contact_attempt"):
+            elif sequence == "nobooking" and portal.lead_stage not in ("new", "contact_attempt", "no_answer"):
                 stop = f"stage:{portal.lead_stage}"
             elif sequence == "noshow" and (not portal.missed or portal.lead_stage in ("converted", "attended")):
                 stop = "left_missed"
@@ -586,3 +601,70 @@ async def test_freshly_moved_deal_is_not_a_baseline() -> None:
     portal.moved_at = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
     await _run(portal, DealJourneyWorkflow, [9000012, None])
     assert "deal_won" in portal.sent("email")
+
+
+# ------------------------------------------------------------------ no-answer ladder
+
+
+def _no_answer_sends(portal: Portal) -> list[tuple[str, datetime]]:
+    return [(k, when) for k, a, params, when in portal.steps if a == "whatsapp" and params.get("template") == "sa_no_answer"]
+
+
+def _moves(portal: Portal) -> list[tuple[str, datetime]]:
+    return [(params["to"], when) for k, a, params, when in portal.steps if a == "move_lead_status"]
+
+
+async def test_no_answer_ladder_whatsapp_then_no_answer_2_after_24h_then_nurture_after_7_days() -> None:
+    portal = Portal()
+    portal.on_step["first_contact_task"] = portal.then_wake(status_id="UC_NOANS1", lead_stage="no_answer")
+
+    assert await _run(portal, LeadJourneyWorkflow, ["lead-na1"]) == "nurture"
+    sends, moves = _no_answer_sends(portal), _moves(portal)
+    assert len(sends) == 2  # No Answer 1 and No Answer 2, the same message
+    assert [to for to, _ in moves] == ["UC_NOANS2", "UC_NURTURE"]
+    assert abs(moves[0][1] - sends[0][1] - timedelta(hours=24)) < TOL
+    assert abs(sends[1][1] - moves[0][1]) < TOL  # entering No Answer 2 sends right away
+    assert abs(moves[1][1] - moves[0][1] - timedelta(days=7)) < TOL
+    assert {"SA-NoAnswer", "SA-Nurture"} <= portal.tags
+    assert [k for k in portal.keys() if k.startswith("r13:")] == ["r13:nurture_1", "r13:nurture_2", "r13:nurture_3"]
+    assert _stops(portal, "nobooking") == ["stage:nurture"]  # sequence A ran alongside, then stopped
+
+
+async def test_rep_moving_the_lead_stops_the_ladder() -> None:
+    portal = Portal()
+    portal.on_step["first_contact_task"] = portal.then_wake(status_id="UC_NOANS1", lead_stage="no_answer")
+    meeting = _meeting_in(3)
+
+    def callback_booked(p: Portal):
+        # The customer called back: the rep books the meeting well before the 24 hours are up.
+        p.status_id = "UC_GXBGJR"
+        p.book(meeting)
+        return p.wake()
+
+    portal.on_step["no_answer:tag"] = callback_booked
+    await _run(portal, LeadJourneyWorkflow, ["lead-na2"])
+    assert _moves(portal) == []
+    assert len(_no_answer_sends(portal)) == 1
+    assert f"meeting_confirmed:{meeting.isoformat()}" in portal.keys()
+
+
+async def test_no_automatic_move_after_a_whatsapp_reply() -> None:
+    portal = Portal()
+    portal.on_step["first_contact_task"] = portal.then_wake(status_id="UC_NOANS1", lead_stage="no_answer")
+
+    async def replied(p: Portal):
+        await p.client.get_workflow_handle(p.main_id).signal("customer_replied")
+        p.replied = True
+
+    portal.on_step["no_answer:tag"] = replied
+    await _run(portal, LeadJourneyWorkflow, ["lead-na3"])
+    assert _moves(portal) == []
+
+
+async def test_no_answer_3_set_by_the_rep_goes_to_nurture_after_7_days() -> None:
+    portal = Portal()
+    portal.on_step["first_contact_task"] = portal.then_wake(status_id="UC_NOANS3", lead_stage="no_answer")
+    assert await _run(portal, LeadJourneyWorkflow, ["lead-na4"]) == "nurture"
+    sends, moves = _no_answer_sends(portal), _moves(portal)
+    assert len(sends) == 1 and [to for to, _ in moves] == ["UC_NURTURE"]
+    assert abs(moves[0][1] - sends[0][1] - timedelta(days=7)) < TOL

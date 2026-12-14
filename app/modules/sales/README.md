@@ -161,6 +161,60 @@ UTILITY templates; the track-2 chasers are MARKETING.
 
 **Bitrix setup for the matrix:** `POST /admin/crm/setup/ensure?dry_run=true` checks for the lead status *Meeting Done*, the field `UF_CRM_SA_TAGS` and the checkbox `UF_CRM_SA_REPLIED` on leads and deals. Run it with `?dry_run=false` to create them, which needs an admin webhook.
 
+### No-answer ladder (2026-12-14)
+
+The rep calls and the customer does not pick up: the rep moves the lead to **No Answer 1** (or an AI
+client calls `crm_mark_no_answer`). The lead journey (`domain/no_answer.py`, patch `crm-no-answer-v1`)
+then runs:
+
+| Status | On entry | If nothing changes |
+|---|---|---|
+| No Answer 1 (`UC_NOANS1`) | tag `SA-NoAnswer`, WhatsApp `sa_no_answer` | after 24 h the journey moves it to No Answer 2 |
+| No Answer 2 (`UC_NOANS2`) | WhatsApp `sa_no_answer` | after 7 days the journey moves it to «متردد / Nurturing» |
+| No Answer 3 (`UC_NOANS3`, rep only) | WhatsApp `sa_no_answer` | after 7 days → «متردد / Nurturing» |
+| «متردد / Nurturing» (`UC_NURTURE`, key `nurture`) | journey ends: tag `SA-Nurture` (→ ActiveCampaign for the ad retargeting audience, SendPulse nurture list) and the 3 nurture emails | — |
+
+The WhatsApp is the sales team's wording: «*فريق اكاديمية المبيعات* مرحبا {name} ، حاولنا نتواصل معك بمكالمة
+بس ما قدرنا نوصلك …» (UTILITY template, submit it with `POST /admin/crm/whatsapp/templates/submit`;
+until Meta approves it the message is skipped).
+
+An automatic move happens only while the lead still sits in the status the journey saw, the "customer
+replied" box is not ticked, no future meeting is set and no WhatsApp reply came in. Each move leaves a
+Bitrix comment. Sequence A (no booking) keeps running through the No Answer statuses; the one-WhatsApp-a-day
+rule pushes its rows after a no-answer message.
+
+Setup: `POST /admin/crm/setup/ensure?dry_run=false` creates the four statuses and pins their keys
+(`no_answer`, `nurture`). Settings: `CRM_NO_ANSWER_ENABLED` (kill switch, default on),
+`CRM_LEAD_NO_ANSWER_STATUS_IDS`, `CRM_LEAD_NURTURE_STATUS_ID`, `CRM_NO_ANSWER_ADVANCE_HOURS` (24),
+`CRM_NO_ANSWER_NURTURE_DAYS` (7).
+
+### CRM edits and deletes reach the backend
+
+Every CRM event for a known lead (outbound webhook or the 5-minute reconciler) first copies the record
+onto `crm.leads` (`application/lead_sync.py`): name, email, phone, company, rep and stage. An empty CRM
+value never wipes ours. A changed email, name or company goes to marketing as `sales.contact_snapshot`.
+Messages always read the live CRM record, so a new phone number is used from the next WhatsApp on.
+A deleted lead gets `status = deleted` (migration `20270218_crm_lead_deleted.sql`): an open journey
+wakes and stops, sequences and nurture stop at their next gate, and nothing restarts it.
+
+Deleted leads leave every list and count: the lead list, facets, segments, pipeline board and
+`/stats/*` (pass `status=deleted` to list them). A delete never shows up in the reconciler's change
+poll, and a webhook can be lost, so every `CRM_LEAD_SWEEP_MINUTES` (default 60, 0 = off) the reconciler
+re-reads each open lead from the CRM (`sweep_leads`). "Not found" marks the lead deleted. Any other
+error leaves it alone. `POST /admin/crm/leads/sync` (MCP `leads_sync_from_crm`) runs the same sweep on
+demand and lists the leads it found deleted.
+
+### Moving records and steering journeys (API and MCP)
+
+| REST | MCP tool | Does |
+|---|---|---|
+| `POST /admin/crm/bitrix/{lead|deal}/{id}/move` `{status_id}` | `crm_move` | Move a Sales Academy lead/deal; the journey reacts at once |
+| `POST /admin/crm/bitrix/lead/{id}/no-answer` | `crm_mark_no_answer` | Lead → No Answer 1 (starts the ladder) |
+| `GET /admin/crm/leads/{id}/journey` | `leads_journey` | Every automation of the lead with its live Temporal state |
+| `POST /admin/crm/leads/{id}/journey/stop` | `leads_journey_stop` (dry run → confirm) | Cancel running automations; the CRM record is untouched |
+| `POST /admin/crm/leads/{id}/wake` | `leads_wake` | Re-read the CRM now (refused for deleted leads) |
+| `POST /admin/crm/leads/sync` | `leads_sync_from_crm` | Re-read every open lead from the CRM now (deletes + edits) |
+
 ### Bitrix simulator (`CRM_BITRIX_MODE=simulate`)
 
 While the portal's REST API answers `FEATURE_NOT_AVAILABLE_ON_CURRENT_PLAN`,

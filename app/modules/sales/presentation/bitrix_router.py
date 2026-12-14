@@ -128,4 +128,38 @@ async def add_task(entity: Entity, entity_id: str, body: TaskIn, _: AdminUser = 
                                     deadline_hours=body.deadline_hours, assignee_id=body.assignee_id))
 
 
+
+class MoveIn(BaseModel):
+    status_id: str = Field(min_length=1, max_length=50, description="Lead status / deal stage id (see /stages)")
+
+
+async def _wake(session: AsyncSession, settings: Settings, entity: str, entity_id: str) -> str | None:
+    from app.modules.sales.application.journey_control import wake_after_move
+    from app.modules.sales.infrastructure.temporal import LazyCrmStarter
+
+    try:
+        return await wake_after_move(CrmRepository(session), LazyCrmStarter(settings), entity, entity_id)
+    except Exception:  # noqa: BLE001 - the CRM's outbound webhook and the reconciler wake it anyway
+        return None
+
+
+@router.post("/{entity}/{entity_id}/move")
+async def move(entity: Entity, entity_id: str, body: MoveIn, _: AdminUser = Depends(_write),
+               session: AsyncSession = Depends(get_crm_session), settings: Settings = Depends(get_settings)) -> dict:
+    """Move a Sales Academy lead to a status or a deal to a stage; its journey reacts right away."""
+    result = await _call(sales_academy_crm(session, settings).move(entity, entity_id, body.status_id))
+    if result["changed"]:
+        result["woke"] = await _wake(session, settings, entity, entity_id)
+    return result
+
+
+@router.post("/lead/{entity_id}/no-answer")
+async def no_answer(entity_id: str, _: AdminUser = Depends(_write),
+                    session: AsyncSession = Depends(get_crm_session), settings: Settings = Depends(get_settings)) -> dict:
+    """The call was not answered: lead -> No Answer 1. The journey sends the WhatsApp and runs the ladder."""
+    result = await _call(sales_academy_crm(session, settings).mark_no_answer(entity_id))
+    if result["changed"]:
+        result["woke"] = await _wake(session, settings, "lead", entity_id)
+    return result
+
 __all__ = ["router", "sales_academy_crm"]

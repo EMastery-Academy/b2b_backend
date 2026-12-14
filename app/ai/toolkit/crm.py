@@ -1,6 +1,10 @@
 """CRM records (`/admin/crm/bitrix/*`): Sales Academy leads, deals and contacts in Bitrix24, the rep behind
 them, pipelines and stages, and write-backs (a note on the timeline, a task for the rep).
 
+Moves: `crm_move` puts a lead in a status or a deal in a stage (the journey reacts at once, like after a
+rep's move); `crm_mark_no_answer` starts the no-answer ladder (No Answer 1 -> WhatsApp -> 24 h -> No Answer 2
+-> 7 days -> «متردد / Nurturing»).
+
 The CRM is shared with other live campaigns: only Sales Academy records are served (`SalesAcademyCrm`),
 anything else answers `forbidden`. Reads need `crm:read` (or `crm:write`), write-backs `crm:write`.
 """
@@ -146,4 +150,50 @@ async def add_task(ctx: ToolContext, data: TaskIn) -> dict[str, Any]:
             deadline_hours=data.deadline_hours, assignee_id=data.assignee_id))
     ctx.record("crm.task_added", f"crm_{data.entity}", data.id, None,
                {"task_id": result.get("task_id"), "title": data.title, "assignee_id": result.get("assignee_id")})
+    return result
+
+
+class MoveIn(RecordIn):
+    status_id: str = Field(min_length=1, max_length=50,
+                           description="Target lead status / deal stage id: read crm_stages (kind, pipeline) first")
+
+
+async def _wake(entity: str, entity_id: str) -> str | None:
+    from app.core.config import get_settings
+    from app.modules.sales.application.journey_control import wake_after_move
+    from app.modules.sales.infrastructure.repositories import CrmRepository
+    from app.modules.sales.infrastructure.temporal import LazyCrmStarter
+
+    try:
+        async with crm_db() as session:
+            return await wake_after_move(CrmRepository(session), LazyCrmStarter(get_settings()), entity, entity_id)
+    except Exception:  # noqa: BLE001 - the CRM's outbound webhook and the reconciler wake it anyway
+        return None
+
+
+@tool("crm.move", title="Move a lead or deal to a stage", scopes=CRM_RECORDS_WRITE, risk=Risk.WRITE)
+async def move(ctx: ToolContext, data: MoveIn) -> dict[str, Any]:
+    """Move a Sales Academy lead to a lead status, or a deal to a stage of its pipeline, in the CRM. The lead
+    or deal journey reacts right away, exactly as when a rep moves it (e.g. a deal to the quote stage sends the
+    proposal; a lead to No Answer 1 sends the «حاولنا نتواصل معك» WhatsApp; a lead to «متردد / Nurturing» starts
+    the nurture emails). Read `crm_stages` for valid ids. Tell the user what the move will trigger first."""
+    async with crm_db() as session:
+        result = await run(sales_academy_crm(session).move(data.entity, data.id, data.status_id))
+    if result["changed"]:
+        result["woke"] = await _wake(data.entity, data.id)
+        ctx.record("crm.moved", f"crm_{data.entity}", data.id, {"status": result["from"]}, {"status": result["to"]})
+    return result
+
+
+@tool("crm.mark_no_answer", title="Customer did not answer the call", scopes=CRM_RECORDS_WRITE, risk=Risk.WRITE)
+async def mark_no_answer(ctx: ToolContext, data: LeadIdIn) -> dict[str, Any]:
+    """The rep called and the customer did not pick up: move the Sales Academy lead to No Answer 1. The journey
+    then sends the WhatsApp «حاولنا نتواصل معك…», moves the lead to No Answer 2 after 24 hours without an
+    answer (same WhatsApp), and to «متردد / Nurturing» 7 days later (nurture emails + SA-Nurture retargeting
+    audience). Does nothing when the lead is already in a No Answer status."""
+    async with crm_db() as session:
+        result = await run(sales_academy_crm(session).mark_no_answer(data.lead_id))
+    if result["changed"]:
+        result["woke"] = await _wake("lead", data.lead_id)
+        ctx.record("crm.moved", "crm_lead", data.lead_id, {"status": result["from"]}, {"status": result["to"]})
     return result

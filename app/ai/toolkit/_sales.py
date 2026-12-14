@@ -36,19 +36,23 @@ async def crm_db() -> AsyncIterator[Any]:
         yield session
 
 
-def sales_academy_crm(session: Any) -> Any:
-    """`SalesAcademyCrm` over the configured CRM provider (raises `unavailable` when none is set up)."""
+def sales_academy_crm_provider() -> Any:
+    """The configured CRM provider (raises `unavailable` when none is set up)."""
     from app.modules.integrations.domain.errors import CrmNotConfigured
     from app.modules.integrations.infrastructure.registry import get_crm_provider
+
+    try:
+        return get_crm_provider(get_settings())
+    except (CrmNotConfigured, IntegrationUnavailableError) as exc:
+        raise ToolError("unavailable", f"The CRM is not configured: {exc}") from exc
+
+
+def sales_academy_crm(session: Any) -> Any:
+    """`SalesAcademyCrm` over the configured CRM provider (raises `unavailable` when none is set up)."""
     from app.modules.sales.application.admin_crm import SalesAcademyCrm
     from app.modules.sales.infrastructure.repositories import CrmRepository
 
-    settings = get_settings()
-    try:
-        crm = get_crm_provider(settings)
-    except (CrmNotConfigured, IntegrationUnavailableError) as exc:
-        raise ToolError("unavailable", f"The CRM is not configured: {exc}") from exc
-    return SalesAcademyCrm(CrmRepository(session), crm, settings)
+    return SalesAcademyCrm(CrmRepository(session), sales_academy_crm_provider(), get_settings())
 
 
 async def run(awaitable: Any) -> Any:

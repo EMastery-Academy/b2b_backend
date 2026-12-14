@@ -15,6 +15,13 @@ class FakeRepo:
         self.by_bitrix = by_bitrix or {}
         self.recent = recent
         self.adopted = []
+        self.updates = []
+
+    async def update_lead(self, lead_id, **values):
+        self.updates.append((lead_id, values))
+
+    async def stage_map(self, entity):
+        return {"UC_NOANS1": "no_answer"}
 
     async def get_lead_by_bitrix(self, bitrix_id):
         return self.by_bitrix.get(bitrix_id)
@@ -46,9 +53,14 @@ class FakeCrm:
 class FakeStarter:
     def __init__(self):
         self.signalled = []
+        self.woken = []
 
     async def signal_lead_journey(self, lead_id):
         self.signalled.append(lead_id)
+
+    async def wake_lead_journey(self, lead_id):
+        self.woken.append(lead_id)
+        return True
 
 
 SETTINGS = SimpleNamespace(crm_deal_category_id=None, crm_adopt_bitrix_leads=True)
@@ -62,9 +74,56 @@ FALLBACK = {
 
 async def test_known_lead_is_signalled() -> None:
     starter = FakeStarter()
-    router = CrmRouter(FakeRepo(by_bitrix={5: {"lead_id": "L5"}}), bitrix(FakeCrm(None)), starter, SETTINGS)
+    record = {"STATUS_ID": "NEW", "NAME": "Sara", "EMAIL": [{"VALUE": "sara@elite.sa"}]}
+    row = {"lead_id": "L5", "full_name": "Sara", "email": "sara@elite.sa", "stage": "new", "status": "running"}
+    router = CrmRouter(FakeRepo(by_bitrix={5: row}), bitrix(FakeCrm(record)), starter, SETTINGS)
     assert await router.route("lead", 5, "ONCRMLEADUPDATE") == "signalled"
     assert starter.signalled == ["L5"]
+
+
+async def test_rep_edits_are_copied_onto_the_lead_row(monkeypatch) -> None:
+    published = []
+
+    async def publish_now(event):
+        published.append(event)
+        return 1
+
+    monkeypatch.setattr("app.platform.events.publish_now", publish_now)
+    record = {"STATUS_ID": "UC_NOANS1", "NAME": "Sara", "LAST_NAME": "Ali", "COMPANY_TITLE": "Elite Co",
+              "EMAIL": [{"VALUE": "new@elite.sa"}], "PHONE": [{"VALUE": "+966511111111"}], "ASSIGNED_BY_ID": "16"}
+    row = {"lead_id": "L5", "full_name": "Sara", "email": "old@elite.sa", "phone": "+966500000001",
+           "company": "Elite", "stage": "new", "status": "running", "assigned_user_id": 14}
+    repo, starter = FakeRepo(by_bitrix={5: row}), FakeStarter()
+    assert await CrmRouter(repo, bitrix(FakeCrm(record)), starter, SETTINGS).route("lead", 5, "ONCRMLEADUPDATE") == "signalled"
+    assert repo.updates == [("L5", {"full_name": "Sara Ali", "email": "new@elite.sa", "phone": "+966511111111",
+                                    "company": "Elite Co", "stage": "no_answer", "assigned_user_id": 16})]
+    assert published and published[0].name == "sales.contact_snapshot"
+    assert published[0].payload["email"] == "new@elite.sa"
+    assert starter.signalled == ["L5"]
+
+
+async def test_empty_crm_values_never_wipe_the_row() -> None:
+    record = {"STATUS_ID": "NEW", "EMAIL": [], "PHONE": []}
+    row = {"lead_id": "L5", "full_name": "Sara", "email": "sara@elite.sa", "phone": "+966500000001",
+           "company": "Elite", "stage": "new", "status": "running"}
+    repo = FakeRepo(by_bitrix={5: row})
+    await CrmRouter(repo, bitrix(FakeCrm(record)), FakeStarter(), SETTINGS).route("lead", 5, "ONCRMLEADUPDATE")
+    assert all("email" not in values and "phone" not in values for _, values in repo.updates)
+
+
+async def test_deleted_lead_is_marked_and_never_restarted() -> None:
+    row = {"lead_id": "L5", "stage": "new", "status": "running"}
+    repo, starter = FakeRepo(by_bitrix={5: row}), FakeStarter()
+    assert await CrmRouter(repo, bitrix(FakeCrm(None)), starter, SETTINGS).route("lead", 5, "ONCRMLEADDELETE") == "signalled"
+    assert repo.updates == [("L5", {"status": "deleted", "stage": "junk"})]
+    assert starter.signalled == [] and starter.woken == ["L5"]
+
+
+async def test_events_for_an_already_deleted_lead_are_ignored() -> None:
+    row = {"lead_id": "L5", "stage": "junk", "status": "deleted"}
+    repo, starter = FakeRepo(by_bitrix={5: row}), FakeStarter()
+    assert await CrmRouter(repo, bitrix(FakeCrm(None)), starter, SETTINGS).route("lead", 5, "ONCRMLEADUPDATE") == "ignored"
+    assert repo.updates == [] and starter.signalled == [] and starter.woken == []
 
 
 async def test_fallback_lead_is_adopted() -> None:

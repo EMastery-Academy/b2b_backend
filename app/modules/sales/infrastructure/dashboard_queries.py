@@ -34,6 +34,9 @@ LEAD_LIST_COLUMNS = (
 )
 
 
+NOT_DELETED = "{t}.status <> N'deleted'"
+
+
 def _like(value: str) -> str:
     """A LIKE pattern matching ``value`` literally anywhere (escapes the LIKE wildcards)."""
     escaped = value.replace("[", "[[]").replace("%", "[%]").replace("_", "[_]")
@@ -85,6 +88,8 @@ class SalesDashboardQueries(_Base):
         if status:
             clauses.append("l.status = :status")
             params["status"] = status
+        else:
+            clauses.append(NOT_DELETED.format(t="l"))  # a lead deleted in Bitrix is gone from lists and counts
         if utm_source:
             clauses.append("l.utm_source = :utm_source")
             params["utm_source"] = utm_source
@@ -137,7 +142,7 @@ class SalesDashboardQueries(_Base):
             FROM crm.leads l
             JOIN crm.lead_tags t
               ON t.lead_id = l.lead_id OR (l.bitrix_deal_id IS NOT NULL AND t.bitrix_deal_id = l.bitrix_deal_id)
-            WHERE t.tag LIKE N'SA-%'
+            WHERE t.tag LIKE N'SA-%' AND l.status <> N'deleted'
             """
         )
         out: dict[str, set[str]] = {}
@@ -148,7 +153,8 @@ class SalesDashboardQueries(_Base):
     async def leads_by_stage(self) -> list[dict[str, Any]]:
         """Counts per journey stage for the pipeline board's column headers."""
         return await self._rows(
-            "SELECT ISNULL(stage, N'(none)') AS stage, COUNT(*) AS n FROM crm.leads GROUP BY stage"
+            "SELECT ISNULL(stage, N'(none)') AS stage, COUNT(*) AS n FROM crm.leads"
+            " WHERE status <> N'deleted' GROUP BY stage"
         )
 
     # ------------------------------------------------------------------ stats
@@ -156,7 +162,8 @@ class SalesDashboardQueries(_Base):
     async def lead_count(self, rng: DayRange) -> int:
         return int(
             await self._scalar(
-                "SELECT COUNT(*) FROM crm.leads WHERE created_at >= :start AND created_at < :end",
+                "SELECT COUNT(*) FROM crm.leads WHERE created_at >= :start AND created_at < :end"
+                " AND status <> N'deleted'",
                 {"start": rng.start_utc, "end": rng.end_utc},
             )
         )
@@ -169,6 +176,9 @@ class SalesDashboardQueries(_Base):
             f"""
             SELECT tag, COUNT(DISTINCT subject_key) AS n FROM crm.lead_tags
             WHERE created_at >= :start AND created_at < :end AND tag IN ({", ".join(":" + k for k in names)})
+              AND NOT EXISTS (SELECT 1 FROM crm.leads d WHERE d.status = N'deleted'
+                              AND (d.lead_id = crm.lead_tags.lead_id
+                                   OR (d.bitrix_deal_id IS NOT NULL AND d.bitrix_deal_id = crm.lead_tags.bitrix_deal_id)))
             GROUP BY tag
             """,
             {"start": rng.start_utc, "end": rng.end_utc, **names},
@@ -180,7 +190,7 @@ class SalesDashboardQueries(_Base):
         return await self._rows(
             f"""
             SELECT {KSA_DAY.format(col="created_at")} AS day, {expr} AS [key], COUNT(*) AS n
-            FROM crm.leads WHERE created_at >= :start AND created_at < :end
+            FROM crm.leads WHERE created_at >= :start AND created_at < :end AND status <> N'deleted'
             GROUP BY {KSA_DAY.format(col="created_at")}, {expr}
             """,
             {"start": rng.start_utc, "end": rng.end_utc},
@@ -193,7 +203,7 @@ class SalesDashboardQueries(_Base):
         return await self._rows(
             f"""
             SELECT TOP (:top) {expr} AS [key], COUNT(*) AS n FROM crm.leads
-            WHERE created_at >= :start AND created_at < :end
+            WHERE created_at >= :start AND created_at < :end AND status <> N'deleted'
             GROUP BY {expr} ORDER BY COUNT(*) DESC
             """,
             {"start": rng.start_utc, "end": rng.end_utc, "top": top},

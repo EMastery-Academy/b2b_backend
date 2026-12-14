@@ -48,6 +48,7 @@ class Tag(StrEnum):
     ATTENDED_QUIET = "SA-Attended-Quiet"
     QUOTE_QUIET = "SA-Quote-Quiet"
     UNSUBSCRIBED = "SA-Unsubscribed"
+    NO_ANSWER = "SA-NoAnswer"  # the rep marked an unanswered call (domain/no_answer.py)
 
 
 @dataclass(frozen=True)

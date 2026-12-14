@@ -1,5 +1,5 @@
 """Leads (`/admin/crm/leads*`): search with every lead-list filter, facets, one lead with its journey
-timeline and tags, segment counts, manual tags and waking a journey.
+timeline and tags, segment counts, manual tags, and journey control (live state, wake, stop).
 
 Reads need `sales:read` (or `sales:write`), writes `sales:write`, like the REST routes; each tool calls
 the same route function or application service. Adding a manual tag starts the marketing flows that
@@ -16,7 +16,14 @@ from pydantic import Field
 
 from app.ai.mcp.prompts import PROMPTS
 from app.ai.mcp.resources import EXTRA
-from app.ai.toolkit._sales import LEADS_READ, LEADS_WRITE, crm_db, dump, run
+from app.ai.toolkit._sales import (
+    LEADS_READ,
+    LEADS_WRITE,
+    crm_db,
+    dump,
+    run,
+    sales_academy_crm_provider,
+)
 from app.ai.toolkit.base import Input, Risk, ToolContext, tool
 from app.core.config import get_settings
 from app.core.mcp import Prompt, PromptArgument, Resource
@@ -156,6 +163,12 @@ class TagIn(Input):
     tag: str = Field(min_length=3, max_length=91, description="`area:value`, e.g. campaign:ramadan")
 
 
+class JourneyStopIn(LeadIn):
+    workflow_ids: list[str] | None = Field(default=None, description="Default: every running automation of the lead")
+    dry_run: bool = True
+    confirm_token: str | None = None
+
+
 class TagRemoveIn(TagIn):
     dry_run: bool = True
     confirm_token: str | None = None
@@ -168,7 +181,9 @@ class TagRemoveIn(TagIn):
 async def search(ctx: ToolContext, data: SearchIn) -> dict[str, Any]:
     """Sales Academy leads, newest first, with every filter of the dashboard's lead list (funnel position,
     S01–S17 segment, booking-answer tag, SA-* or manual tag, stage, status, source, UTM, country, rep,
-    KSA day range). Returns a page with `total`."""
+    KSA day range). Returns a page with `total`, read live from the database. Leads deleted in Bitrix are
+    left out (status=deleted lists them); after the user deletes or edits records in Bitrix, call
+    `leads_sync_from_crm` first, then search again, never reuse an earlier count."""
     from app.modules.sales.presentation.admin_router import list_leads
 
     async with crm_db() as session:
@@ -276,6 +291,62 @@ async def wake(ctx: ToolContext, data: LeadIn) -> dict[str, Any]:
     async with crm_db() as session:
         result = await run(wake_lead(lead_id=data.lead_id, _=ctx.user, session=session, settings=get_settings()))
     ctx.record("lead.journey_woken", "lead", data.lead_id, None, result)
+    return result
+
+
+@tool("leads.sync_from_crm", title="Re-read all leads from the CRM now", scopes=LEADS_WRITE, risk=Risk.WRITE)
+async def sync_from_crm(ctx: ToolContext, data: NoIn) -> dict[str, Any]:
+    """Re-read every open Sales Academy lead from Bitrix now and copy what changed there: a lead deleted in
+    Bitrix leaves every list and count (status `deleted`) and its automations stop; an edited name, email,
+    phone, company, status or rep is copied. The backend also does this on its own every hour and on every
+    Bitrix webhook. Call it before counting leads when the user says they just deleted or edited records in
+    Bitrix. Returns how many were checked, deleted and updated, with the deleted leads listed."""
+    from app.modules.sales.application.services import sweep_leads
+    from app.modules.sales.infrastructure.repositories import CrmRepository
+    from app.modules.sales.infrastructure.temporal import LazyCrmStarter
+
+    async with crm_db() as session:
+        result = await run(sweep_leads(CrmRepository(session), sales_academy_crm_provider(), LazyCrmStarter(get_settings())))
+    if result["deleted"] or result["updated"]:
+        ctx.record("lead.crm_synced", "lead", "all", None,
+                   {k: result[k] for k in ("checked", "deleted", "updated", "errors")})
+    return result
+
+
+def _journeys():  # noqa: ANN202
+    from app.modules.sales.application.journey_control import JourneyControl
+    from app.modules.sales.infrastructure.repositories import CrmRepository
+    from app.modules.sales.infrastructure.temporal import LazyCrmStarter
+
+    return lambda session: JourneyControl(CrmRepository(session), LazyCrmStarter(get_settings()))
+
+
+@tool("leads.journey", title="A lead's automations, live", scopes=LEADS_READ)
+async def journey(ctx: ToolContext, data: LeadIn) -> dict[str, Any]:
+    """Every automation of a lead (lead journey, hesitant-customer sequences, nurture series, deal journey) with
+    its live status and state: current CRM status and stage, the step it waits for and when, the no-answer
+    ladder position, what was sent. Use it to explain what will happen next to a lead."""
+    async with crm_db() as session:
+        return await run(_journeys()(session).state(data.lead_id))
+
+
+@tool("leads.journey_stop", title="Stop a lead's automations", scopes=LEADS_WRITE, risk=Risk.DESTRUCTIVE)
+async def journey_stop(ctx: ToolContext, data: JourneyStopIn) -> dict[str, Any]:
+    """Stop a lead's running automations (all, or the given workflow ids): no more emails, WhatsApp, tasks or
+    automatic moves. The CRM record is not changed. Two steps: dry_run=true lists what would stop and returns a
+    confirm_token; call again with dry_run=false and the token. `leads_wake` (or a rep's next CRM change)
+    starts the lead journey again; steps already done are never repeated."""
+    async with crm_db() as session:
+        control = _journeys()(session)
+        running = await run(control.running(data.lead_id))
+        targets = running if data.workflow_ids is None else [wid for wid in data.workflow_ids if wid in running]
+        target = f"journey-stop:{data.lead_id}:{','.join(sorted(targets))}"
+        if data.dry_run:
+            return {"dry_run": True, "lead_id": str(data.lead_id), "would_stop": targets, "running": running,
+                    "confirm_token": ctx.confirm_token(target)}
+        ctx.check_confirm(data.confirm_token, target)
+        result = await run(control.stop(data.lead_id, targets))
+    ctx.record("lead.journey_stopped", "lead", data.lead_id, {"running": running}, result)
     return result
 
 

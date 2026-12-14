@@ -24,6 +24,7 @@ from app.modules.integrations.domain.conventions import BACKEND_TAG, ORIGINATOR_
 logger = logging.getLogger("app.crm.bitrix_sim")
 
 SIM_ID_START = 9_000_000
+DELETED_MARK = "__deleted__"  # tombstone of a deleted record (reads answer "Not found")
 PORTAL_TZ = timezone(timedelta(hours=3))
 
 # Lead statuses and Closing-pipeline stages of crm.emasteryacademy.com (README §6), plus
@@ -31,6 +32,9 @@ PORTAL_TZ = timezone(timedelta(hours=3))
 LEAD_STATUSES: tuple[tuple[str, str, int, str | None], ...] = (
     ("NEW", "New Lead", 10, None),
     ("UC_4Z3HL4", "Call attempts / محاولات الاتصال", 20, None),
+    ("UC_NOANS1", "No Answer 1 / لم يرد 1", 21, None),
+    ("UC_NOANS2", "No Answer 2 / لم يرد 2", 22, None),
+    ("UC_NOANS3", "No Answer 3 / لم يرد 3", 23, None),
     ("IN_PROCESS", "Send a Welcome Message ✉️", 25, None),
     ("PROCESSED", "Call me Again", 30, None),
     ("UC_OBU0PZ", "Meeting Scheduling", 40, None),
@@ -39,6 +43,7 @@ LEAD_STATUSES: tuple[tuple[str, str, int, str | None], ...] = (
     ("UC_JJYS0W", "Meeting Missed", 56, None),
     ("UC_MEETDONE", "Meeting Done", 60, None),
     ("CONVERTED", "Good Lead", 100, "S"),
+    ("UC_NURTURE", "متردد / Nurturing", 108, "F"),
     ("UC_B9S95W", "Retarget", 110, "F"),
     ("2", "Not a Lead", 115, "F"),
     ("JUNK", "Junk Lead", 120, "F"),
@@ -91,6 +96,7 @@ def _multi(values: Any, kind: str) -> list[dict[str, Any]]:
 class SimStore(Protocol):
     async def get(self, entity: str, record_id: int) -> dict[str, Any] | None: ...
     async def put(self, entity: str, record_id: int, fields: dict[str, Any]) -> None: ...
+    async def delete(self, entity: str, record_id: int) -> bool: ...
     async def insert(self, entity: str, fields: dict[str, Any]) -> int: ...
     async def all(self, entity: str) -> list[dict[str, Any]]: ...
     async def log(self, method: str, params: Any, result: Any) -> None: ...
@@ -107,10 +113,16 @@ class MemorySimStore:
 
     async def get(self, entity: str, record_id: int) -> dict[str, Any] | None:
         found = self.records.get((entity, int(record_id)))
-        return copy.deepcopy(found) if found is not None else None
+        return copy.deepcopy(found) if found is not None and not found.get(DELETED_MARK) else None
 
     async def put(self, entity: str, record_id: int, fields: dict[str, Any]) -> None:
         self.records[(entity, int(record_id))] = copy.deepcopy(fields)
+
+    async def delete(self, entity: str, record_id: int) -> bool:
+        if await self.get(entity, record_id) is None:
+            return False
+        self.records[(entity, int(record_id))] = {DELETED_MARK: True}  # ids are never reused
+        return True
 
     async def insert(self, entity: str, fields: dict[str, Any]) -> int:
         ids = [rid for (ent, rid) in self.records if ent == entity]
@@ -119,7 +131,7 @@ class MemorySimStore:
         return new_id
 
     async def all(self, entity: str) -> list[dict[str, Any]]:
-        return [copy.deepcopy(v) for (ent, _), v in sorted(self.records.items()) if ent == entity]
+        return [copy.deepcopy(v) for (ent, _), v in sorted(self.records.items()) if ent == entity and not v.get(DELETED_MARK)]
 
     async def log(self, method: str, params: Any, result: Any) -> None:
         self.call_log.append({"method": method, "params": params, "result": result})
@@ -151,7 +163,8 @@ class SqlSimStore:
         rows = await self._run(
             "SELECT fields_json FROM crm.sim_records WHERE entity = :e AND id = :id", {"e": entity, "id": int(record_id)}
         )
-        return json.loads(rows[0]["fields_json"]) if rows else None
+        found = json.loads(rows[0]["fields_json"]) if rows else None
+        return None if found is None or found.get(DELETED_MARK) else found
 
     async def put(self, entity: str, record_id: int, fields: dict[str, Any]) -> None:
         await self._run(
@@ -164,6 +177,13 @@ class SqlSimStore:
             {"e": entity, "id": int(record_id), "f": json.dumps(fields, ensure_ascii=False)},
             commit=True,
         )
+
+    async def delete(self, entity: str, record_id: int) -> bool:
+        """Bitrix never reuses an id: keep a tombstone row (``insert`` numbers from MAX(id))."""
+        if await self.get(entity, record_id) is None:
+            return False
+        await self.put(entity, record_id, {DELETED_MARK: True})
+        return True
 
     async def insert(self, entity: str, fields: dict[str, Any]) -> int:
         rows = await self._run(
@@ -182,7 +202,8 @@ class SqlSimStore:
 
     async def all(self, entity: str) -> list[dict[str, Any]]:
         rows = await self._run("SELECT fields_json FROM crm.sim_records WHERE entity = :e ORDER BY id", {"e": entity})
-        return [json.loads(row["fields_json"]) for row in rows]
+        records = [json.loads(row["fields_json"]) for row in rows]
+        return [record for record in records if not record.get(DELETED_MARK)]
 
     async def log(self, method: str, params: Any, result: Any) -> None:
         try:

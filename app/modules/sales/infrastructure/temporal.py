@@ -158,6 +158,43 @@ class CrmWorkflowStarter:
     async def notify_deal_reply(self, bitrix_deal_id: int) -> bool:
         return await self._notify_reply(deal_workflow_id(bitrix_deal_id))
 
+    async def wake_lead_journey(self, lead_id: str) -> bool:
+        """Wake an open lead journey (it re-reads the CRM). Never starts one. False = not running."""
+        try:
+            await self._client.get_workflow_handle(lead_workflow_id(lead_id)).signal(SIGNAL)
+        except RPCError:
+            return False
+        return True
+
+    async def cancel_workflow(self, workflow_id: str) -> bool:
+        """Ask a journey, sequence or nurture series to stop (its ``cancel`` signal). False = not running."""
+        try:
+            await self._client.get_workflow_handle(workflow_id).signal("cancel")
+        except RPCError:
+            return False
+        return True
+
+    async def describe_workflow(self, workflow_id: str) -> dict | None:
+        """Temporal status of a workflow and, while it runs, its ``state`` query. None = unknown id."""
+        handle = self._client.get_workflow_handle(workflow_id)
+        try:
+            info = await handle.describe()
+        except RPCError:
+            return None
+        out: dict = {
+            "workflow_id": workflow_id,
+            "type": info.workflow_type,
+            "status": info.status.name.lower() if info.status else None,
+            "started_at": info.start_time.isoformat() if info.start_time else None,
+            "closed_at": info.close_time.isoformat() if info.close_time else None,
+        }
+        if info.status is not None and info.status.name == "RUNNING":
+            try:
+                out["state"] = await handle.query("state")
+            except Exception as exc:  # noqa: BLE001 - a query on a busy worker can time out
+                out["state_error"] = str(exc)[:200]
+        return out
+
     async def _notify_reply(self, workflow_id: str) -> bool:
         """Tell a running journey the customer answered on WhatsApp. Never starts one:
         a closed journey (won, lost, junk) just ignores the reply. False = not running."""
@@ -199,6 +236,15 @@ class LazyCrmStarter:
 
     async def notify_deal_reply(self, bitrix_deal_id: int) -> bool:
         return await (await get_crm_starter(self._settings)).notify_deal_reply(bitrix_deal_id)
+
+    async def wake_lead_journey(self, lead_id: str) -> bool:
+        return await (await get_crm_starter(self._settings)).wake_lead_journey(lead_id)
+
+    async def cancel_workflow(self, workflow_id: str) -> bool:
+        return await (await get_crm_starter(self._settings)).cancel_workflow(workflow_id)
+
+    async def describe_workflow(self, workflow_id: str) -> dict | None:
+        return await (await get_crm_starter(self._settings)).describe_workflow(workflow_id)
 
     async def start_webinar(self, campaign_id: str, campaign: dict) -> str:
         return await (await get_crm_starter(self._settings)).start_webinar(campaign_id, campaign)
