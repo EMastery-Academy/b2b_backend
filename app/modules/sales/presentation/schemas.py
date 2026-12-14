@@ -194,6 +194,7 @@ class CrmLeadOut(BaseModel):
     source: str
     status: str
     stage: str | None
+    bitrix_status_id: str | None = None  # exact CRM status (the board's column)
     company: str | None
     full_name: str | None
     email: str | None

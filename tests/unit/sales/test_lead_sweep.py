@@ -136,3 +136,51 @@ async def test_lists_and_counts_leave_deleted_leads_out_unless_asked() -> None:
     session.sql.clear()
     await queries.leads_by_stage()
     assert "status <> N'deleted'" in session.sql[0]
+
+
+async def test_board_column_filter_by_exact_crm_status() -> None:
+    session = Session()
+    queries = SalesDashboardQueries(session)
+    await queries.list_leads(limit=10, offset=0, bitrix_status="UC_NOANS2")
+    assert "l.bitrix_status_id = :bitrix_status" in session.sql[0]
+    session.sql.clear()
+    await queries.list_leads(limit=10, offset=0, bitrix_status="none")
+    assert "l.bitrix_status_id IS NULL" in session.sql[0]
+
+
+async def test_sweep_fills_the_exact_crm_status() -> None:
+    repo = Repo([_row("A", 1)])
+    await sweep_leads(repo, Crm({"1": _record(1, status="UC_G24FQL")}), Starter())
+    assert repo.rows["A"]["bitrix_status_id"] == "UC_G24FQL"
+
+
+async def test_stage_sync_forgets_stages_deleted_in_the_crm() -> None:
+    from app.modules.integrations.domain.models import Stage, StageGroup
+    from app.modules.sales.application.services import sync_stage_map
+
+    class StageRepo:
+        def __init__(self) -> None:
+            self.pruned: list = []
+            self.upserted: list = []
+
+        async def prune_stages(self, **kw):
+            self.pruned.append(kw)
+            return 0
+
+        async def upsert_stage(self, **kw):
+            self.upserted.append(kw["bitrix_stage_id"])
+
+    class StageCrm:
+        async def list_stages(self, kind, pipeline=None):
+            if kind is EntityKind.LEAD:
+                return [Stage(id="NEW", name="New", sort=10, group=StageGroup.OPEN),
+                        Stage(id="UC_G24FQL", name="No Answer 1", sort=30, group=StageGroup.OPEN)]
+            return [Stage(id="NEW", name="New", sort=10, group=StageGroup.OPEN)]
+
+        async def list_pipelines(self):
+            return []
+
+    repo = StageRepo()
+    await sync_stage_map(repo, StageCrm())
+    assert repo.pruned[0] == {"entity_type": "lead", "category_id": 0, "keep": ["NEW", "UC_G24FQL"]}
+    assert repo.pruned[1] == {"entity_type": "deal", "category_id": 0, "keep": ["NEW"]}

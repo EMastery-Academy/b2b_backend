@@ -315,6 +315,11 @@ class SalesAcademyCrm:
         before = record.status
         if before != target:
             await self._crm.update(record.ref, RecordChanges(status=target))
+            if entity == "lead":
+                # The board shows the new column at once; the journey's own sync follows.
+                row = await self._repo.get_lead_by_bitrix(int(entity_id))
+                if row is not None:
+                    await self._repo.update_lead(row["lead_id"], bitrix_status_id=target)
         return {"entity": entity, "id": str(entity_id), "from": before, "to": target, "to_name": match.name,
                 "changed": before != target}
 

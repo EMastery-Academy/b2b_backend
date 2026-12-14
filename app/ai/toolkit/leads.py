@@ -140,6 +140,8 @@ class SearchIn(Input):
     tag: str | None = Field(default=None, max_length=91, description="Has this tag (SA-* milestone or a manual tag)")
     stage: str | None = Field(default=None, max_length=40)
     status: str | None = Field(default=None, max_length=20, description="Journey status (running, pending_start, done …)")
+    bitrix_status: str | None = Field(default=None, max_length=50,
+                                      description="Exact CRM lead status id (read crm_stages), e.g. the No Answer 2 status")
     source: str | None = Field(default=None, max_length=40)
     utm_source: str | None = Field(default=None, max_length=200)
     country_code: str | None = Field(default=None, min_length=2, max_length=2)
@@ -189,7 +191,7 @@ async def search(ctx: ToolContext, data: SearchIn) -> dict[str, Any]:
     async with crm_db() as session:
         page = await run(list_leads(
             limit=data.limit, offset=data.offset, stage=data.stage, q=data.q, source=data.source,
-            lead_status=data.status, utm_source=data.utm_source, country_code=data.country_code,
+            lead_status=data.status, bitrix_status=data.bitrix_status, utm_source=data.utm_source, country_code=data.country_code,
             assigned_user_id=data.assigned_user_id, tag=data.tag, funnel=data.funnel, segment=data.segment,
             segment_tag=data.segment_tag, created_from=data.created_from, created_to=data.created_to,
             _=ctx.user, session=session))
