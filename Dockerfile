@@ -28,13 +28,15 @@ FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    XDG_CACHE_HOME=/tmp/.cache \
     PATH="/app/.venv/bin:$PATH" \
     VIRTUAL_ENV=/app/.venv \
     PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus-multiproc
 
 WORKDIR /app
 
-# Runtime libraries only: unixodbc + msodbcsql18 speak to SQL Server. curl/gnupg are
+# Runtime libraries only: unixodbc + msodbcsql18 speak to SQL Server; Pango + HarfBuzz let
+# WeasyPrint shape Arabic for the needs-analysis PDF (fonts are bundled in app/). curl/gnupg are
 # used once to register the Microsoft repo and are purged in the same layer.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -42,6 +44,9 @@ RUN apt-get update \
         curl \
         gnupg \
         unixodbc \
+        libpango-1.0-0 \
+        libpangoft2-1.0-0 \
+        libharfbuzz-subset0 \
     && curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
         | gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/debian/12/prod bookworm main" \

@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 
 import json
+from typing import Literal
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
@@ -336,17 +337,20 @@ def _client_ip(request: Request) -> str:
     return ip or (request.client.host if request.client else "")
 
 
-async def _needs_rate_limited(settings: Settings, page_hash: str, ip: str, *, submit: bool) -> bool:
-    """Autosave: 30/min, 600/h per IP and page; submit: 5/min, 20/h. Fails open without Redis."""
+async def _needs_rate_limited(settings: Settings, page_hash: str, ip: str, *, submit: bool = False,
+                              export: bool = False) -> bool:
+    """Autosave: 30/min, 600/h per IP and page; submit: 5/min, 20/h; export (PDF/Excel): 10/min,
+    60/h. Fails open without Redis."""
     from app.core.rate_limiting import RateLimitPolicy, RedisRateLimiter, create_redis_client
 
     try:
         limiter = RedisRateLimiter(create_redis_client(settings.redis_url))
-        policy = (
-            RateLimitPolicy(name=f"{NEEDS_POLICY_NAME}-submit", per_minute=5, per_hour=20)
-            if submit
-            else RateLimitPolicy(name=NEEDS_POLICY_NAME, per_minute=30, per_hour=600)
-        )
+        if export:
+            policy = RateLimitPolicy(name=f"{NEEDS_POLICY_NAME}-export", per_minute=10, per_hour=60)
+        elif submit:
+            policy = RateLimitPolicy(name=f"{NEEDS_POLICY_NAME}-submit", per_minute=5, per_hour=20)
+        else:
+            policy = RateLimitPolicy(name=NEEDS_POLICY_NAME, per_minute=30, per_hour=600)
         result = await limiter.check(policy=policy, identifiers=[f"{page_hash}:{ip or 'unknown'}"])
         return not result.allowed
     except Exception:  # noqa: BLE001
@@ -449,6 +453,36 @@ async def submit_needs(
     if result.pop("first", False):
         background.add_task(_notify_needs, page_hash, settings)
     return result
+
+
+@router.get("/pages/{page_hash}/needs/export", summary="The company downloads its needs-analysis answers")
+async def export_needs(
+    page_hash: str,
+    request: Request,
+    format: Literal["xlsx", "pdf"] = "pdf",  # noqa: A002 - the query parameter's name
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+):
+    """PDF (in the company's brand) or Excel of what was saved so far: whoever holds the link owns
+    these answers. Live pages only; 404 until something is saved."""
+    from fastapi.responses import Response
+
+    from app.modules.sales.application import needs_export
+    from app.modules.sales.application.needs_pages import NeedsError
+
+    if await _needs_rate_limited(settings, page_hash, _client_ip(request), export=True):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="rate_limited")
+    try:
+        report = await _needs_service(session, settings).export_report(page_hash, public=True)
+    except NeedsError as exc:
+        raise _needs_http(exc) from exc
+    body, media, name = await needs_export.render(report, format)
+    return Response(content=body, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="{name}"',
+        "Cache-Control": "private, no-store",
+        "X-Robots-Tag": "noindex, nofollow",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/brands/{brand_id}/logo", summary="A company's logo on its pages")
