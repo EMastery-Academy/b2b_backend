@@ -3,7 +3,8 @@ JSON document describes the client, instead of dynamic registration.
 
 Only documents on a host in `LABS_MCP_OAUTH_REDIRECT_HOSTS` are fetched (so the API never makes
 requests to arbitrary hosts), without following redirects, with a 5 s timeout and a 64 KB cap. The
-document must name itself as `client_id`, be a public client (`token_endpoint_auth_method: none`)
+document must name itself as `client_id`, be usable as a public client (`token_endpoint_auth_method: none`,
+or `none` in `token_endpoint_auth_methods_supported`)
 and only use allowed redirect URIs. Fetched documents are cached in `iam.oauth_clients` for 24 h.
 """
 
@@ -37,8 +38,12 @@ def check_document(policy: OAuthPolicy, url: str, document: Any) -> dict[str, An
         raise ClientMetadataError("Client metadata document is not a JSON object")
     if document.get("client_id") != url:
         raise ClientMetadataError("Client metadata document must name its own URL as client_id")
+    # We serve public clients only (PKCE, no client authentication at /token). A client whose preferred
+    # method is another one may still be used as public when it lists "none" as supported (ChatGPT's
+    # document prefers private_key_jwt and supports none).
     method = document.get("token_endpoint_auth_method") or "none"
-    if method != "none":
+    supported = document.get("token_endpoint_auth_methods_supported") or []
+    if method != "none" and not (isinstance(supported, list) and "none" in supported):
         raise ClientMetadataError("Only public clients (token_endpoint_auth_method: none) are supported")
     uris = document.get("redirect_uris")
     if not isinstance(uris, list) or not uris or not all(isinstance(uri, str) for uri in uris):
