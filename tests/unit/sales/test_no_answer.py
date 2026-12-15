@@ -267,3 +267,30 @@ def test_a_rung_accepts_alternative_statuses() -> None:
         assert rules.next_move(first) == ("UC_NOANS2", timedelta(hours=24))
         assert rules.snapshot(first)["status"] == first
     assert rules.level("UC_NOANS2") == 2 and rules.level("NEW") == 0
+
+
+async def test_wake_reuses_the_running_journey_id_whatever_the_case() -> None:
+    from app.modules.sales.application.journey_control import journey_lead_key
+
+    row = {"lead_id": "82CBCAD7-DE16", "status": "running", "bitrix_deal_id": None}
+
+    class Repo(JourneyRepo):
+        async def get_lead(self, lead_id):  # SQL Server compares UNIQUEIDENTIFIERs without case
+            return self.row if str(lead_id).lower() == self.row["lead_id"].lower() else None
+
+        async def executions_for_lead(self, lead_id, deal_id):
+            return [{"workflow_id": "crm-lead-82CBCAD7-DE16", "kind": "lead", "status": "waiting"}]
+
+    starter = Starter({})
+    assert await journey_lead_key(Repo(row), row) == "82CBCAD7-DE16"
+    # The URL may carry the lower-case spelling; the journey's own id is what gets signalled.
+    row_from_lower = {**row}
+    result = await JourneyControl(Repo(row_from_lower), starter).wake("82cbcad7-de16")
+    assert result == {"workflow_id": "crm-lead-82CBCAD7-DE16"} and starter.signalled == ["82CBCAD7-DE16"]
+    no_journey = {"lead_id": "AB-1", "status": "running", "bitrix_deal_id": None}
+
+    class Empty(JourneyRepo):
+        async def executions_for_lead(self, lead_id, deal_id):
+            return []
+
+    assert await journey_lead_key(Empty(no_journey), no_journey) == "AB-1"

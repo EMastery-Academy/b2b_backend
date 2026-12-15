@@ -19,6 +19,19 @@ from app.modules.sales.infrastructure.temporal import lead_workflow_id
 from app.modules.sales.workflows.nurture_workflow import nurture_workflow_id
 
 
+async def journey_lead_key(repo: Any, row: dict[str, Any]) -> str:
+    """The lead id exactly as its running journey spells it. Workflow ids are case-sensitive
+    (crm-lead-82CB… and crm-lead-82cb… are two journeys) while SQL Server compares them without
+    case: always reuse the recorded journey id, else the database's spelling of the lead id,
+    never an id typed into a URL (a second journey would re-send the messages keyed by time)."""
+    lead_id = str(row["lead_id"])
+    for item in await repo.executions_for_lead(lead_id, row.get("bitrix_deal_id")):
+        workflow_id = str(item.get("workflow_id") or "")
+        if item.get("kind") == "lead" and workflow_id.lower().startswith("crm-lead-"):
+            return workflow_id[len("crm-lead-"):]
+    return lead_id
+
+
 def _plain(row: dict[str, Any]) -> dict[str, Any]:
     return {key: (value.isoformat() if hasattr(value, "isoformat") else value) for key, value in row.items()}
 
@@ -37,7 +50,7 @@ class JourneyControl:
     async def _workflow_ids(self, row: dict[str, Any]) -> list[dict[str, Any]]:
         """Lead + deal journeys (``crm.workflow_executions``), the sequences they started (their
         ``start_sequence`` steps hold the sequence's workflow id) and the lead's nurture series."""
-        lead_id = str(row["lead_id"])
+        lead_id = await journey_lead_key(self._repo, row)
         executions = await self._repo.executions_for_lead(lead_id, row.get("bitrix_deal_id"))
         main = lead_workflow_id(lead_id)
         if main not in {item["workflow_id"] for item in executions}:
@@ -92,8 +105,9 @@ class JourneyControl:
         row = await self._lead(lead_id)
         if row.get("status") == "deleted":
             raise NotFoundError("The lead was deleted in the CRM: its journey is not restarted")
-        await self._starter.signal_lead_journey(str(row["lead_id"]))
-        return {"workflow_id": lead_workflow_id(str(row["lead_id"]))}
+        key = await journey_lead_key(self._repo, row)
+        await self._starter.signal_lead_journey(key)
+        return {"workflow_id": lead_workflow_id(key)}
 
 
 async def wake_after_move(repo: Any, starter: Any, entity: str, entity_id: str | int) -> str | None:
@@ -104,8 +118,9 @@ async def wake_after_move(repo: Any, starter: Any, entity: str, entity_id: str |
     row = await repo.get_lead_by_bitrix(int(entity_id))
     if row is None or row.get("status") == "deleted":
         return None
-    await starter.signal_lead_journey(str(row["lead_id"]))
-    return lead_workflow_id(str(row["lead_id"]))
+    key = await journey_lead_key(repo, row)
+    await starter.signal_lead_journey(key)
+    return lead_workflow_id(key)
 
 
-__all__ = ["JourneyControl", "wake_after_move"]
+__all__ = ["JourneyControl", "journey_lead_key", "wake_after_move"]

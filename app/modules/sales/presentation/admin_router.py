@@ -184,11 +184,15 @@ async def wake_lead(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
     if row["status"] == "deleted":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The lead was deleted in the CRM")
+    from app.modules.sales.application.journey_control import journey_lead_key
+
+    # Never str(lead_id) from the URL: its case can differ from the running journey's id.
+    key = await journey_lead_key(repo, row)
     starter = LazyCrmStarter(settings)
-    await starter.signal_lead_journey(str(lead_id))
+    await starter.signal_lead_journey(key)
     if row["status"] == "pending_start":
         await repo.update_lead(lead_id, status="running")
-    return {"workflow_id": lead_workflow_id(str(lead_id))}
+    return {"workflow_id": lead_workflow_id(key)}
 
 
 @router.get("/leads/{lead_id}/journey")
