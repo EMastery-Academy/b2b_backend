@@ -199,7 +199,13 @@ class NeedsPageService:
         if rep is not None:
             current = dict(config.get("rep") or {})
             current.update({k: (str(v).strip()[:200] or None) if v is not None else None
-                            for k, v in rep.items() if k in ("name", "title", "phone", "whatsapp", "email")})
+                            for k, v in rep.items() if k in ("name", "title", "phone", "whatsapp", "email", "label")})
+            if "photo_url" in rep:
+                photo = str(rep.get("photo_url") or "").strip()
+                if photo and not (photo.startswith("https://") or (photo.startswith("/") and not photo.startswith("//"))):
+                    raise NeedsError("invalid", issues=[{"path": "/rep/photo_url",
+                                                        "message": "رابط الصورة يبدأ بـ https:// أو / (مسار في الموقع)"}])
+                current["photo_url"] = photo[:500] or None
             config["rep"] = current
         name = (company or page["company"]).strip()[:200] or page["company"]
         if slug is not None and not clean_slug(slug):
@@ -295,6 +301,42 @@ class NeedsPageService:
     def _respondent(answers: dict[str, Any]) -> tuple[str | None, str | None]:
         return answers.get("name") or None, answers.get("email") or None
 
+    async def merge_draft(self, page_hash: str, *, patch: Any, cleared: Any, current_step: str | None,
+                          source_ip: str | None) -> dict[str, Any]:
+        """Several people fill one company's form: each browser sends only what it changed
+        (``patch``, ``cleared`` ids) and gets back everyone's answers. No patch and no step change
+        = a read (nothing is written)."""
+        page = await self._live_needs_page(page_hash)
+        doc = self.form_of(page)
+        patch = patch if isinstance(patch, dict) else {}
+        cleared = [key for key in cleared if isinstance(key, str)] if isinstance(cleared, list) else []
+        current: int | None = 0
+        for _ in range(4):
+            stored = await self._needs.get_response(page_hash)
+            # a sent form stays open: colleagues keep adding answers and can send again
+            base = int(stored["revision"]) if stored else 0
+            merged = dict((stored or {}).get("answers") or {})
+            merged.update(patch)
+            for key in cleared:
+                merged.pop(key, None)
+            cleaned, issues = needs_form.validate_answers(doc, merged, final=False)
+            step = current_step or (stored or {}).get("current_step")
+            if not patch and not cleared and step == (stored or {}).get("current_step"):
+                return {"status": "unchanged", "revision": base, "answers": cleaned, "current_step": step, "issues": [],
+                        "form_status": (stored or {}).get("status") or "draft"}
+            name, email = self._respondent(cleaned)
+            outcome, current = await self._needs.save_draft(
+                page_hash, answers=cleaned, current_step=step, progress=needs_form.progress_pct(doc, cleaned),
+                base_revision=base, respondent_name=name, respondent_email=email, source_ip=source_ip,
+            )
+            if outcome == "locked":
+                raise NeedsError("locked")
+            if outcome == "saved":
+                return {"status": "saved", "revision": current, "answers": cleaned, "current_step": step,
+                        "issues": [i.as_dict() for i in issues],
+                        "form_status": (stored or {}).get("status") or "draft"}
+        raise NeedsError("conflict", current_revision=current)
+
     async def save_draft(self, page_hash: str, *, answers: Any, current_step: str | None, base_revision: int,
                          source_ip: str | None) -> dict[str, Any]:
         page = await self._live_needs_page(page_hash)
@@ -319,16 +361,18 @@ class NeedsPageService:
         if issues:
             raise NeedsError("invalid", issues=[i.as_dict() for i in issues])
         name, email = self._respondent(cleaned)
-        first = await self._needs.submit(
+        outcome = await self._needs.submit(
             page_hash, answers=cleaned, current_step=current_step, progress=needs_form.progress_pct(doc, cleaned),
             respondent_name=name, respondent_email=email, source_ip=source_ip,
         )
-        return {"status": "submitted" if first else "already_submitted", "first": first}
+        return {"status": {"first": "submitted", "updated": "updated"}.get(outcome or "", "already_submitted"),
+                "first": outcome == "first", "updated": outcome == "updated"}
 
     # ------------------------------------------------------------------ after submit
 
-    async def notify(self, page_hash: str) -> dict[str, Any]:
-        """Once per submission: Bitrix note + task, emails, marketing signal. Best effort per channel."""
+    async def notify(self, page_hash: str, *, update: bool = False) -> dict[str, Any]:
+        """Once per submission: Bitrix note + task, emails, marketing signal. Best effort per channel.
+        ``update`` (sent again after more answers): a deal note and the team email only."""
         if not await self._needs.mark_notified(page_hash):
             return {"status": "skipped"}
         page = await self._repo.get_company_page(page_hash)
@@ -341,15 +385,20 @@ class NeedsPageService:
         done: dict[str, Any] = {"status": "sent", "crm": False, "emails": 0, "signal": False}
         deal_id = page.get("bitrix_deal_id")
         if deal_id and self._crm is not None:
-            done["crm"] = await self._crm_note(page, int(deal_id), summary)
-        done["emails"] = await self._emails(page, answers, doc)
-        done["signal"] = await self._signal(page, answers)
+            done["crm"] = await self._crm_note(page, int(deal_id), summary, update=update)
+        done["emails"] = await self._emails(page, answers, doc, update=update)
+        if not update:
+            done["signal"] = await self._signal(page, answers)
         logger.info("crm_needs_submitted_notified", extra={"hash": page_hash, **done})
         return done
 
-    async def _crm_note(self, page: dict[str, Any], deal_id: int, summary: str) -> bool:
+    async def _crm_note(self, page: dict[str, Any], deal_id: int, summary: str, *, update: bool = False) -> bool:
         ref = deal_ref(deal_id)
         try:
+            if update:
+                await self._crm.add_note(
+                    ref, f"🔄 العميل حدّث إجابات نموذج تحليل الاحتياج بعد إرساله ({self.url(page)})\n\n{summary}"[:60000])
+                return True
             await self._crm.add_note(ref, f"📋 العميل أرسل نموذج تحليل الاحتياج ({self.url(page)})\n\n{summary}"[:60000])
             deal = await self._crm.get(ref)
             responsible = int_id(deal.assignee_id) if deal else None
@@ -377,7 +426,8 @@ class NeedsPageService:
             self._mailer = NotificationService(ResendEmailSender(self._settings))
         return self._mailer
 
-    async def _emails(self, page: dict[str, Any], answers: dict[str, Any], doc: dict[str, Any]) -> int:
+    async def _emails(self, page: dict[str, Any], answers: dict[str, Any], doc: dict[str, Any], *,
+                      update: bool = False) -> int:
         from app.modules.sales.application.needs_emails import customer_email, team_email
 
         settings = self._settings
@@ -388,9 +438,9 @@ class NeedsPageService:
         ]) if addr]
         from app.modules.messaging.application import b2b_email
 
-        outbound = [team_email(settings, page, answers, doc, to, self.url(page)) for to in team]
+        outbound = [team_email(settings, page, answers, doc, to, self.url(page), update=update) for to in team]
         # Outside production the customer copy goes only to CRM_TEST_RECIPIENTS (like every customer email).
-        if answers.get("email") and b2b_email.recipient_allowed(settings, answers["email"]):
+        if not update and answers.get("email") and b2b_email.recipient_allowed(settings, answers["email"]):
             outbound.append(customer_email(settings, page, answers, doc))
         sent = 0
         mailer = self._mailer_or_default()

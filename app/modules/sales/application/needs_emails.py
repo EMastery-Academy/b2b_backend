@@ -30,18 +30,21 @@ def _context(settings: Settings, **values: Any) -> dict[str, Any]:
     return base
 
 
-def team_email(settings: Settings, page: dict[str, Any], answers: dict[str, Any], doc: dict[str, Any], to: str, url: str):
+def team_email(settings: Settings, page: dict[str, Any], answers: dict[str, Any], doc: dict[str, Any], to: str, url: str,
+               *, update: bool = False):
     from app.modules.messaging.domain.models import OutboundEmail
     from app.modules.messaging.infrastructure.templates import render_email
 
     who = answers.get("name") or answers.get("email") or "العميل"
-    subject = f"تحليل الاحتياج من {page['company']}: {who}"
+    subject = (f"تحديث تحليل الاحتياج من {page['company']}: {who}" if update
+               else f"تحليل الاحتياج من {page['company']}: {who}")
     details: list[tuple[str, str]] = []
     for block in needs_form.summary_sections(doc, answers):
         details.append((f"— {block['section']} {block['title']}", ""))
         details.extend(block["items"])
     lines = [
-        f"أرسلت «{page['company']}» نموذج تحليل الاحتياج.",
+        (f"حدّثت «{page['company']}» إجابات نموذج تحليل الاحتياج بعد إرساله (أضاف زميل إجابات وأعاد الإرسال)."
+         if update else f"أرسلت «{page['company']}» نموذج تحليل الاحتياج."),
         "الإجابات بالأسفل كما أدخلها العميل، وهي محفوظة أيضاً في لوحة التحكم (صفحات العملاء).",
     ]
     if answers.get("q5_5"):

@@ -339,7 +339,7 @@ def _client_ip(request: Request) -> str:
 
 async def _needs_rate_limited(settings: Settings, page_hash: str, ip: str, *, submit: bool = False,
                               export: bool = False) -> bool:
-    """Autosave: 30/min, 600/h per IP and page; submit: 5/min, 20/h; export (PDF/Excel): 10/min,
+    """Autosave: 60/min, 1500/h per IP and page; submit: 5/min, 20/h; export (PDF/Excel): 10/min,
     60/h. Fails open without Redis."""
     from app.core.rate_limiting import RateLimitPolicy, RedisRateLimiter, create_redis_client
 
@@ -350,7 +350,7 @@ async def _needs_rate_limited(settings: Settings, page_hash: str, ip: str, *, su
         elif submit:
             policy = RateLimitPolicy(name=f"{NEEDS_POLICY_NAME}-submit", per_minute=5, per_hour=20)
         else:
-            policy = RateLimitPolicy(name=NEEDS_POLICY_NAME, per_minute=30, per_hour=600)
+            policy = RateLimitPolicy(name=NEEDS_POLICY_NAME, per_minute=60, per_hour=1500)
         result = await limiter.check(policy=policy, identifiers=[f"{page_hash}:{ip or 'unknown'}"])
         return not result.allowed
     except Exception:  # noqa: BLE001
@@ -380,13 +380,13 @@ def _needs_http(exc) -> HTTPException:
     return HTTPException(status_code=code, detail=detail)
 
 
-async def _notify_needs(page_hash: str, settings: Settings) -> None:
+async def _notify_needs(page_hash: str, settings: Settings, update: bool = False) -> None:
     from app.modules.sales.infrastructure.database import crm_session
 
     try:
         crm = get_crm_provider(settings) if crm_ready(settings) else None
         async with crm_session() as session:
-            await _needs_service(session, settings, crm).notify(page_hash)
+            await _needs_service(session, settings, crm).notify(page_hash, update=update)
     except Exception:  # noqa: BLE001 - the answers are stored; the dashboard shows them anyway
         logger.exception("crm_needs_notify_crashed", extra={"hash": page_hash})
 
@@ -398,8 +398,9 @@ async def save_needs_draft(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Body ``{answers, current_step, base_revision}``. 409 ``conflict`` (another tab saved first:
-    ``current_revision``) or ``locked`` (already submitted)."""
+    """Body ``{answers, current_step, base_revision}``, or ``{merge: true, patch, cleared, current_step}``
+    (several people on one form: only changed answers; the reply carries everyone's ``answers``).
+    409 ``conflict`` (another tab saved first: ``current_revision``) or ``locked`` (already submitted)."""
     from app.modules.sales.application.needs_pages import NeedsError, needs_on
 
     if not needs_on(settings):
@@ -414,10 +415,14 @@ async def save_needs_draft(
         base = int(payload.get("base_revision") or 0)
     except (TypeError, ValueError):
         base = 0
+    step = str(payload.get("current_step") or "")[:40] or None
     try:
+        if payload.get("merge"):
+            return await _needs_service(session, settings).merge_draft(
+                page_hash, patch=payload.get("patch"), cleared=payload.get("cleared"), current_step=step, source_ip=ip,
+            )
         return await _needs_service(session, settings).save_draft(
-            page_hash, answers=payload.get("answers") or {}, current_step=str(payload.get("current_step") or "")[:40] or None,
-            base_revision=base, source_ip=ip,
+            page_hash, answers=payload.get("answers") or {}, current_step=step, base_revision=base, source_ip=ip,
         )
     except NeedsError as exc:
         raise _needs_http(exc) from exc
@@ -432,7 +437,8 @@ async def submit_needs(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """Body ``{answers, current_step}``. 422 with ``errors`` (JSON paths) when required answers
-    are missing. Idempotent: a second submit answers ``already_submitted``."""
+    are missing. The form stays open after it is sent: a later submit (more answers from a colleague)
+    answers ``updated`` and the team is told again."""
     from app.modules.sales.application.needs_pages import NeedsError, needs_on
 
     if not needs_on(settings):
@@ -450,8 +456,9 @@ async def submit_needs(
         )
     except NeedsError as exc:
         raise _needs_http(exc) from exc
-    if result.pop("first", False):
-        background.add_task(_notify_needs, page_hash, settings)
+    first, updated = result.pop("first", False), result.pop("updated", False)
+    if first or updated:
+        background.add_task(_notify_needs, page_hash, settings, updated)
     return result
 
 

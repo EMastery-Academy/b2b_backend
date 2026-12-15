@@ -30,11 +30,15 @@ def anyio_backend() -> str:
 def test_default_template_is_valid_and_follows_the_pdf() -> None:
     doc = needs_form.default_template()
     assert needs_form.validate_doc(doc) == []
-    assert [s["section"] for s in doc["steps"]] == ["00", "01", "01", "01", "01", "02", "02", "03", "03", "04", "04", "05"]
+    assert [s["section"] for s in doc["steps"]] == ["01", "01", "01", "01", "02", "03", "03", "04", "04", "05", "05"]
+    assert doc["steps"][-2]["id"] == "s00" and doc["steps"][-2]["section_title"] == "معلومات ختامية"
     codes = [q.get("code") for q in needs_form.questions(doc) if q.get("code")]
     assert codes[:4] == ["1.1", "1.2", "1.3", "1.4"] and codes[-1] == "5.5" and len(codes) == len(set(codes))
     matrix = needs_form.question_map(doc)["q2_2"]
-    assert matrix["max_essential"] == 5 and sum(1 for r in matrix["rows"] if r.get("star")) == 3
+    assert matrix["max_essential"] == 5 and matrix["code"] == "2.3" and not any(r.get("star") for r in matrix["rows"])
+    qmap = needs_form.question_map(doc)
+    assert qmap["q2_go"]["code"] == "2.2" and "q2_5" not in qmap and "q2_6" not in qmap
+    assert qmap["q1_10"]["required"] and qmap["q4_3"]["pick"] == 5 and qmap["q4_4"]["type"] == "multi"
 
 
 def test_shared_vectors_match() -> None:
@@ -52,12 +56,12 @@ def test_shared_vectors_match() -> None:
 
 def test_doc_validation_catches_editor_mistakes() -> None:
     doc = needs_form.default_template()
-    doc["steps"][1]["questions"][0]["id"] = "company"  # duplicate of step 0
-    doc["steps"][1]["questions"][1]["options"] = []
+    doc["steps"][2]["questions"][0]["id"] = "q1_1"  # duplicate of step 0
+    doc["steps"][2]["questions"][1]["options"] = []
     doc["steps"][4]["questions"][1]["show_if"] = {"q": "q5_1", "in": ["ceo"]}  # points forward
     doc["steps"][0]["section"] = "09"
     paths = {i.path for i in needs_form.validate_doc(doc)}
-    assert {"/steps/1/questions/0/id", "/steps/1/questions/1/options", "/steps/4/questions/1/show_if",
+    assert {"/steps/2/questions/0/id", "/steps/2/questions/1/options", "/steps/4/questions/1/show_if",
             "/steps/0/section"} <= paths
     assert needs_form.validate_doc({"steps": []})[0].path == "/steps"
 
@@ -66,7 +70,7 @@ def test_hidden_question_is_never_required() -> None:
     doc = needs_form.default_template()
     needs_form.question_map(doc)["q1_1"]["hidden"] = True
     answers = {"company": "x", "sector": "y", "name": "n", "email": "a@b.co", "phone": "0551234567",
-               "q1_12": "no", "q2_1": "lt100"}
+               "q1_10": "lt10", "q1_12": "no", "q2_1": "lt100", "q5_3": "x"}
     assert needs_form.validate_answers(doc, answers, final=True)[1] == []
 
 
@@ -168,8 +172,6 @@ class _Needs:
             self.responses[page_hash] = {"answers": answers, "current_step": current_step, "status": "draft",
                                          "revision": 1, "progress_pct": progress, "notified_at": None}
             return "saved", 1
-        if row and row["status"] == "submitted":
-            return "locked", None
         if row is None or row["revision"] != base_revision:
             return "conflict", row["revision"] if row else 0
         row.update(answers=answers, current_step=current_step, revision=row["revision"] + 1)
@@ -178,9 +180,10 @@ class _Needs:
     async def submit(self, page_hash, *, answers, current_step, progress, respondent_name, respondent_email, source_ip):
         row = self.responses.setdefault(page_hash, {"status": "draft", "revision": 0, "notified_at": None})
         if row["status"] == "submitted":
-            return False
+            row.update(answers=answers, revision=row["revision"] + 1, notified_at=None)
+            return "updated"
         row.update(answers=answers, status="submitted", revision=row["revision"] + 1, submitted_at="now")
-        return True
+        return "first"
 
     async def mark_notified(self, page_hash):
         row = self.responses.get(page_hash)
@@ -261,7 +264,7 @@ def _service(raw=None, settings=None, events=None, mailer=None):
 
 
 ANSWERS = {"company": "ساسكو", "sector": "محطات", "name": "سارة", "email": "sara@client.co", "phone": "+966551234567",
-           "q1_1": "gt3000", "q1_12": "no", "q2_1": "1001_5000", "q5_5": "الأحد 10 صباحاً"}
+           "q1_1": "gt3000", "q1_10": "10_20", "q1_12": "no", "q5_3": "500 ألف – مليون ريال", "q2_1": "1001_5000", "q5_5": "الأحد 10 صباحاً"}
 
 
 async def test_page_without_a_deal_gets_the_template_and_a_brand() -> None:
@@ -324,10 +327,39 @@ async def test_autosave_conflict_and_lock_after_submit() -> None:
     assert missing.value.code == "invalid" and {"path": "/answers/email", "message": "هذا الحقل مطلوب"} in missing.value.issues
 
     assert (await service.submit(h, answers=ANSWERS, current_step="s05", source_ip=None))["first"] is True
-    assert (await service.submit(h, answers=ANSWERS, current_step="s05", source_ip=None))["status"] == "already_submitted"
-    with pytest.raises(NeedsError) as locked:
-        await service.save_draft(h, answers=ANSWERS, current_step=None, base_revision=2, source_ip=None)
-    assert locked.value.code == "locked"
+    # the form stays open for colleagues: their saves land and a second submit is an update
+    saved = await service.save_draft(h, answers={**ANSWERS, "q1_2": "one"}, current_step="s01a", base_revision=2,
+                                     source_ip=None)
+    assert saved["revision"] == 3 and needs.responses[h]["status"] == "submitted"
+    again = await service.submit(h, answers={**ANSWERS, "q1_2": "one"}, current_step="review", source_ip=None)
+    assert again == {"status": "updated", "first": False, "updated": True}
+
+
+async def test_people_filling_one_form_never_overwrite_each_other() -> None:
+    from app.modules.sales.application.needs_pages import NeedsError
+
+    service, _, needs = _service()
+    h = (await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a"))["page_hash"]
+    hr = await service.merge_draft(h, patch={"company": "ساسكو", "q1_1": "gt3000"}, cleared=None,
+                                   current_step="s01a", source_ip=None)
+    assert hr["status"] == "saved" and hr["answers"] == {"company": "ساسكو", "q1_1": "gt3000"}
+    # a colleague in another browser (stale page, never saw HR's answers) only sends what they changed
+    it = await service.merge_draft(h, patch={"q2_1": "100_500", "q1_1": "lt100"}, cleared=["company"],
+                                   current_step="s02a", source_ip=None)
+    assert it["answers"] == {"q1_1": "lt100", "q2_1": "100_500"} and it["current_step"] == "s02a"
+    # a read (no patch): nothing written, everyone's answers back
+    read = await service.merge_draft(h, patch={}, cleared=[], current_step=None, source_ip=None)
+    assert read["status"] == "unchanged" and read["revision"] == it["revision"] == needs.responses[h]["revision"]
+    assert read["answers"] == it["answers"]
+    bad = await service.merge_draft(h, patch={"q1_2": "nope", "q4_4": "development"}, cleared=None,
+                                    current_step=None, source_ip=None)
+    assert bad["issues"] == [{"path": "/answers/q1_2", "message": "اختيار غير موجود"}]
+    assert bad["answers"]["q4_4"] == ["development"] and "q1_2" not in bad["answers"]
+    await service.submit(h, answers={**ANSWERS, **bad["answers"]}, current_step="review", source_ip=None)
+    # one person sending the form does not end it for the others
+    later = await service.merge_draft(h, patch={"q1_2": "one"}, cleared=None, current_step=None, source_ip=None)
+    assert later["answers"]["q1_2"] == "one" and needs.responses[h]["status"] == "submitted"
+    assert later["form_status"] == "submitted" and hr["form_status"] == "draft"
 
 
 async def test_submit_notifies_rep_customer_and_marketing_once() -> None:
@@ -343,6 +375,15 @@ async def test_submit_notifies_rep_customer_and_marketing_once() -> None:
     assert sorted(e.to for e in mailer.sent) == ["rep@x.y", "sara@client.co", "team@x.co"]
     assert events[-1][2]["signal"] == "needs_submitted" and events[-1][2]["email"] == "lead@x.co"
     assert (await service.notify(h))["status"] == "skipped"
+
+    # a colleague adds answers and sends again: the rep hears about it, without a second task or customer copy
+    mailer.sent.clear()
+    assert (await service.submit(h, answers={**ANSWERS, "q1_2": "one"}, current_step="review", source_ip=None))["updated"]
+    update = await service.notify(h, update=True)
+    assert update == {"status": "sent", "crm": True, "emails": 2, "signal": False}
+    assert "🔄 العميل حدّث إجابات" in crm.comments[-1] and len(crm.tasks) == 1
+    assert sorted(e.to for e in mailer.sent) == ["rep@x.y", "team@x.co"]
+    assert all(e.subject.startswith("تحديث تحليل الاحتياج") for e in mailer.sent)
 
 
 async def test_customer_copy_respects_test_recipients_outside_production() -> None:
@@ -392,3 +433,19 @@ def test_routes_exist() -> None:
                  "/api/v1/admin/crm/pages/{page_hash}/needs", "/api/v1/admin/crm/brands/{brand_id}/logo",
                  "/api/v1/admin/crm/needs/template"):
         assert path in paths, path
+
+
+async def test_rep_card_photo_and_heading() -> None:
+    from app.modules.sales.application.needs_pages import NeedsError
+
+    service, _, _ = _service()
+    page = await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a")
+    view = await service.update(page["page_hash"], company=None, slug=None, copy=None, form=None, brand_id=None,
+                                rep={"name": "ابراهيم حجازي", "email": "ebrahim@emasteryacademy.com",
+                                     "label": "تواصل مع مدير العمليات في ماستري", "photo_url": "/team/ebrahim-hegazi.webp"},
+                                base_revision=1)
+    assert view["rep"]["photo_url"] == "/team/ebrahim-hegazi.webp" and view["rep"]["label"].startswith("تواصل")
+    for bad in ("javascript:alert(1)", "//evil.example/x.png", "http://x.co/a.png"):
+        with pytest.raises(NeedsError):
+            await service.update(page["page_hash"], company=None, slug=None, copy=None, form=None, brand_id=None,
+                                 rep={"photo_url": bad}, base_revision=2)
