@@ -61,6 +61,8 @@ class RepIn(BaseModel):
     phone: str | None = Field(default=None, max_length=40)
     whatsapp: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=320)
+    label: str | None = Field(default=None, max_length=120)  # card heading, e.g. «تواصل مع مدير العمليات في ماستري»
+    photo_url: str | None = Field(default=None, max_length=500)  # https://… or a site path like /team/x.webp
 
 
 class PageConfigIn(BaseModel):

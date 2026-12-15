@@ -47,8 +47,8 @@ def test_all_steps_hidden_is_an_editor_mistake() -> None:
 def test_report_sections_list_every_visible_question() -> None:
     doc = _doc()
     sections = needs_form.report_sections(doc, ANSWERS)
-    first = sections[0]
-    assert first["section"] == "00" and first["total"] == len(first["items"])
+    first = next(b for b in sections if b["step_id"] == "s00")  # contact details, now in 05
+    assert first["section"] == "05" and first["total"] == len(first["items"])
     by_label = {i["label"]: i for i in first["items"]}
     assert any(i["value"] == "ساسكو" for i in by_label.values())
     assert first["answered"] == sum(1 for i in first["items"] if i["value"] is not None)
@@ -132,3 +132,19 @@ def test_export_routes_exist() -> None:
     paths = app.openapi()["paths"]
     assert "get" in paths["/api/v1/crm/pages/{page_hash}/needs/export"]
     assert "get" in paths["/api/v1/admin/crm/pages/{page_hash}/needs/export"]
+
+
+def test_exports_show_the_new_question_types() -> None:
+    answers = {**ANSWERS, "q1_6n": {"trainees": 120, "non_arabic": 15}, "q2_go": "1_3m",
+               "q4_3": {"gaps": 1, "impact": 2, "behavior": 3, "idp": 4, "talent": 5}, "q4_4": "development"}
+    cleaned, issues = needs_form.validate_answers(_doc(), answers, final=False)
+    assert issues == [] and cleaned["q4_4"] == ["development"]
+    report = _report(sections=needs_form.report_sections(_doc(), cleaned))
+    values = {i["code"]: i["value"] for s in report["sections"] for i in s["items"]}
+    assert values["1.6"] == "عدد المستهدفين بالتدريب: 120؛ عدد غير الناطقين بالعربية منهم: 15"
+    assert values["2.2"] == "1 – 3 أشهر" and values["4.3"].startswith("1) ") and "5) تنمية المواهب" in values["4.3"]
+    assert values["4.4"] == "للتطوير فقط (خطط تدريب وتطوير)"
+    with zipfile.ZipFile(io.BytesIO(needs_export.xlsx_bytes(report))) as z:
+        sheet = z.read("xl/worksheets/sheet1.xml").decode() + z.read("xl/worksheets/sheet2.xml").decode()
+    assert "عدد غير الناطقين بالعربية منهم" in sheet and "كوتش" not in sheet  # matrix unanswered here
+    assert "عدد المستهدفين بالتدريب وغير الناطقين بالعربية" in needs_export.report_html(report)

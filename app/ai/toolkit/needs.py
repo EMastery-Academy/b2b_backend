@@ -169,6 +169,8 @@ class RepPatch(Input):
     phone: str | None = Field(default=None, max_length=40)
     whatsapp: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=320)
+    label: str | None = Field(default=None, max_length=120)  # card heading, e.g. «تواصل مع مدير العمليات في ماستري»
+    photo_url: str | None = Field(default=None, max_length=500)  # https://… or a site path like /team/x.webp
 
 
 class UpdateIn(Input):
@@ -468,7 +470,7 @@ def _reference() -> str:
                           "answer = option value",
                 "multi": "same as single; answer = [option value, ...]",
                 "count_table": "rows [{id,label,hint?}]; answer = {row_id: int}",
-                "importance_matrix": "rows [{id,label,group?,star? (★ available in Mastery)}], max_essential; "
+                "importance_matrix": "rows [{id,label,group?,star? (★ available in Mastery; default form uses none)}], max_essential; "
                                      "answer = {row_id: essential|desired|no}",
                 "scale": "min_label, max_label; answer = 1..5",
                 "rank": "rows [{id,label}], pick (top N); answer = {row_id: 1..pick}, no repeats",

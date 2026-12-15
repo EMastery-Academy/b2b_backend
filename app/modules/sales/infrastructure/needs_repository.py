@@ -278,7 +278,7 @@ class NeedsRepository:
                     respondent_name = COALESCE(:n, respondent_name), respondent_email = COALESCE(:e, respondent_email),
                     source_ip = COALESCE(:ip, source_ip), updated_at = SYSUTCDATETIME()
                 OUTPUT inserted.revision AS revision
-                WHERE page_hash = :h AND revision = :rev AND status = N'draft'
+                WHERE page_hash = :h AND revision = :rev AND status IN (N'draft', N'submitted')
                 """,
                 params,
             )
@@ -301,8 +301,9 @@ class NeedsRepository:
         respondent_name: str | None,
         respondent_email: str | None,
         source_ip: str | None,
-    ) -> bool:
-        """Locks the answers. True only for the call that moved draft -> submitted."""
+    ) -> str | None:
+        """``first`` for the call that moved draft -> submitted; ``updated`` when the form was already
+        sent and a colleague sends it again with more answers (the team is told again)."""
         params = {
             "h": page_hash, "a": _json(answers), "st": (current_step or "")[:40] or None, "p": int(progress),
             "n": (respondent_name or "")[:200] or None, "e": (respondent_email or "")[:320] or None,
@@ -321,20 +322,36 @@ class NeedsRepository:
             params,
         )
         row = result.mappings().first()
-        if row is None:
-            result = await self._execute(
-                """
-                INSERT INTO crm.needs_responses (page_hash, answers_json, current_step, progress_pct, status,
-                  submitted_at, respondent_name, respondent_email, source_ip)
-                OUTPUT inserted.revision AS revision
-                SELECT :h, :a, :st, :p, N'submitted', SYSUTCDATETIME(), :n, :e, :ip
-                WHERE NOT EXISTS (SELECT 1 FROM crm.needs_responses WITH (UPDLOCK, HOLDLOCK) WHERE page_hash = :h)
-                """,
-                params,
-            )
-            row = result.mappings().first()
+        if row is not None:
+            await self._session.commit()
+            return "first"
+        result = await self._execute(
+            """
+            UPDATE crm.needs_responses
+            SET answers_json = :a, current_step = :st, progress_pct = :p, notified_at = NULL, revision = revision + 1,
+                respondent_name = COALESCE(:n, respondent_name), respondent_email = COALESCE(:e, respondent_email),
+                source_ip = COALESCE(:ip, source_ip), updated_at = SYSUTCDATETIME()
+            OUTPUT inserted.revision AS revision
+            WHERE page_hash = :h AND status = N'submitted'
+            """,
+            params,
+        )
+        if result.mappings().first() is not None:
+            await self._session.commit()
+            return "updated"
+        result = await self._execute(
+            """
+            INSERT INTO crm.needs_responses (page_hash, answers_json, current_step, progress_pct, status,
+              submitted_at, respondent_name, respondent_email, source_ip)
+            OUTPUT inserted.revision AS revision
+            SELECT :h, :a, :st, :p, N'submitted', SYSUTCDATETIME(), :n, :e, :ip
+            WHERE NOT EXISTS (SELECT 1 FROM crm.needs_responses WITH (UPDLOCK, HOLDLOCK) WHERE page_hash = :h)
+            """,
+            params,
+        )
+        row = result.mappings().first()
         await self._session.commit()
-        return row is not None
+        return "first" if row is not None else None
 
     async def mark_notified(self, page_hash: str) -> bool:
         """True once: the call that claims the notification."""
