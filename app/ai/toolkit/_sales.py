@@ -57,7 +57,7 @@ def sales_academy_crm(session: Any) -> Any:
 
 async def run(awaitable: Any) -> Any:
     """Await a sales call, mapping its errors (and a route's HTTPException) to tool errors."""
-    from app.modules.integrations.domain.errors import CrmError
+    from app.modules.integrations.domain.errors import CrmCapabilityUnavailable, CrmError
     from app.modules.sales.application.admin_crm import OutOfScopeError
 
     try:
@@ -70,6 +70,8 @@ async def run(awaitable: Any) -> Any:
         raise ToolError("not_found", str(exc)) from exc
     except ValidationError as exc:
         raise ToolError("invalid_input", str(exc)) from exc
+    except CrmCapabilityUnavailable as exc:
+        raise ToolError("unavailable", f"{exc} (see crm_permissions)") from exc
     except CrmError as exc:
         raise ToolError("upstream_error", f"The CRM answered: {exc}", retryable=True) from exc
     except HTTPException as exc:

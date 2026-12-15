@@ -623,10 +623,27 @@ async def test_gate_stops(monkeypatch):
     assert await acts.crm_flow_gate(_gate_cmd()) == {"stop": "flows_disabled"}
 
 
-async def test_whatsapp_and_skips_are_skipped_steps():
+async def test_whatsapp_step_asks_sales_to_send_and_skips_stay_skipped(monkeypatch):
+    from app.platform import events as platform_events
+
+    published = []
+
+    async def publish_now(event):
+        published.append(event)
+        return 1
+
+    monkeypatch.setattr(platform_events, "publish_now", publish_now)
     settings = _settings()
-    with pytest.raises(acts._Skip, match="not_available_in_b2b"):
-        await acts._perform({"action": "whatsapp", "params": {"template": "booking_reminder"}, "entity": "lead", "bitrix_id": 7}, settings)
+    cmd = {"action": "whatsapp", "params": {"template": "sa_no_answer"}, "entity": "lead", "bitrix_id": 7,
+           "workflow_id": "crm-flow-abc-key", "step_key": "flow:s1", "lead_id": "L-1"}
+    assert await acts._perform(cmd, settings) == "whatsapp_queued"
+    (event,) = published
+    assert event.name == "marketing.whatsapp_requested"
+    assert event.key == "flow-wa:crm-flow-abc-key:flow:s1"
+    assert event.payload == {"workflow_id": "crm-flow-abc-key", "step_key": "flow:s1", "template": "sa_no_answer",
+                             "entity": "lead", "bitrix_id": 7, "lead_id": "L-1"}
+    with pytest.raises(acts._Skip, match="no_bitrix_record"):
+        await acts._perform({**cmd, "bitrix_id": None}, settings)
     with pytest.raises(acts._Skip, match="no_bitrix_record"):
         await acts._perform({"action": "flow_skip", "params": {"reason": "no_bitrix_record"}}, settings)
 

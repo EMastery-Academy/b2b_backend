@@ -197,3 +197,112 @@ async def mark_no_answer(ctx: ToolContext, data: LeadIdIn) -> dict[str, Any]:
         result["woke"] = await _wake("lead", data.lead_id)
         ctx.record("crm.moved", "crm_lead", data.lead_id, {"status": result["from"]}, {"status": result["to"]})
     return result
+
+
+# ------------------------------------------------------------------ record edits and pipeline moves
+
+
+class FieldsIn(Input):
+    entity: Literal["lead", "deal", "contact"]
+
+
+@tool("crm.fields", title="Fields of a lead, deal or contact", scopes=CRM_RECORDS_READ)
+async def fields(ctx: ToolContext, data: FieldsIn) -> list[dict[str, Any]]:
+    """Every CRM field of the entity: its Bitrix code, the neutral `name` the update tools accept (when
+    there is one), title, type, writable and multiple. Read it before `crm_update_record` to pick fields."""
+    async with crm_db() as session:
+        return await run(sales_academy_crm(session).fields(data.entity))
+
+
+FIELDS_HELP = ('Neutral names: title, first_name, last_name, company, position, comments, emails [list], '
+               'phones [list], website, assignee_id, source_id, source_description, amount, currency, '
+               'country_code (lead); title, comments, assignee_id, amount, currency, source_id, '
+               'source_description, contact_id (deal). Also custom fields by their key (meeting_at, '
+               'booking_link …) or a writable UF_CRM_* code from crm_fields. emails/phones replace the list.')
+
+
+class UpdateRecordIn(RecordIn):
+    fields: dict[str, Any] = Field(min_length=1, max_length=40, description=FIELDS_HELP)
+
+
+@tool("crm.update_record", title="Edit a lead's or deal's details", scopes=CRM_RECORDS_WRITE, risk=Risk.WRITE)
+async def update_record(ctx: ToolContext, data: UpdateRecordIn) -> dict[str, Any]:
+    """Change details of a Sales Academy lead or deal in the CRM (name, company, phones, emails, rep,
+    amount, comments, custom fields). Status and pipeline are not set here: use `crm_move` /
+    `crm_move_pipeline`. A lead's copy in the backend follows at once (lists, MCP answers, messages)."""
+    async with crm_db() as session:
+        result = await run(sales_academy_crm(session).update_fields(data.entity, data.id, data.fields))
+    ctx.record("crm.updated", f"crm_{data.entity}", data.id, None, {"fields": result["changed"]})
+    return result
+
+
+class UpdateContactIn(ContactIn):
+    fields: dict[str, Any] = Field(min_length=1, max_length=20,
+                                   description="first_name, last_name, position, comments, emails, phones, "
+                                               "assignee_id, or a writable UF_CRM_* code")
+
+
+@tool("crm.update_contact", title="Edit a deal's contact", scopes=CRM_RECORDS_WRITE, risk=Risk.WRITE)
+async def update_contact(ctx: ToolContext, data: UpdateContactIn) -> dict[str, Any]:
+    """Change the contact person of a Sales Academy deal (reachable only through that deal)."""
+    async with crm_db() as session:
+        result = await run(sales_academy_crm(session).update_contact(data.contact_id, data.fields,
+                                                                     deal_id=data.deal_id))
+    ctx.record("crm.updated", "crm_contact", data.contact_id, None, {"fields": result["changed"]})
+    return result
+
+
+class ConvertIn(LeadIdIn):
+    pipeline: str = Field(min_length=1, max_length=10, pattern=r"^[0-9]+$", description="Deal pipeline id (crm_pipelines)")
+    stage_id: str | None = Field(default=None, max_length=50, description="Default: the pipeline's first open stage")
+    title: str | None = Field(default=None, max_length=250, description="Default: the company name")
+    amount: float | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+
+
+@tool("crm.convert_lead", title="Convert a lead into a deal", scopes=CRM_RECORDS_WRITE, risk=Risk.WRITE)
+async def convert_lead(ctx: ToolContext, data: ConvertIn) -> dict[str, Any]:
+    """Turn a Sales Academy lead into a deal in a chosen pipeline and stage (a contact is created from the
+    lead), and set the lead to «Good Lead» (CONVERTED). The deal journey starts like after a rep's
+    conversion. Safe to repeat: a lead that already has a deal returns that deal."""
+    async with crm_db() as session:
+        result = await run(sales_academy_crm(session).convert_lead(
+            data.lead_id, pipeline=data.pipeline, stage_id=data.stage_id, title=data.title, amount=data.amount,
+            currency=data.currency))
+    if result.get("created"):
+        result["woke"] = await _wake("deal", result["deal_id"])
+        ctx.record("crm.converted", "crm_lead", data.lead_id, None,
+                   {"deal_id": result["deal_id"], "pipeline": result["pipeline"], "stage": result["stage_id"]})
+    return result
+
+
+class MovePipelineIn(Input):
+    deal_id: str = Field(min_length=1, max_length=20, pattern=r"^[0-9]+$")
+    pipeline: str = Field(min_length=1, max_length=10, pattern=r"^[0-9]+$", description="Target pipeline id")
+    stage_id: str | None = Field(default=None, max_length=50,
+                                 description="A stage of the target pipeline (crm_stages kind=deal pipeline=…); "
+                                             "default: its first open stage")
+
+
+@tool("crm.move_pipeline", title="Move a deal to another pipeline", scopes=CRM_RECORDS_WRITE, risk=Risk.WRITE)
+async def move_pipeline(ctx: ToolContext, data: MovePipelineIn) -> dict[str, Any]:
+    """Move a Sales Academy deal to another pipeline (and stage). The deal journey re-reads it at once.
+    When a Sales Academy pipeline is pinned (CRM_DEAL_CATEGORY_ID), moving out of it ends the backend's
+    follow-up: the answer says so in `leaves_sales_academy_scope`. Tell the user before doing that."""
+    async with crm_db() as session:
+        result = await run(sales_academy_crm(session).move_deal_pipeline(data.deal_id, pipeline=data.pipeline,
+                                                                         stage_id=data.stage_id))
+    if result.get("changed"):
+        result["woke"] = await _wake("deal", data.deal_id)
+        ctx.record("crm.moved_pipeline", "crm_deal", data.deal_id, result.get("from"),
+                   {"pipeline": result["pipeline"], "stage": result["stage_id"]})
+    return result
+
+
+@tool("crm.permissions", title="Bitrix webhook permissions check", scopes=CRM_RECORDS_READ)
+async def permissions(ctx: ToolContext, data: NoIn) -> dict[str, Any]:
+    """Which scopes each Bitrix REST endpoint (inbound webhook, fallback) holds versus what the backend
+    needs (crm, user_brief, task, bizproc), whether it acts as a portal admin (needed for stage and pipeline
+    edits), and how many of each outbound-webhook event arrived in the last 7 days."""
+    async with crm_db() as session:
+        return await run(sales_academy_crm(session).permissions())

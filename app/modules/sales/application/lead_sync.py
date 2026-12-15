@@ -71,6 +71,66 @@ async def sync_lead_row(repo: Any, row: dict[str, Any], record: CrmRecord | None
     if SNAPSHOT_FIELDS & changes.keys():
         await _publish_snapshot(row, changes)
         logger.info("crm_lead_contact_synced", extra={"lead_id": lead_id, "fields": sorted(changes)})
+    if "bitrix_status_id" in changes and row.get("bitrix_lead_id"):
+        await publish_stage_changed({**row, **changes}, entity="lead", bitrix_id=int(row["bitrix_lead_id"]),
+                                    status=changes["bitrix_status_id"], previous=row.get("bitrix_status_id"))
+    return changes
+
+
+STAGE_CHANGED_EVENT = "sales.stage_changed"
+
+
+async def publish_stage_changed(row: dict[str, Any] | None, *, entity: str, bitrix_id: int, status: str,
+                                previous: str | None) -> None:
+    """A Sales Academy lead or deal entered a CRM stage: marketing starts the custom flows whose
+    trigger is that stage (``lead:<id>`` / ``deal:<id>``). Best effort, never fails the sync.
+    The key holds the move and the hour, so a repeated webhook queues nothing new while a later
+    return to the same stage still counts."""
+    from datetime import UTC, datetime
+
+    from app.platform import events as platform_events
+
+    email = str((row or {}).get("email") or "").strip()
+    if not email or not status or status == previous:
+        return
+    hour = datetime.now(UTC).strftime("%Y%m%d%H")
+    try:
+        await platform_events.publish_now(platform_events.IntegrationEvent(
+            STAGE_CHANGED_EVENT,
+            f"stage:{entity}:{bitrix_id}:{previous or '-'}>{status}:{hour}",
+            {
+                "email": email,
+                "lead_id": str(row["lead_id"]) if row and row.get("lead_id") else None,
+                "entity": entity,
+                "stage": f"{entity}:{status}",
+                "previous": f"{entity}:{previous}" if previous else None,
+                "crm_lead_id": (row or {}).get("bitrix_lead_id") if entity == "deal" else bitrix_id,
+                "crm_deal_id": bitrix_id if entity == "deal" else (row or {}).get("bitrix_deal_id"),
+                "full_name": (row or {}).get("full_name"),
+                "company": (row or {}).get("company"),
+            },
+        ))
+    except Exception:  # noqa: BLE001 - flows are extra; the sync itself is done
+        logger.warning("crm_stage_changed_publish_failed", extra={"entity": entity, "id": bitrix_id})
+
+
+async def sync_contact(repo: Any, crm: Any, contact_id: str | int) -> dict[str, Any]:
+    """A contact edited in the CRM (``ONCRMCONTACTUPDATE``): copy its name, email and phone onto
+    the Sales Academy lead it was converted from. Contacts with no lead of ours are ignored."""
+    from app.modules.integrations.domain.models import EntityKind, EntityRef
+
+    record = await crm.get(EntityRef(EntityKind.CONTACT, str(contact_id)))
+    source_lead = int_id(record.lead_id) if record else None
+    row = await repo.get_lead_by_bitrix(source_lead) if source_lead is not None else None
+    if record is None or row is None or row.get("status") == DELETED:
+        return {}
+    changes = {key: value for key, value in contact_changes(row, record).items() if key != "company"}
+    if not changes:
+        return {}
+    await repo.update_lead(str(row["lead_id"]), **changes)
+    if SNAPSHOT_FIELDS & changes.keys():
+        await _publish_snapshot(row, changes)
+    logger.info("crm_contact_synced", extra={"lead_id": str(row["lead_id"]), "fields": sorted(changes)})
     return changes
 
 

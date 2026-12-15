@@ -149,10 +149,16 @@ class FlowRunWorkflow:
             action, params = "marketing_signal", {**base, "signal": props.get("signal")}
         elif kind == "add_tag":
             action, params = "marketing_tag", {**base, "tags": [props.get("tag")]}
-        elif kind in ("comment", "whatsapp") and not target:
+        elif kind in ("comment", "whatsapp", "crm_move", "crm_update") and not target:
             action, params = "flow_skip", {"reason": "no_bitrix_record"}
         elif kind == "comment":
             action, params = "comment", {"text": str(props.get("text") or "")}
+            entity, bitrix_id = str(target["entity"]), int(target["bitrix_id"])
+        elif kind == "crm_move":
+            action, params = "crm_move", {**base, "stage": props.get("stage")}
+            entity, bitrix_id = str(target["entity"]), int(target["bitrix_id"])
+        elif kind == "crm_update":
+            action, params = "crm_update", {**base, "fields": dict(props.get("fields") or {})}
             entity, bitrix_id = str(target["entity"]), int(target["bitrix_id"])
         else:  # whatsapp
             action, params = "whatsapp", {"template": props.get("template")}

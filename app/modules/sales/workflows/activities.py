@@ -35,13 +35,14 @@ from app.modules.sales.domain.models import (
 from app.modules.sales.domain.automation_matrix import MARKETING_EMAIL_KEYS, Sequence, Tag, ref_to_datetime
 from app.modules.sales.domain.no_answer import rules_from as no_answer_rules
 from app.modules.sales.domain.policies import BusinessCalendar
-from app.modules.sales.application.lead_sync import DELETED, sync_lead_row
+from app.modules.sales.application.lead_sync import DELETED, publish_stage_changed, sync_lead_row
 from app.modules.sales.domain.whatsapp_catalog import (
     NURTURE_TAG,
     SENDPULSE_TAG,
     TemplateNotUsable,
     WhatsAppTemplate,
     build_components,
+    parse_custom,
     parse_overrides,
 )
 from app.modules.marketing.public import (
@@ -132,6 +133,10 @@ def _assignees(settings: Settings) -> list[int]:
 
 def _whatsapp_overrides(settings: Settings) -> dict[str, dict[str, str]]:
     return parse_overrides(settings.crm_whatsapp_templates)
+
+
+def _whatsapp_custom(settings: Settings) -> dict[str, WhatsAppTemplate]:
+    return parse_custom(getattr(settings, "crm_whatsapp_custom_templates", "{}"))
 
 
 _is_production = b2b_email.is_production
@@ -445,6 +450,7 @@ async def crm_sync_deal(bitrix_deal_id: int) -> dict:
         else:
             tracked = lead_row is not None
         if tracked:
+            before = await repo.get_execution(deal_workflow_id(bitrix_deal_id))
             await repo.upsert_execution(
                 deal_workflow_id(bitrix_deal_id),
                 kind="deal",
@@ -452,6 +458,10 @@ async def crm_sync_deal(bitrix_deal_id: int) -> dict:
                 bitrix_entity_id=int(bitrix_deal_id),
                 bitrix_stage_id=record.status,
             )
+            previous = (before or {}).get("bitrix_stage_id")
+            if record.status and record.status != previous:
+                await publish_stage_changed(lead_row, entity="deal", bitrix_id=int(bitrix_deal_id),
+                                            status=str(record.status), previous=previous)
     meeting_at = _parse_crm_datetime(custom_value(record, CustomField.DEAL_MEETING_AT))
     return {
         "exists": True,
@@ -793,7 +803,7 @@ async def _send_whatsapp(crm: CrmProvider, target: "_Target", settings: Settings
     if not settings.crm_whatsapp_enabled:
         raise _Skip("whatsapp_disabled")
     key = _whatsapp_key(params, target, settings)
-    entry: WhatsAppTemplate | None = resolve_whatsapp(key, _whatsapp_overrides(settings))
+    entry: WhatsAppTemplate | None = resolve_whatsapp(key, _whatsapp_overrides(settings), _whatsapp_custom(settings))
     if entry is None:
         raise _Skip(f"no_whatsapp_template_for_{key}")
     phone = normalize_phone(target.customer_phone)
@@ -819,7 +829,8 @@ async def _send_whatsapp(crm: CrmProvider, target: "_Target", settings: Settings
             break
         except TemplateNotUsable as exc:
             reasons.append(str(exc))
-            candidate = resolve_whatsapp(candidate.fallback, _whatsapp_overrides(settings)) if candidate.fallback else None
+            candidate = (resolve_whatsapp(candidate.fallback, _whatsapp_overrides(settings), _whatsapp_custom(settings))
+                         if candidate.fallback else None)
     if components is None:
         if any("missing_value:meeting_link" in reason for reason in reasons):
             await _ask_for_meeting_link(crm, target, settings, key)

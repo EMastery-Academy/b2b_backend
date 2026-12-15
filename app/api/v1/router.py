@@ -20,6 +20,7 @@ from app.modules.marketing.presentation.site_config_router import admin_router a
 from app.modules.marketing.presentation.site_config_router import public_router as site_config_public_router
 from app.modules.messaging.application import email_catalog
 from app.modules.messaging.presentation.email_studio_router import router as email_studio_router
+from app.modules.sales.application.admin_crm import stage_catalog as sales_stage_catalog
 from app.modules.sales.application.email_catalog import email_source as sales_email_source
 from app.modules.sales.domain.signals import SALES_SIGNALS
 from app.modules.sales.domain.whatsapp_catalog import CATALOG as WHATSAPP_CATALOG
@@ -69,8 +70,17 @@ api_router.include_router(ai_router)
 email_catalog.register(sales_email_source())
 email_catalog.register(marketing_email_source())
 
+def _custom_whatsapp():  # noqa: ANN202 - read per call: the setting changes at runtime
+    from app.core.config import get_settings
+    from app.modules.sales.domain.whatsapp_catalog import parse_custom
+
+    return parse_custom(getattr(get_settings(), "crm_whatsapp_custom_templates", "{}"))
+
+
 # The flow builder (marketing) offers sales' rep tasks and WhatsApp templates without importing sales.
 register_flow_sales_catalog(
     rep_tasks=lambda: [{"key": s.key, "title": s.title} for s in SALES_SIGNALS.values()],
-    whatsapp=lambda: [{"key": t.key, "category": t.category} for t in WHATSAPP_CATALOG.values()],
+    whatsapp=lambda: [{"key": t.key, "category": t.category}
+                      for t in [*WHATSAPP_CATALOG.values(), *_custom_whatsapp().values()]],
+    stages=sales_stage_catalog,
 )

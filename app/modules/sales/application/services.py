@@ -188,7 +188,7 @@ class CrmEventService:
 
     async def receive(self, event: CrmEvent) -> str:
         if event.ref.kind == EntityKind.CONTACT:
-            return "ignored"
+            return await self._contact(event)
         entity_type, entity_id = event.ref.kind.value, int(event.ref.id)
         event_id = await self._repo.record_event(
             source=event.source or "crm",
@@ -206,6 +206,30 @@ class CrmEventService:
             logger.exception("crm_event_route_failed", extra={"event": event.name, "entity_id": entity_id})
             await self._repo.mark_event(event_id, "failed", str(exc))
             return "queued"
+        await self._repo.mark_event(event_id, status)
+        return status
+
+
+    async def _contact(self, event: CrmEvent) -> str:
+        """Contact edits reach the lead row; never retried by the reconciler (no journey to route)."""
+        from app.modules.sales.application.lead_sync import sync_contact
+
+        crm = getattr(self._router, "_crm", None)
+        if event.action != "updated" or crm is None:
+            return "ignored"
+        event_id = await self._repo.record_event(
+            source=event.source or "crm", event_type=event.name or event.action, entity_type="contact",
+            entity_id=int(event.ref.id), dedupe_key=event.key, payload=dict(event.raw),
+        )
+        if event_id is None:
+            return "duplicate"
+        try:
+            changed = await sync_contact(self._repo, crm, event.ref.id)
+        except Exception as exc:  # noqa: BLE001 - the next lead sync copies it anyway
+            logger.warning("crm_contact_sync_failed", extra={"contact_id": event.ref.id, "error": str(exc)[:200]})
+            await self._repo.mark_event(event_id, "ignored", str(exc)[:1000])
+            return "ignored"
+        status = "signalled" if changed else "ignored"
         await self._repo.mark_event(event_id, status)
         return status
 

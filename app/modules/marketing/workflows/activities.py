@@ -229,6 +229,92 @@ async def _flow_comment(settings: Settings, cmd: dict[str, Any]) -> str:
     return str(await crm.add_note(EntityRef(EntityKind(cmd["entity"]), str(bitrix_id)), text))
 
 
+WHATSAPP_REQUESTED_EVENT = "marketing.whatsapp_requested"
+
+
+async def _flow_whatsapp(cmd: dict[str, Any]) -> str:
+    """Custom flow "WhatsApp template" step. Sending (templates, phone, consent, reply watch, the
+    send log) belongs to sales, which marketing may not call: sales sends it from this event,
+    deduped by the flow's workflow id + step key."""
+    from app.platform import events as platform_events
+
+    template = str((cmd.get("params") or {}).get("template") or "").strip()
+    bitrix_id = _crm_id(cmd.get("bitrix_id"))
+    if not template or bitrix_id is None or cmd.get("entity") not in (EntityKind.DEAL.value, EntityKind.LEAD.value):
+        raise _Skip("no_bitrix_record")
+    await platform_events.publish_now(platform_events.IntegrationEvent(
+        WHATSAPP_REQUESTED_EVENT,
+        f"flow-wa:{cmd['workflow_id']}:{cmd['step_key']}",
+        {"workflow_id": cmd["workflow_id"], "step_key": cmd["step_key"], "template": template,
+         "entity": cmd["entity"], "bitrix_id": bitrix_id, "lead_id": cmd.get("lead_id")},
+    ))
+    return "whatsapp_queued"
+
+
+async def _flow_record(settings: Settings, cmd: dict[str, Any], kind: EntityKind) -> EntityRef:
+    """The contact's CRM record of ``kind``: the step's target, else the other id the contact holds."""
+    bitrix_id = _crm_id(cmd.get("bitrix_id"))
+    if bitrix_id is not None and cmd.get("entity") == kind.value:
+        return EntityRef(kind, str(bitrix_id))
+    params = cmd.get("params") or {}
+    key = params.get("email_key")
+    contact = None
+    if key:
+        async with marketing_session() as session:
+            contact = await MarketingRepository(session).get_marketing_contact(str(key))
+    fields = (contact or {}).get("fields") or {}
+    other = _crm_id(fields.get("crm_deal_id" if kind == EntityKind.DEAL else "crm_lead_id"))
+    if other is None:
+        raise _Skip(f"no_{kind.value}_for_contact")
+    return EntityRef(kind, str(other))
+
+
+async def _flow_move(settings: Settings, cmd: dict[str, Any]) -> str:
+    """Move the contact's lead (``lead:<id>``) or deal (``deal:<id>``) to a stage. The CRM's own
+    webhook then wakes the journey like a rep's move."""
+    from app.modules.integrations.domain.models import RecordChanges
+
+    stage = str((cmd.get("params") or {}).get("stage") or "")
+    entity, _, status = stage.partition(":")
+    if entity not in (EntityKind.LEAD.value, EntityKind.DEAL.value) or not status:
+        raise _Skip("bad_stage")
+    crm = _crm(settings)
+    if crm is None:
+        raise _Skip("crm_not_configured")
+    target = await _flow_record(settings, cmd, EntityKind(entity))
+    record = await crm.get(target)
+    if record is None:
+        raise _Skip(f"{entity}_deleted")
+    if record.status == status:
+        return f"{entity}:{target.id} already {status}"
+    pipeline = None if entity == "lead" else (record.pipeline or "0")
+    if not any(item.id == status for item in await crm.list_stages(EntityKind(entity), pipeline)):
+        raise _Skip(f"stage_not_in_pipeline:{status}")
+    await crm.update(target, RecordChanges(status=status))
+    return f"{entity}:{target.id} {record.status}->{status}"
+
+
+async def _flow_update(settings: Settings, cmd: dict[str, Any]) -> str:
+    """Set a few fields (``flows.CRM_UPDATE_FIELDS``) on the step's target lead or deal."""
+    from app.modules.integrations.application.ports import CrmAdmin
+    from app.modules.marketing.domain.flows import CRM_UPDATE_FIELDS
+
+    fields = {k: v for k, v in dict((cmd.get("params") or {}).get("fields") or {}).items() if k in CRM_UPDATE_FIELDS}
+    bitrix_id = _crm_id(cmd.get("bitrix_id"))
+    if not fields or bitrix_id is None or cmd.get("entity") not in (EntityKind.DEAL.value, EntityKind.LEAD.value):
+        raise _Skip("nothing_to_update")
+    crm = _crm(settings)
+    if crm is None:
+        raise _Skip("crm_not_configured")
+    if not isinstance(crm, CrmAdmin):
+        raise _Skip("crm_cannot_edit_fields")
+    try:
+        changed = await crm.update_fields(EntityRef(EntityKind(cmd["entity"]), str(bitrix_id)), fields)
+    except ValueError as exc:
+        raise _Skip(f"bad_fields:{str(exc)[:120]}") from None
+    return ",".join(changed)
+
+
 async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
     action, params = cmd["action"], cmd.get("params") or {}
     if action == "marketing_email":
@@ -241,9 +327,11 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
     if action == "comment":  # custom flow "CRM note" step
         return await _flow_comment(settings, cmd)
     if action == "whatsapp":
-        # WhatsApp sending (templates, phone, consent, reply watch) belongs to sales, which marketing
-        # may not call; the step stays valid (same contract as the B2C backend) and is skipped.
-        raise _Skip("not_available_in_b2b")
+        return await _flow_whatsapp(cmd)
+    if action == "crm_move":  # custom flow "move to stage" step
+        return await _flow_move(settings, cmd)
+    if action == "crm_update":  # custom flow "update CRM fields" step
+        return await _flow_update(settings, cmd)
     if action == "flow_skip":  # custom flow step that cannot run for this contact
         raise _Skip(str(params.get("reason") or "skipped"))
     raise ApplicationError(f"Unknown marketing action: {action}", type="CrmUnknownAction", non_retryable=True)

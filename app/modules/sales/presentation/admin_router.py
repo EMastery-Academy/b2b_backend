@@ -37,6 +37,7 @@ from app.modules.sales.domain.whatsapp_catalog import (
     parse_overrides,
     placeholder_count,
 )
+from app.modules.sales.domain.whatsapp_catalog import parse_custom
 from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
 from app.core.errors import IntegrationUnavailableError, NotFoundError
 from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured
@@ -376,14 +377,15 @@ async def whatsapp_templates(
     except SendPulseError as exc:
         raise _bad_gateway(exc) from exc
     overrides = parse_overrides(settings.crm_whatsapp_templates)
+    custom = parse_custom(settings.crm_whatsapp_custom_templates)
     rows = []
     used: set[tuple[str, str]] = set()
-    for key in WHATSAPP_CATALOG:
-        entry = resolve_whatsapp(key, overrides)
+    for key in [*WHATSAPP_CATALOG, *custom]:
+        entry = resolve_whatsapp(key, overrides, custom)
         if entry is None:
             continue
         used.add((entry.name, entry.language))
-        rows.append(_template_row(entry, live.get((entry.name, entry.language))))
+        rows.append({**_template_row(entry, live.get((entry.name, entry.language))), "custom": key in custom})
     other = [
         {"template": name, "language": language, "status": row.get("status"), "category": row.get("category")}
         for (name, language), row in sorted(live.items())
@@ -412,13 +414,14 @@ async def submit_whatsapp_templates(
         live = await client.templates_by_key(refresh=True)
     except SendPulseError as exc:
         raise _bad_gateway(exc) from exc
-    unknown = [key for key in body.messages if key not in WHATSAPP_CATALOG]
+    custom = parse_custom(settings.crm_whatsapp_custom_templates)
+    unknown = [key for key in body.messages if key not in WHATSAPP_CATALOG and key not in custom]
     if unknown:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Unknown messages: {unknown}")
     overrides = parse_overrides(settings.crm_whatsapp_templates)
     results = []
-    for key in body.messages or list(WHATSAPP_CATALOG):
-        entry = resolve_whatsapp(key, overrides)
+    for key in body.messages or [*WHATSAPP_CATALOG, *custom]:
+        entry = resolve_whatsapp(key, overrides, custom)
         if entry is None or not entry.draft:
             continue
         if (entry.name, entry.language) in live:
@@ -453,7 +456,8 @@ async def send_whatsapp_test(
     if not any(same_phone(item, body.phone) for item in allowed):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Phone is not in CRM_TEST_RECIPIENTS")
     phone = normalize_phone(body.phone)
-    entry = resolve_whatsapp(body.message, parse_overrides(settings.crm_whatsapp_templates))
+    entry = resolve_whatsapp(body.message, parse_overrides(settings.crm_whatsapp_templates),
+                             parse_custom(settings.crm_whatsapp_custom_templates))
     if entry is None or phone is None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown message or invalid phone")
     client = _sendpulse(settings)

@@ -787,8 +787,11 @@ them through *Settings → Access permissions*.
 
 | Credential | Required access |
 |---|---|
-| **Inbound webhook** (`BITRIX24_WEBHOOK_URL`) | Scopes **crm, task, user** — nothing else (WhatsApp no longer uses business processes). Creating the two deal stages (`POST …/stages/ensure`) needs this webhook to belong to a portal **administrator**; afterwards it can be replaced by a non-admin one. Create it under a dedicated integration user whose CRM role can **read and edit all leads and deals** (not only their own), create tasks for other users, and start business processes. The webhook acts with that user's permissions. |
-| **Outbound webhook** (`BITRIX24_OUTBOUND_TOKEN`) | Events: Lead created/updated/deleted, Deal created/updated/deleted. Handler: the production URL in §5. |
+| **Inbound webhook** (`BITRIX24_WEBHOOK_URL`, and `BITRIX24_FALLBACK_WEBHOOK_URL`) | Scopes **crm, user_brief (or user), task, bizproc**. Create it under a dedicated integration user whose CRM role can **read and edit all leads, deals and contacts** (not only their own), create tasks for other users, and start business processes. The webhook acts with that user's permissions. Since 2026-12-15 the MCP and the dashboard can add, rename, reorder and delete stages and add/rename pipelines (§9.5): that needs the user to be a portal **administrator** (`crm.status.*`, `crm.category.*`). Editing the webhook's permissions in Bitrix keeps its URL; if Bitrix issues a new one, update both env vars. |
+| **Outbound webhook** (`BITRIX24_OUTBOUND_TOKEN`) | Events: **ONCRMLEADADD, ONCRMLEADUPDATE, ONCRMLEADDELETE, ONCRMDEALADD, ONCRMDEALUPDATE, ONCRMDEALDELETE, ONCRMDEALMOVETOCATEGORY, ONCRMCONTACTUPDATE**. Handler: `https://api.b2b.emasteryacademy.com/api/v1/crm/webhooks/bitrix24`. Bitrix sends no event when stages or pipelines are edited: the stage tools re-sync at once and «مزامنة مع Bitrix» / the hourly sweep catch edits made in Bitrix. |
+
+`crm_permissions` (MCP) and `GET /admin/crm/bitrix/permissions` compare what each endpoint holds with
+this list and count the outbound events received in the last 7 days.
 
 > The webhook used during testing grants nearly every scope on the portal. Replace it with the
 > minimal one above, and rotate the webhooks whose URLs were written into `docs/bitrix.txt` and
@@ -900,6 +903,49 @@ notifications, reporting robots and processes for other teams stay in Bitrix.
 After the cleanup, run one test lead end to end (§11) and check the customer receives each
 message exactly once.
 
+### 9.5 Managing the CRM from the MCP and the dashboard (2026-12-15)
+
+Everything below stays inside Sales Academy scope (`SalesAcademyCrm._scoped`) and is audited.
+
+| What | MCP tool | REST (`/admin/crm/bitrix`) | Scope |
+|---|---|---|---|
+| Fields of a lead/deal/contact | `crm_fields` | `GET /fields/{entity}` | crm:read |
+| Edit a lead's or deal's details | `crm_update_record` | `PATCH /{entity}/{id}` | crm:write |
+| Edit a deal's contact | `crm_update_contact` | `PATCH /contacts/{id}?deal_id=` | crm:write |
+| Convert a lead into a deal (pipeline + stage) | `crm_convert_lead` | `POST /lead/{id}/convert` | crm:write |
+| Move a deal to another pipeline | `crm_move_pipeline` | `POST /deal/{id}/pipeline` | crm:write |
+| Add / rename / recolour / reorder a stage | `crm_stage_create`, `crm_stage_update` | `POST /stages`, `PATCH /stages/{kind}/{id}` | integrations:admin |
+| Delete an empty stage (two steps on MCP) | `crm_stage_delete` | `DELETE /stages/{kind}/{id}` | integrations:admin |
+| Add / rename a pipeline | `crm_pipeline_create`, `crm_pipeline_rename` | `POST /pipelines`, `PATCH /pipelines/{id}` | integrations:admin |
+| Permission check | `crm_permissions` | `GET /permissions` | crm:read |
+
+- Record edits use neutral names (`first_name`, `company`, `emails` …; `RECORD_FIELDS` in
+  `integrations/application/ports.py`), configured custom fields, or a writable `UF_CRM_*` code.
+  Status, stage, pipeline and the backend's origin fields are never set this way. A lead's row
+  follows at once (`sync_lead_row`).
+- Stage delete refuses the CRM's system stages, the No Answer rungs and any stage that still holds
+  records. Lead statuses are shared with the other teams' campaigns.
+- Contact edits in Bitrix (`ONCRMCONTACTUPDATE`) reach the lead the contact was converted from
+  (`lead_sync.sync_contact`).
+
+**Stage automations** (custom flows on a stage). A flow trigger can now be a CRM stage
+(`{"on": "stage", "value": "lead:UC_X"}` or `deal:<stage id>`), and `wait_event` can wait for one. Two
+new steps: `crm_move {stage}` and `crm_update {fields}` (title, comments, assignee_id,
+source_description, amount). When a lead's status or a tracked deal's stage changes, sales publishes
+`sales.stage_changed`; marketing starts the flows on that stage (`mirror.on_stage_changed`). The
+flow's WhatsApp step is now **sent**: marketing publishes `marketing.whatsapp_requested` and sales
+sends it through the journey sender (approved template, test recipients, send log, reply watch),
+deduped by the flow's workflow id + step key. MCP: `stage_automations_list`,
+`stage_automations_attach` (draft → `flows_publish`). Flows key on email: a lead without one
+cannot start a flow.
+
+**Custom WhatsApp templates**: `whatsapp_template_save` writes `CRM_WHATSAPP_CUSTOM_TEMPLATES`
+(`{"key": {"category", "body", "params"}}`, a runtime setting); submit with
+`whatsapp_submit_templates`, wait for APPROVED in `whatsapp_templates`, then use the key in a flow.
+
+MCP resources: `b2b://reference/bitrix-permissions`, `b2b://reference/stages`,
+`b2b://reference/stage-automations`, `b2b://reference/messages`.
+
 ---
 
 ## 10. Configuration
@@ -925,6 +971,7 @@ message exactly once.
 | `CRM_SENDPULSE_BOT_ID` | `6a871cededd881baba0c51e2` | WhatsApp bot *Mastery Academy Business* |
 | `CRM_WHATSAPP_ENABLED` | `true` | Kill switch for every WhatsApp step |
 | `CRM_WHATSAPP_TEMPLATES` | `{}` | Optional renames: `{"deal_won": {"name": "mb_deal_won_v2"}}` (§7) |
+| `CRM_WHATSAPP_CUSTOM_TEMPLATES` | `{}` | Custom templates written by `whatsapp_template_save` (§9.5) |
 | `CRM_WHATSAPP_BOOKING_PATH` | — | Path for `https://emastryacademy.bitrix24.site/{{1}}` buttons when the lead has no link on that site |
 | `CRM_WHATSAPP_POLL_SECONDS` / `CRM_WHATSAPP_WATCH_DAYS` | `300` / `14` | Reply polling cadence and how long a contact is watched after our last send |
 | `CRM_SENDPULSE_NURTURE_BOOK_ID` | — | SendPulse mailing list for the long nurture (tag only when empty) |
