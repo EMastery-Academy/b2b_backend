@@ -33,6 +33,7 @@ POINTS: dict[str, int] = {
     "demo_requested": 20,
     "mql": 20,
     "offer_viewed": 15,  # opened the personalized price offer page (sales.company_page_viewed)
+    "needs_submitted": 25,  # sent the needs-analysis form of their company page (same event)
 }
 PRICING_CLICK = 15  # beh:pricing_click_* (a package button)
 

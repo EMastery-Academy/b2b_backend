@@ -716,6 +716,8 @@ SETUP_DEAL_FIELDS = (
                labels={"en": "Offer page link", "ar": "رابط عرض السعر"}), "crm_offer_url_field"),
     (FieldSpec(key=CustomField.ONBOARDING_URL.value, label="Onboarding page link", type="url",
                labels={"en": "Onboarding page link", "ar": "رابط صفحة التهيئة"}), "crm_onboarding_url_field"),
+    (FieldSpec(key=CustomField.NEEDS_URL.value, label="Needs analysis page link", type="url",
+               labels={"en": "Needs analysis page link", "ar": "رابط نموذج تحليل الاحتياج"}), "crm_needs_url_field"),
 )
 
 
@@ -957,8 +959,11 @@ async def publish_marketing_snapshot(
 
 
 class CompanyPageIn(BaseModel):
-    bitrix_deal_id: int = Field(gt=0)
-    kind: Literal["offer", "onboarding"] = "offer"
+    # Offer / onboarding pages need a deal; a needs page may be made for a company without one.
+    bitrix_deal_id: int | None = Field(default=None, gt=0)
+    kind: Literal["offer", "onboarding", "needs"] = "offer"
+    company: str | None = Field(default=None, max_length=200)
+    slug: str | None = Field(default=None, max_length=48, description="Needs pages: link slug, e.g. sasco")
 
 
 @router.get("/pages")
@@ -970,9 +975,20 @@ async def list_company_pages(
 ) -> list[dict]:
     from app.modules.sales.domain.offer_pricing import page_url
 
+    from app.modules.sales.infrastructure.needs_repository import NeedsRepository
+
     rows = await CrmRepository(session).list_company_pages(limit=limit)
+    needs = await NeedsRepository(session).responses_for([r["page_hash"] for r in rows if r["kind"] == "needs"])
     for row in rows:
         row["url"] = page_url(settings.crm_company_pages_base_url, row["kind"], row["slug"], row["page_hash"])
+        if row["kind"] == "needs":
+            response = needs.get(row["page_hash"]) or {}
+            row["needs"] = {
+                "status": response.get("status") or "new",
+                "progress_pct": int(response.get("progress_pct") or 0),
+                "submitted_at": response.get("submitted_at"),
+                "updated_at": response.get("updated_at"),
+            }
     return rows
 
 
@@ -982,7 +998,7 @@ def _stage_ids(raw: str | None) -> list[str]:
 
 @router.get("/pages/candidates")
 async def company_page_candidates(
-    kind: Literal["offer", "onboarding"] = "offer",
+    kind: Literal["offer", "onboarding", "needs"] = "offer",
     q: Annotated[str | None, Query(max_length=120)] = None,
     _: AdminUser = Depends(_read),
     session: AsyncSession = Depends(get_crm_session),
@@ -995,7 +1011,10 @@ async def company_page_candidates(
 
     repo = CrmRepository(session)
     stages = _stage_ids(settings.crm_onboarding_page_stages if kind == "onboarding" else settings.crm_offer_page_stages)
-    if kind == "offer":
+    if kind == "needs":  # any open deal of ours may get one: the offer stages plus the earlier pipeline stages
+        semantic = await repo.stage_map("deal")
+        stages = list(dict.fromkeys([*(stage for stage, key in semantic.items() if key != "lost"), *stages]))
+    if kind in ("offer", "needs"):
         semantic = await repo.stage_map("deal")
         stages += [stage for stage, key in semantic.items() if key == "hesitant" and stage not in stages]
     if not stages:
@@ -1088,11 +1107,32 @@ async def create_company_page(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Create (or refresh) the offer / onboarding page of a deal now, whatever its stage."""
+    """Create (or refresh) the offer / onboarding page of a deal now, whatever its stage; or a
+    needs-analysis page for a deal or for a company without a deal (``company``)."""
     from app.modules.sales.application.company_pages import CompanyPageService
 
     if _mirror_active(settings):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MIRROR_READ_ONLY)
+    if body.kind == "needs":
+        from app.modules.sales.application.needs_pages import NeedsError, NeedsPageService
+        from app.modules.sales.infrastructure.needs_repository import NeedsRepository
+
+        if not body.bitrix_deal_id and not (body.company or "").strip():
+            raise HTTPException(status_code=422, detail="bitrix_deal_id or company is required")
+        needs = NeedsPageService(
+            CrmRepository(session), NeedsRepository(session), _crm(settings) if body.bitrix_deal_id else None, settings
+        )
+        try:
+            page = await needs.create(bitrix_deal_id=body.bitrix_deal_id, company=body.company, slug=body.slug,
+                                      created_by=f"admin:{getattr(admin, 'email', '')}")
+        except NeedsError as exc:
+            code = 404 if exc.code in {"deal_not_found", "not_found"} else 422
+            raise HTTPException(status_code=code, detail=exc.code) from exc
+        except CrmError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        return {"hash": page["page_hash"], "kind": page["kind"], "url": needs.url(page), "config": None}
+    if not body.bitrix_deal_id:
+        raise HTTPException(status_code=422, detail="bitrix_deal_id is required")
 
     service = CompanyPageService(CrmRepository(session), _crm(settings), settings)
     try:
