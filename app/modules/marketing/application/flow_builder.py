@@ -19,7 +19,7 @@ from typing import Any
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.errors import ValidationError
-from app.modules.marketing.application.flows import sales_whatsapp_templates
+from app.modules.marketing.application.flows import sales_stages, sales_whatsapp_templates
 from app.modules.marketing.domain import flows
 from app.modules.marketing.infrastructure.flow_repository import FlowRepository
 from app.modules.marketing.infrastructure.repositories import MarketingRepository
@@ -46,7 +46,7 @@ NOT_BY_TAGS = {
     "S16": "built in ActiveCampaign from tags",
     "S17": "built in ActiveCampaign from tags",
 }
-STEP_TYPES = ("send_email", "rep_task", "add_tag", "comment", "whatsapp", "wait")
+STEP_TYPES = ("send_email", "rep_task", "add_tag", "comment", "whatsapp", "wait", "crm_move", "crm_update")
 
 
 class FlowBuildError(ValidationError):
@@ -59,14 +59,18 @@ class FlowBuildError(ValidationError):
 
 @dataclass(frozen=True)
 class Trigger:
-    kind: str  # "tag" | "segment"
-    value: str  # the tag (group:value) or the segment code (S01..)
+    kind: str  # "tag" | "segment" | "stage"
+    value: str  # the tag (group:value), the segment code (S01..) or the stage (lead:<id> / deal:<id>)
 
     def props(self) -> dict[str, Any]:
         if self.kind == "tag":
             return {"on": "tag_added", "value": self.value}
+        if self.kind == "stage":
+            if not flows.STAGE.match(self.value):
+                raise FlowBuildError("stage looks like lead:<status id> or deal:<stage id>")
+            return {"on": "stage", "value": self.value}
         if self.kind != "segment":
-            raise FlowBuildError("trigger kind is tag or segment")
+            raise FlowBuildError("trigger kind is tag, segment or stage")
         code = self.value.upper()
         if code in NOT_BY_TAGS:
             raise FlowBuildError(f"{code} cannot start a flow directly: {NOT_BY_TAGS[code]}")
@@ -80,6 +84,8 @@ class Trigger:
         """Tags of a contact this trigger admits (for the simulation)."""
         if self.kind == "tag":
             return [self.value]
+        if self.kind == "stage":
+            return []
         return list(SEGMENT_TAGS.get(self.value.upper(), ((), (), ""))[0])
 
     def sample_events(self) -> list[dict[str, Any]]:
@@ -157,7 +163,9 @@ async def graph_issues(
         emails = [choice["key"] for choice in await email_choices(session)]
     templates = sales_whatsapp_templates()
     whatsapp = [str(t["key"]) for t in templates] if templates is not None else None
-    return flows.validate(graph, emails=emails, whatsapp=whatsapp)
+    stage_rows = await sales_stages()
+    stages = [str(row["key"]) for row in stage_rows] if stage_rows is not None else None
+    return flows.validate(graph, emails=emails, whatsapp=whatsapp, stages=stages)
 
 
 @dataclass(frozen=True)

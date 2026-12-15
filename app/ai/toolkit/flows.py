@@ -177,7 +177,7 @@ async def create(ctx: ToolContext, data: CreateIn) -> dict[str, Any]:
 
 class Step(Input):
     model_config = ConfigDict(extra="allow")
-    type: Literal["send_email", "rep_task", "add_tag", "comment", "whatsapp", "wait"]
+    type: Literal["send_email", "rep_task", "add_tag", "comment", "whatsapp", "wait", "crm_move", "crm_update"]
 
 
 class FromTriggerIn(Input):
@@ -186,7 +186,9 @@ class FromTriggerIn(Input):
     steps: list[Step] = Field(
         min_length=1, max_length=78,
         description='In order. send_email {template_key, branch?}; rep_task {signal}; add_tag {tag}; comment '
-                    '{text}; whatsapp {template}; wait {amount, unit: minutes|hours|days, business_hours?}')
+                    '{text}; whatsapp {template}; wait {amount, unit: minutes|hours|days, business_hours?}; '
+                    'crm_move {stage: lead:<id>|deal:<id>}; crm_update {fields: {title|comments|assignee_id|'
+                    'source_description|amount: value}}')
     exit_tags: list[str] | None = Field(default=None, max_length=20, description="Default: flag:duplicate")
     exit_intent: int | None = Field(default=None, ge=1, le=500)
     reentry: Literal["once", "monthly"] = "once"

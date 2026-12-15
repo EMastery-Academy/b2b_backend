@@ -28,13 +28,15 @@ from typing import Any
 
 from app.core.config import Settings
 from app.core.errors import DomainError, NotFoundError, ValidationError
-from app.modules.integrations.application.ports import CrmProvider
+from app.modules.integrations.application.ports import CrmAdmin, CrmProvider
 from app.modules.integrations.domain.conventions import ORIGINATOR_ID
+from app.modules.integrations.domain.errors import CrmCapabilityUnavailable
 from app.modules.integrations.domain.models import (
     CrmRecord,
     EntityKind,
     EntityRef,
     RecordChanges,
+    StageGroup,
     TaskDraft,
 )
 from app.modules.sales.application.crm import int_id, ref
@@ -51,6 +53,30 @@ RESERVED_TAG_AREAS: tuple[str, ...] = tuple(sorted({
     "beh", "evt", "form", "invite", "visitor", "flow", "list", "ac", "milestone", "lead", "db", "sendpulse",
 }))
 RESERVED_TAG_PREFIXES: tuple[str, ...] = ("SA-",)
+
+
+CONVERTED_STATUS = "CONVERTED"  # Bitrix's converted-lead status ("Good Lead" on this portal)
+COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+# The CRM's own stages (Bitrix refuses or breaks without them); deal ids may carry "C<n>:".
+SYSTEM_STAGES = frozenset({"NEW", "CONVERTED", "JUNK", "WON", "LOSE", "PREPARATION"})
+# Inbound webhook scopes the backend needs: scope -> names that satisfy it.
+REQUIRED_SCOPES: dict[str, frozenset[str]] = {
+    "crm": frozenset({"crm"}),
+    "user_brief": frozenset({"user_brief", "user", "user_basic"}),
+    "task": frozenset({"task", "tasks"}),
+    "bizproc": frozenset({"bizproc"}),
+}
+# Outbound webhook events the backend handles (Bitrix: Developer resources -> Outbound webhook).
+OUTBOUND_EVENTS: dict[str, str] = {
+    "ONCRMLEADADD": "new leads are adopted into a journey",
+    "ONCRMLEADUPDATE": "status moves, edits and the No Answer ladder",
+    "ONCRMLEADDELETE": "deleted leads leave every list and count",
+    "ONCRMDEALADD": "converted deals start the deal journey",
+    "ONCRMDEALUPDATE": "deal stage moves and edits",
+    "ONCRMDEALDELETE": "deleted deals stop their journey",
+    "ONCRMDEALMOVETOCATEGORY": "deals moved to another pipeline",
+    "ONCRMCONTACTUPDATE": "contact edits (name, email, phone) reach the lead",
+}
 
 
 class OutOfScopeError(DomainError):
@@ -165,6 +191,21 @@ def record_view(record: CrmRecord, url: str | None = None) -> dict[str, Any]:
     if url:
         data["url"] = url
     return _plain(data)
+
+
+async def stage_catalog() -> list[dict[str, Any]]:
+    """The synced CRM stages as flow keys (``lead:<id>`` / ``deal:<id>``) for the flow builder."""
+    from app.modules.sales.infrastructure.database import crm_session
+    from app.modules.sales.infrastructure.repositories import CrmRepository
+
+    async with crm_session() as session:
+        rows = await CrmRepository(session).list_stage_map()
+    return [
+        {"key": f"{row['entity_type']}:{row['bitrix_stage_id']}", "name": row.get("name"),
+         "entity": row["entity_type"], "pipeline": None if row["entity_type"] == "lead" else str(row.get("category_id") or 0),
+         "semantic_key": row.get("semantic_key")}
+        for row in rows
+    ]
 
 
 class SalesAcademyCrm:
@@ -323,6 +364,266 @@ class SalesAcademyCrm:
         return {"entity": entity, "id": str(entity_id), "from": before, "to": target, "to_name": match.name,
                 "changed": before != target}
 
+    # ------------------------------------------------------------------ record edits (CrmAdmin)
+
+    def _admin(self) -> CrmAdmin:
+        if not isinstance(self._crm, CrmAdmin):
+            raise CrmCapabilityUnavailable(f"the {getattr(self._crm, 'name', 'CRM')} provider cannot do this")
+        return self._crm
+
+    async def fields(self, entity: str) -> list[dict[str, Any]]:
+        """Every field of a lead, deal or contact: code, neutral name, type, writable."""
+        if entity not in ("lead", "deal", "contact"):
+            raise ValidationError("entity must be lead, deal or contact")
+        return await self._admin().field_schema(EntityKind(entity))
+
+    async def update_fields(self, entity: str, entity_id: str | int, fields: dict[str, Any]) -> dict[str, Any]:
+        """Edit a Sales Academy lead or deal (neutral names, custom fields, writable UF_CRM_ codes).
+        A lead's local row follows at once (name, email, phone, company, rep), like a CRM edit."""
+        if not fields:
+            raise ValidationError("Nothing to change: pass at least one field")
+        record = await self._scoped(entity, entity_id)
+        try:
+            changed = await self._admin().update_fields(record.ref, fields)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        synced: dict[str, Any] = {}
+        if entity == "lead":
+            synced = await self._sync_local_lead(entity_id)
+        return {"entity": entity, "id": str(entity_id), "changed": changed, "local": sorted(synced)}
+
+    async def update_contact(self, contact_id: str | int, fields: dict[str, Any], *, deal_id: str | int) -> dict[str, Any]:
+        """Edit the contact of a Sales Academy deal (reachable only through that deal)."""
+        deal = await self._scoped("deal", deal_id)
+        if str(deal.contact_id or "") != str(contact_id):
+            raise OutOfScopeError(f"contact {contact_id} is not the contact of deal {deal_id}")
+        try:
+            changed = await self._admin().update_fields(EntityRef(EntityKind.CONTACT, str(contact_id)), fields)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        return {"entity": "contact", "id": str(contact_id), "changed": changed}
+
+    async def _sync_local_lead(self, bitrix_lead_id: str | int) -> dict[str, Any]:
+        from app.modules.sales.application.lead_sync import sync_lead_row
+
+        bitrix_id = int_id(bitrix_lead_id)
+        row = await self._repo.get_lead_by_bitrix(bitrix_id) if bitrix_id is not None else None
+        if row is None:
+            return {}
+        return await sync_lead_row(self._repo, row, await self._crm.get(ref("lead", bitrix_lead_id)))
+
+    async def _pipeline_stage(self, pipeline: str, stage_id: str) -> Any:
+        stages = await self._crm.list_stages(EntityKind.DEAL, str(pipeline))
+        match = next((stage for stage in stages if stage.id == stage_id), None)
+        if match is None:
+            names = ", ".join(f"{stage.id} ({stage.name})" for stage in stages[:40])
+            raise ValidationError(f"{stage_id} is not a stage of pipeline {pipeline}. Valid: {names}")
+        return match
+
+    async def _check_pipeline(self, pipeline: str) -> None:
+        if not any(item.id == str(pipeline) for item in await self._crm.list_pipelines()):
+            raise ValidationError(f"pipeline {pipeline} does not exist (see crm.pipelines)")
+
+    async def convert_lead(self, bitrix_lead_id: str | int, *, pipeline: str, stage_id: str | None = None,
+                           title: str | None = None, amount: Any = None, currency: str | None = None) -> dict[str, Any]:
+        """Lead -> contact + deal in ``pipeline`` / ``stage_id`` (its first stage by default); the lead
+        goes to CONVERTED. Idempotent: a lead that already has a deal returns that deal."""
+        record = await self._scoped("lead", bitrix_lead_id)
+        existing = await self._crm.deals_for_lead(str(bitrix_lead_id))
+        if existing:
+            deal = existing[0]
+            return {"lead_id": str(bitrix_lead_id), "deal_id": deal.ref.id, "pipeline": deal.pipeline,
+                    "stage_id": deal.status, "created": False, "url": self._crm.record_url(deal.ref)}
+        await self._check_pipeline(pipeline)
+        if stage_id is None:
+            stages = [s for s in await self._crm.list_stages(EntityKind.DEAL, str(pipeline)) if s.group == StageGroup.OPEN]
+            if not stages:
+                raise ValidationError(f"pipeline {pipeline} has no open stage")
+            stage_id = stages[0].id
+        else:
+            await self._pipeline_stage(pipeline, stage_id)
+        admin = self._admin()
+        contact_id = record.contact_id
+        if not contact_id:
+            contact: dict[str, Any] = {"first_name": record.first_name or record.title or "—"}
+            if record.last_name:
+                contact["last_name"] = record.last_name
+            if record.emails:
+                contact["emails"] = list(record.emails)
+            if record.phones:
+                contact["phones"] = list(record.phones)
+            if record.position:
+                contact["position"] = record.position
+            if record.assignee_id:
+                contact["assignee_id"] = record.assignee_id
+            contact_id = await admin.create_contact(contact)
+        deal_fields: dict[str, Any] = {
+            "title": (title or record.company or record.title or f"Lead {bitrix_lead_id}")[:250],
+            "contact_id": contact_id, "pipeline": str(pipeline), "stage_id": stage_id, "lead_id": str(bitrix_lead_id),
+            "source_description": record.source_description or SALES_ACADEMY_SOURCE,
+        }
+        if record.assignee_id:
+            deal_fields["assignee_id"] = record.assignee_id
+        if amount not in (None, ""):
+            deal_fields["amount"] = amount
+        if currency:
+            deal_fields["currency"] = currency
+        deal_id = await admin.create_deal(deal_fields)
+        await self._crm.update(record.ref, RecordChanges(status=CONVERTED_STATUS))
+        row = await self._repo.get_lead_by_bitrix(int(bitrix_lead_id))
+        if row is not None:
+            await self._repo.update_lead(row["lead_id"], bitrix_deal_id=int(deal_id), bitrix_status_id=CONVERTED_STATUS)
+        return {"lead_id": str(bitrix_lead_id), "deal_id": str(deal_id), "contact_id": str(contact_id),
+                "pipeline": str(pipeline), "stage_id": stage_id, "created": True,
+                "url": self._crm.record_url(ref("deal", deal_id))}
+
+    async def move_deal_pipeline(self, deal_id: str | int, *, pipeline: str, stage_id: str | None = None) -> dict[str, Any]:
+        """Move a Sales Academy deal to another pipeline (its first open stage unless ``stage_id``)."""
+        record = await self._scoped("deal", deal_id)
+        await self._check_pipeline(pipeline)
+        if stage_id is None:
+            stages = [s for s in await self._crm.list_stages(EntityKind.DEAL, str(pipeline)) if s.group == StageGroup.OPEN]
+            if not stages:
+                raise ValidationError(f"pipeline {pipeline} has no open stage")
+            stage_id = stages[0].id
+        else:
+            await self._pipeline_stage(pipeline, stage_id)
+        before = (record.pipeline or "0", record.status)
+        if before == (str(pipeline), stage_id):
+            return {"deal_id": str(deal_id), "pipeline": str(pipeline), "stage_id": stage_id, "changed": False}
+        await self._admin().move_deal_pipeline(str(deal_id), str(pipeline), stage_id)
+        category = self._settings.crm_deal_category_id
+        return {"deal_id": str(deal_id), "from": {"pipeline": before[0], "stage_id": before[1]},
+                "pipeline": str(pipeline), "stage_id": stage_id, "changed": True,
+                "leaves_sales_academy_scope": category is not None and str(category) != str(pipeline)}
+
+    # ------------------------------------------------------------------ stages and pipelines (CrmAdmin)
+
+    async def _resync_stages(self) -> None:
+        from app.modules.sales.application.services import sync_stage_map
+
+        await sync_stage_map(self._repo, self._crm, sales_category_id=self._settings.crm_deal_category_id or 0)
+
+    @staticmethod
+    def _kind(kind: str) -> EntityKind:
+        if kind not in ("lead", "deal"):
+            raise ValidationError("kind must be lead or deal")
+        return EntityKind(kind)
+
+    async def create_stage(self, kind: str, *, name: str, pipeline: str | None = None, sort: int | None = None,
+                           color: str | None = None, group: str = "open") -> dict[str, Any]:
+        name = (name or "").strip()
+        if not name or len(name) > 100:
+            raise ValidationError("The stage needs a name (at most 100 characters)")
+        if color and not COLOR.match(color):
+            raise ValidationError("color is #RRGGBB")
+        try:
+            stage_group = StageGroup(group)
+        except ValueError as exc:
+            raise ValidationError("group is open or lost (won stages are fixed by the CRM)") from exc
+        if stage_group == StageGroup.WON:
+            raise ValidationError("group is open or lost (won stages are fixed by the CRM)")
+        entity = self._kind(kind)
+        if entity == EntityKind.DEAL:
+            pipeline = str(pipeline if pipeline is not None else (self._settings.crm_deal_category_id or 0))
+            await self._check_pipeline(pipeline)
+        try:
+            stage = await self._admin().create_stage(entity, name=name, pipeline=pipeline, sort=sort, color=color,
+                                                     group=stage_group)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        await self._resync_stages()
+        return {"created": _plain(asdict(stage))}
+
+    async def update_stage(self, kind: str, stage_id: str, *, pipeline: str | None = None, name: str | None = None,
+                           sort: int | None = None, color: str | None = None) -> dict[str, Any]:
+        if name is not None and not 0 < len(name.strip()) <= 100:
+            raise ValidationError("name must be 1–100 characters")
+        if color and not COLOR.match(color):
+            raise ValidationError("color is #RRGGBB")
+        if name is None and sort is None and not color:
+            raise ValidationError("Nothing to change: pass name, sort or color")
+        entity = self._kind(kind)
+        if entity == EntityKind.DEAL and pipeline is None:
+            pipeline = str(self._settings.crm_deal_category_id or 0)
+        try:
+            stage = await self._admin().update_stage(entity, stage_id, pipeline=pipeline,
+                                                     name=name.strip() if name else None, sort=sort, color=color)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        await self._resync_stages()
+        return {"updated": _plain(asdict(stage))}
+
+    async def delete_stage(self, kind: str, stage_id: str, *, pipeline: str | None = None) -> dict[str, Any]:
+        """Only an empty, non-system stage that no automation is set up to use."""
+        entity = self._kind(kind)
+        if entity == EntityKind.DEAL and pipeline is None:
+            pipeline = str(self._settings.crm_deal_category_id or 0)
+        bare = stage_id.split(":")[-1]
+        if bare in SYSTEM_STAGES:
+            raise ValidationError(f"{stage_id} is a system stage of the CRM and cannot be deleted")
+        if entity == EntityKind.LEAD:
+            from app.modules.sales.domain.no_answer import parse_rungs
+
+            ladder = {status for rung in parse_rungs(self._settings.crm_lead_no_answer_status_ids) for status in rung}
+            if stage_id in ladder:
+                raise ValidationError(f"{stage_id} is a rung of the No Answer ladder (CRM_LEAD_NO_ANSWER_STATUS_IDS)")
+        admin = self._admin()
+        if await admin.stage_has_records(entity, stage_id, pipeline=pipeline):
+            raise ValidationError(f"{stage_id} still holds {entity.value}s: move them out first")
+        try:
+            await admin.delete_stage(entity, stage_id, pipeline=pipeline)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        await self._resync_stages()
+        return {"deleted": stage_id, "kind": kind, "pipeline": pipeline}
+
+    async def create_pipeline(self, name: str, *, sort: int | None = None) -> dict[str, Any]:
+        name = (name or "").strip()
+        if not name or len(name) > 100:
+            raise ValidationError("The pipeline needs a name (at most 100 characters)")
+        try:
+            pipeline = await self._admin().create_pipeline(name, sort=sort)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        await self._resync_stages()
+        stages = await self._crm.list_stages(EntityKind.DEAL, pipeline.id)
+        return {"created": _plain(asdict(pipeline)), "stages": [_plain(asdict(stage)) for stage in stages]}
+
+    async def rename_pipeline(self, pipeline_id: str, name: str) -> dict[str, Any]:
+        name = (name or "").strip()
+        if not name or len(name) > 100:
+            raise ValidationError("The pipeline needs a name (at most 100 characters)")
+        try:
+            pipeline = await self._admin().rename_pipeline(str(pipeline_id), name)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        return {"updated": _plain(asdict(pipeline))}
+
+    async def permissions(self) -> dict[str, Any]:
+        """Bitrix scopes each endpoint holds vs. what the backend needs, and which outbound events
+        arrived in the last 7 days (the outbound webhook's checklist)."""
+        granted = await self._admin().granted_scopes() if isinstance(self._crm, CrmAdmin) else None
+        endpoints: dict[str, Any] = {}
+        for name, value in (granted or {}).items():
+            if isinstance(value, str):
+                endpoints[name] = {"error": value, "missing": sorted(REQUIRED_SCOPES)}
+            else:
+                have = set(value)
+                missing = sorted(scope for scope, alternatives in REQUIRED_SCOPES.items() if not have & alternatives)
+                endpoints[name] = {"scopes": sorted(have), "missing": missing}
+        received = await self._repo.inbound_event_counts(days=7) if hasattr(self._repo, "inbound_event_counts") else {}
+        events = [{"event": name, "purpose": purpose, "received_7d": int(received.get(name, 0))}
+                  for name, purpose in OUTBOUND_EVENTS.items()]
+        return {
+            "inbound_webhook": {"required": {k: sorted(v) for k, v in REQUIRED_SCOPES.items()},
+                                "endpoints": endpoints,
+                                "admin_needed_for": "creating, editing and deleting stages and pipelines"},
+            "outbound_webhook": {"events": events,
+                                 "note": "Bitrix sends no event for stage or pipeline edits; stage tools re-sync at once"},
+            "probe": await self._crm.probe(),
+        }
+
     async def mark_no_answer(self, bitrix_lead_id: str | int) -> dict[str, Any]:
         """The rep's call was not answered: move the lead to No Answer 1 (the journey runs the ladder)."""
         from app.modules.sales.domain.no_answer import rules_from
@@ -344,6 +645,7 @@ __all__ = [
     "RESERVED_TAG_AREAS",
     "RESERVED_TAG_PREFIXES",
     "SalesAcademyCrm",
+    "stage_catalog",
     "check_manual_tag",
     "record_view",
 ]

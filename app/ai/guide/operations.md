@@ -17,6 +17,22 @@ you, within their permissions; everything you change is recorded in the audit lo
 - Leads, segments (S01–S17), tags and the timeline: `leads_*` tools.
 - Pipeline stages, deals and funnel stats: `pipeline_*` tools.
 - Bitrix records (lead, deal, contact) and write-backs (notes, tasks): `crm_*` tools.
+
+## Stages, pipelines and stage automations
+- Edit a lead's or deal's details with `crm_update_record` (read `crm_fields` first); a deal's contact with
+  `crm_update_contact`. Status and pipeline change only through `crm_move` / `crm_move_pipeline`.
+- Convert a lead into a deal in a chosen pipeline and stage with `crm_convert_lead`.
+- Stages and pipelines: `crm_stage_create`, `crm_stage_update`, `crm_stage_delete` (empty stages only, two
+  steps), `crm_pipeline_create`, `crm_pipeline_rename`. They need `integrations:admin`. The lead status
+  list is **shared with other teams' campaigns**: tell the user before adding, renaming or deleting one.
+- What runs at a stage: `stage_automations_list`. To send messages when a lead enters a stage, build a
+  draft with `stage_automations_attach` (WhatsApp, email, waits, rep task, tag, note, move, field update),
+  show the user the steps and the simulation, then `flows_publish` (dry run first).
+- Message content: `whatsapp_template_save` for a custom WhatsApp text (then `whatsapp_submit_templates`
+  and wait for Meta's approval); `emails_save_draft` / `emails_publish` for emails.
+- If a Bitrix call is refused for permissions, run `crm_permissions` and tell the user which scope or
+  admin right the webhook lacks. References: `b2b://reference/stages`, `b2b://reference/stage-automations`,
+  `b2b://reference/messages`, `b2b://reference/bitrix-permissions`.
 - ActiveCampaign contacts, tags, lists and automations: `activecampaign_*` tools.
 - Built-in marketing automations and custom flows (graph of trigger → steps): `automations_*`, `flows_*`.
 - Email templates (studio), one-off sends and segment campaigns: `emails_*`.

@@ -9,6 +9,9 @@ from uuid import UUID, uuid4
 import pytest
 
 import app.ai.toolkit.crm  # noqa: F401 - registers tools
+import app.ai.toolkit.crm_stages  # noqa: F401
+import app.ai.toolkit.stage_automations  # noqa: F401
+import app.ai.toolkit.whatsapp  # noqa: F401
 import app.ai.toolkit.leads  # noqa: F401
 import app.ai.toolkit.pipeline  # noqa: F401
 from app.ai.toolkit.base import TOOLKIT, AiAdmin, ToolContext
@@ -17,6 +20,8 @@ from app.core.mcp.toolkit import Risk, run_tool
 from app.modules.identity.domain.scopes import (
     CRM_READ,
     CRM_WRITE,
+    INTEGRATIONS_ADMIN,
+    MARKETING_WRITE,
     SALES_READ,
     SALES_WRITE,
 )
@@ -50,10 +55,14 @@ def anyio_backend() -> str:
 
 def test_tools_registered_with_scopes_matching_the_routes() -> None:
     ours = {name: item for name, item in TOOLKIT.items() if name.startswith(OURS)}
-    assert len(ours) == 30
+    assert len(ours) == 41
+    stage_admin = {"crm.stage_create", "crm.stage_update", "crm.stage_delete", "crm.pipeline_create",
+                   "crm.pipeline_rename"}
     for name, item in ours.items():
         assert item.scopes, name
-        if name.startswith("crm."):
+        if name in stage_admin:
+            expected = (INTEGRATIONS_ADMIN,)
+        elif name.startswith("crm."):
             expected = (CRM_WRITE,) if item.risk is not Risk.READ else (CRM_READ, CRM_WRITE)
         else:
             expected = (SALES_WRITE,) if item.risk is not Risk.READ else (SALES_READ, SALES_WRITE)
@@ -64,6 +73,15 @@ def test_tools_registered_with_scopes_matching_the_routes() -> None:
     assert TOOLKIT["leads.journey_stop"].risk is Risk.DESTRUCTIVE
     assert TOOLKIT["crm.move"].risk is Risk.WRITE and TOOLKIT["crm.mark_no_answer"].risk is Risk.WRITE
     assert TOOLKIT["leads.sync_from_crm"].risk is Risk.WRITE
+    assert TOOLKIT["crm.stage_delete"].risk is Risk.DESTRUCTIVE
+    assert TOOLKIT["crm.stage_delete"].capability == "destructive"
+    for name in ("crm.update_record", "crm.update_contact", "crm.convert_lead", "crm.move_pipeline",
+                 "crm.stage_create", "crm.stage_update", "crm.pipeline_create", "crm.pipeline_rename"):
+        assert TOOLKIT[name].risk is Risk.WRITE, name
+    assert TOOLKIT["crm.permissions"].risk is Risk.READ and TOOLKIT["crm.fields"].risk is Risk.READ
+    assert TOOLKIT["stage_automations.attach"].scopes == (MARKETING_WRITE,)
+    assert TOOLKIT["stage_automations.attach"].risk is Risk.WRITE
+    assert TOOLKIT["stage_automations.list"].risk is Risk.READ
 
 
 def test_reference_resources_and_prompts_registered() -> None:
@@ -71,7 +89,9 @@ def test_reference_resources_and_prompts_registered() -> None:
     from app.ai.mcp.resources import EXTRA
 
     uris = {resource.uri for resource in EXTRA}
-    assert {"b2b://reference/tags", "b2b://reference/segments"} <= uris
+    assert {"b2b://reference/tags", "b2b://reference/segments", "b2b://reference/stages",
+            "b2b://reference/stage-automations", "b2b://reference/bitrix-permissions",
+            "b2b://reference/messages"} <= uris
     assert {"investigate-lead", "weekly-pipeline-review"} <= {prompt.name for prompt in PROMPTS}
     tags = next(r for r in EXTRA if r.uri == "b2b://reference/tags").reader()
     assert "SA-Booked" in tags and "time:month" in tags and "plan:start" in tags

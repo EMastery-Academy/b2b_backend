@@ -28,6 +28,7 @@ from app.modules.integrations.domain.models import (
     RecordChange,
     RecordChanges,
     Stage,
+    StageGroup,
     StageSpec,
     TaskDraft,
     WhatsAppTemplateMessage,
@@ -72,6 +73,45 @@ class CrmProvider(Protocol):
     def record_url(self, ref: EntityRef) -> str | None: ...  # link for the rep, None if unknown
     def health(self) -> list[EndpointStatus]: ...
     async def probe(self) -> Mapping[str, Any]: ...  # live check: {"ok", "user_id"?, "admin"?, "error"?}
+
+
+# Neutral field names for ``CrmAdmin.update_fields`` / ``create_*`` (adapters map them to their own
+# codes). Custom fields use their ``CustomField`` value; a provider may also accept its raw codes
+# (Bitrix ``UF_CRM_*``) when its field schema says they are writable.
+RECORD_FIELDS: dict[str, frozenset[str]] = {
+    "lead": frozenset({"title", "first_name", "last_name", "company", "position", "comments", "emails", "phones",
+                       "website", "assignee_id", "source_id", "source_description", "amount", "currency",
+                       "country_code"}),
+    "deal": frozenset({"title", "comments", "assignee_id", "amount", "currency", "source_id",
+                       "source_description", "contact_id"}),
+    "contact": frozenset({"first_name", "last_name", "position", "comments", "emails", "phones", "assignee_id"}),
+}
+
+
+@runtime_checkable
+class CrmAdmin(Protocol):
+    """Optional CRM configuration and full record edits (Bitrix today). Callers check
+    ``isinstance(provider, CrmAdmin)`` and degrade with ``CrmCapabilityUnavailable`` otherwise."""
+
+    async def field_schema(self, kind: EntityKind) -> list[dict[str, Any]]: ...
+    async def update_fields(self, ref: EntityRef, fields: Mapping[str, Any]) -> list[str]: ...
+    async def create_contact(self, fields: Mapping[str, Any]) -> str: ...
+    async def create_deal(self, fields: Mapping[str, Any]) -> str: ...
+    async def move_deal_pipeline(self, deal_id: str, pipeline: str, stage_id: str) -> None: ...
+    async def create_stage(
+        self, kind: EntityKind, *, name: str, pipeline: str | None = None, sort: int | None = None,
+        color: str | None = None, group: StageGroup = StageGroup.OPEN,
+    ) -> Stage: ...
+    async def update_stage(
+        self, kind: EntityKind, stage_id: str, *, pipeline: str | None = None, name: str | None = None,
+        sort: int | None = None, color: str | None = None,
+    ) -> Stage: ...
+    async def delete_stage(self, kind: EntityKind, stage_id: str, *, pipeline: str | None = None) -> None: ...
+    async def stage_has_records(self, kind: EntityKind, stage_id: str, *, pipeline: str | None = None) -> bool: ...
+    async def create_pipeline(self, name: str, *, sort: int | None = None) -> Pipeline: ...
+    async def rename_pipeline(self, pipeline_id: str, name: str) -> Pipeline: ...
+    # Per endpoint: the scopes it holds, or the error code it answered. None: the provider cannot tell.
+    async def granted_scopes(self) -> dict[str, list[str] | str] | None: ...
 
 
 @runtime_checkable

@@ -57,8 +57,8 @@ STATUSES = ("draft", "published", "paused", "archived")
 # Every custom flow ends for duplicates and customers unless the author removes these.
 DEFAULT_EXIT_TAGS = ("flag:duplicate",)
 
-TRIGGER_ON = ("event", "tag_added", "signal", "intent")
-WAIT_ON = ("event", "tag_added", "signal")
+TRIGGER_ON = ("event", "tag_added", "signal", "intent", "stage")
+WAIT_ON = ("event", "tag_added", "signal", "stage")
 EVENTS = tuple(e.value for e in MarketingEvent) + ("pricing_visit",)
 SIGNALS = tuple(POINTS)
 CONDITION_CHECKS = ("has_tag", "intent_at_least", "is_lead")
@@ -70,6 +70,10 @@ _ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _TAG = re.compile(r"^[a-z0-9_-]{1,30}:[a-z0-9_.-]{1,60}$")
 _KEY = re.compile(r"^[a-z0-9_]{1,60}$")
 FLOW_ID = re.compile(r"^[a-z0-9]{10,16}$")
+# A CRM stage: "lead:<status id>" or "deal:<stage id>" (deal ids may carry Bitrix's "C<n>:" prefix).
+STAGE = re.compile(r"^(lead|deal):[A-Za-z0-9_\-]{1,40}(:[A-Za-z0-9_\-]{1,40})?$")
+# What a "update CRM fields" step may set (neutral names; the CRM port maps them).
+CRM_UPDATE_FIELDS = ("title", "comments", "assignee_id", "source_description", "amount")
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,8 @@ NODE_TYPES: dict[str, NodeType] = {
         NodeType("add_tag", "action", ("next",), "إضافة وسم", "Add tag"),
         NodeType("comment", "action", ("next",), "ملاحظة في Bitrix", "Bitrix note"),
         NodeType("whatsapp", "action", ("next",), "قالب واتساب", "WhatsApp template"),
+        NodeType("crm_move", "action", ("next",), "نقل إلى مرحلة", "Move to stage"),
+        NodeType("crm_update", "action", ("next",), "تحديث بيانات Bitrix", "Update CRM fields"),
         NodeType("wait", "control", ("next",), "انتظار", "Wait"),
         NodeType("wait_event", "control", ("event", "timeout"), "انتظار حدث", "Wait for event"),
         NodeType("condition", "logic", ("yes", "no"), "شرط", "Condition"),
@@ -184,7 +190,15 @@ def _int(value: Any, lo: int, hi: int) -> int | None:
     return number if lo <= number <= hi and float(value) == number else None
 
 
-def _on_value(props: dict, node: str, issues: list[dict], allowed_on: tuple[str, ...]) -> None:
+def _stage(value: Any, node: str, issues: list[dict], known: dict[str, set[str]]) -> None:
+    if not (isinstance(value, str) and STAGE.match(value)):
+        issues.append(_issue("bad_stage", "stage looks like lead:<status id> or deal:<stage id>", node=node))
+    elif "stages" in known and value not in known["stages"]:
+        issues.append(_issue("unknown_stage", f"'{value}' is not a CRM stage (sync the stages first)", node=node))
+
+
+def _on_value(props: dict, node: str, issues: list[dict], allowed_on: tuple[str, ...],
+              known: dict[str, set[str]] | None = None) -> None:
     on, value = props.get("on"), props.get("value")
     if on not in allowed_on:
         issues.append(_issue("bad_on", f"choose what starts it: {', '.join(allowed_on)}", node=node))
@@ -197,11 +211,13 @@ def _on_value(props: dict, node: str, issues: list[dict], allowed_on: tuple[str,
         issues.append(_issue("bad_signal", f"unknown signal '{value}'", node=node))
     elif on == "intent" and _int(value, 1, 500) is None:
         issues.append(_issue("bad_intent", "score must be 1–500", node=node))
+    elif on == "stage":
+        _stage(value, node, issues, known or {})
 
 
 def _check_props(node_id: str, kind: str, props: dict, issues: list[dict], known: dict[str, set[str]]) -> None:
     if kind == "trigger":
-        _on_value(props, node_id, issues, TRIGGER_ON)
+        _on_value(props, node_id, issues, TRIGGER_ON, known)
         for field in ("require_tags", "exclude_tags", "exit_tags"):
             _tags(props.get(field), field, node_id, issues)
         if props.get("exit_intent") not in (None, "") and _int(props.get("exit_intent"), 1, 500) is None:
@@ -236,6 +252,18 @@ def _check_props(node_id: str, kind: str, props: dict, issues: list[dict], known
             issues.append(_issue("missing_template", "choose a WhatsApp template", node=node_id))
         elif "whatsapp" in known and key not in known["whatsapp"]:
             issues.append(_issue("unknown_whatsapp", f"'{key}' is not in the WhatsApp catalog", node=node_id))
+    elif kind == "crm_move":
+        _stage(props.get("stage"), node_id, issues, known)
+    elif kind == "crm_update":
+        fields = props.get("fields")
+        if not isinstance(fields, dict) or not fields:
+            issues.append(_issue("bad_fields", f"set at least one of: {', '.join(CRM_UPDATE_FIELDS)}", node=node_id))
+        else:
+            for key, value in fields.items():
+                if key not in CRM_UPDATE_FIELDS:
+                    issues.append(_issue("bad_field", f"'{key}' cannot be set by a flow ({', '.join(CRM_UPDATE_FIELDS)})", node=node_id))
+                elif not isinstance(value, (str, int, float)) or isinstance(value, bool) or len(str(value)) > 1000:
+                    issues.append(_issue("bad_field", f"'{key}': a text or number of at most 1000 characters", node=node_id))
     elif kind == "wait":
         unit = props.get("unit")
         amount = _int(props.get("amount"), 1, 100000)
@@ -244,7 +272,7 @@ def _check_props(node_id: str, kind: str, props: dict, issues: list[dict], known
         elif amount * UNITS[unit] > MAX_WAIT_DAYS * 86400:
             issues.append(_issue("bad_wait", f"wait at most {MAX_WAIT_DAYS} days", node=node_id))
     elif kind == "wait_event":
-        _on_value(props, node_id, issues, WAIT_ON)
+        _on_value(props, node_id, issues, WAIT_ON, known)
         if _int(props.get("timeout_days"), 1, MAX_EVENT_TIMEOUT_DAYS) is None:
             issues.append(_issue("bad_timeout", f"timeout 1–{MAX_EVENT_TIMEOUT_DAYS} days", node=node_id))
     elif kind == "condition":
@@ -260,10 +288,12 @@ def _check_props(node_id: str, kind: str, props: dict, issues: list[dict], known
             issues.append(_issue("bad_split", "branch A share: 1–99 %", node=node_id))
 
 
-def validate(graph: Any, *, emails: Iterable[str] | None = None, whatsapp: Iterable[str] | None = None) -> list[dict]:
+def validate(graph: Any, *, emails: Iterable[str] | None = None, whatsapp: Iterable[str] | None = None,
+             stages: Iterable[str] | None = None) -> list[dict]:
     """Every problem in ``graph``. ``level`` error blocks publishing; warning does not.
 
-    ``emails`` / ``whatsapp``: keys that may be used (published copy, catalog); None skips the check.
+    ``emails`` / ``whatsapp`` / ``stages``: keys that may be used (published copy, catalog, the
+    synced CRM stages as ``lead:<id>`` / ``deal:<id>``); None skips the check.
     """
     issues: list[dict] = []
     if not isinstance(graph, dict):
@@ -280,6 +310,8 @@ def validate(graph: Any, *, emails: Iterable[str] | None = None, whatsapp: Itera
         known["emails"] = set(emails)
     if whatsapp is not None:
         known["whatsapp"] = set(whatsapp)
+    if stages is not None:
+        known["stages"] = set(stages)
 
     types: dict[str, str] = {}
     for n in nodes:
@@ -643,6 +675,8 @@ def catalog(rep_tasks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
             for t in NODE_TYPES.values()
         ],
         "trigger_on": list(TRIGGER_ON),
+        "stage_format": "lead:<status id> | deal:<stage id> (see the CRM stage map)",
+        "crm_update_fields": list(CRM_UPDATE_FIELDS),
         "wait_on": list(WAIT_ON),
         "events": list(EVENTS),
         "signals": list(SIGNALS),
@@ -656,6 +690,8 @@ def catalog(rep_tasks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
 
 __all__ = [
     "ACTION_TYPES",
+    "CRM_UPDATE_FIELDS",
+    "STAGE",
     "DEFAULT_DAILY_CAP",
     "FLOW_ID",
     "NODE_TYPES",

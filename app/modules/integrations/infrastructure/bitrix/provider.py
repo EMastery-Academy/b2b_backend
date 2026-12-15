@@ -11,12 +11,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import secrets
+import string
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 from urllib.parse import parse_qsl
 
+from app.modules.integrations.application.ports import RECORD_FIELDS
 from app.modules.integrations.domain.conventions import ORIGINATOR_ID
 from app.modules.integrations.domain.errors import CrmCapabilityUnavailable
 from app.modules.integrations.domain.models import (
@@ -53,6 +56,17 @@ FIELD_TYPES = {
 # Bitrix answers these when the endpoint lacks the scope (e.g. the app proxy is crm-only).
 SCOPE_ERRORS = frozenset({"insufficient_scope", "ACCESS_DENIED", "ERROR_METHOD_NOT_FOUND", "METHOD_NOT_FOUND"})
 
+# CrmAdmin neutral field name -> Bitrix code (emails / phones / website are multi-fields, mapped apart).
+ADMIN_FIELD_CODES = {
+    "title": "TITLE", "first_name": "NAME", "last_name": "LAST_NAME", "company": "COMPANY_TITLE",
+    "position": "POST", "comments": "COMMENTS", "assignee_id": "ASSIGNED_BY_ID", "source_id": "SOURCE_ID",
+    "source_description": "SOURCE_DESCRIPTION", "amount": "OPPORTUNITY", "currency": "CURRENCY_ID",
+    "country_code": "ADDRESS_COUNTRY_CODE", "contact_id": "CONTACT_ID",
+}
+# Moved only through their own tools (stage moves, pipeline moves) or owned by the backend.
+ADMIN_NEVER_WRITE = frozenset({"STATUS_ID", "STAGE_ID", "CATEGORY_ID", "ORIGINATOR_ID", "ORIGIN_ID", "LEAD_ID", "ID"})
+_STAGE_ALPHABET = string.ascii_uppercase + string.digits
+
 EVENT_ACTIONS = {
     "ONCRMLEADADD": (EntityKind.LEAD, "created"),
     "ONCRMLEADUPDATE": (EntityKind.LEAD, "updated"),
@@ -61,6 +75,7 @@ EVENT_ACTIONS = {
     "ONCRMDEALUPDATE": (EntityKind.DEAL, "updated"),
     "ONCRMDEALDELETE": (EntityKind.DEAL, "deleted"),
     "ONCRMDEALMOVETOCATEGORY": (EntityKind.DEAL, "updated"),
+    "ONCRMCONTACTUPDATE": (EntityKind.CONTACT, "updated"),
 }
 
 
@@ -535,6 +550,212 @@ class BitrixCrmProvider:
             fields["SEMANTICS"] = GROUP_SEMANTIC[spec.group]
         await self._crm.add_status(fields)
         return True
+
+    # ------------------------------------------------------------------ admin (CrmAdmin)
+
+    def _admin_dialect(self, method: str) -> Any:
+        call = getattr(self._crm, method, None)
+        if not callable(call):
+            raise CrmCapabilityUnavailable(f"this Bitrix endpoint cannot {method}")
+        return call
+
+    async def _admin_call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await self._admin_dialect(method)(*args, **kwargs)
+        except BitrixError as exc:
+            if exc.code in SCOPE_ERRORS:
+                raise CrmCapabilityUnavailable(
+                    f"Bitrix refused {exc.method}: {exc.code}. The inbound webhook needs the crm scope "
+                    "and an administrator user for stage and pipeline changes", code=exc.code) from None
+            raise
+
+    async def field_schema(self, kind: EntityKind) -> list[dict[str, Any]]:
+        """Every field of the entity: Bitrix code, the neutral name when there is one, type, writable."""
+        raw = await self._admin_call("entity_fields", kind.value)
+        neutral = {code: name for name, code in ADMIN_FIELD_CODES.items()}
+        neutral.update({"EMAIL": "emails", "PHONE": "phones", "WEB": "website"})
+        custom = {code: key.value for key, code in self._fields.items()}
+        out = []
+        for code, spec in (raw or {}).items():
+            if not isinstance(spec, Mapping):
+                continue
+            title = spec.get("formLabel") or spec.get("listLabel") or spec.get("title") or code
+            out.append({
+                "code": code,
+                "name": custom.get(code) or (neutral.get(code) if neutral.get(code) in RECORD_FIELDS[kind.value] else None),
+                "title": str(title),
+                "type": str(spec.get("type") or ""),
+                "writable": not _is_true(spec.get("isReadOnly")) and code not in ADMIN_NEVER_WRITE,
+                "multiple": _is_true(spec.get("isMultiple")),
+            })
+        return out
+
+    async def _writable_codes(self, kind: EntityKind) -> set[str]:
+        return {item["code"] for item in await self.field_schema(kind) if item["writable"]}
+
+    async def _admin_fields(self, kind: EntityKind, fields: Mapping[str, Any], *,
+                            current: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Neutral names (``RECORD_FIELDS``), ``CustomField`` keys and writable raw ``UF_CRM_*`` codes →
+        Bitrix fields. Emails/phones replace the record's list (Bitrix item ids reused or cleared)."""
+        allowed = RECORD_FIELDS[kind.value]
+        out: dict[str, Any] = {}
+        raw_codes = [key for key in fields if str(key).startswith("UF_CRM_")]
+        writable = await self._writable_codes(kind) if raw_codes else set()
+        for key, value in fields.items():
+            if key in ("emails", "phones") and key in allowed:
+                code, value_type = ("EMAIL", "WORK") if key == "emails" else ("PHONE", "WORK")
+                values = [str(v).strip() for v in (value or []) if str(v).strip()]
+                existing = list((current or {}).get(code) or [])
+                items: list[dict[str, Any]] = []
+                for index, item in enumerate(existing):
+                    item_id = item.get("ID") if isinstance(item, Mapping) else None
+                    if item_id:
+                        items.append({"ID": item_id, "VALUE": values[index] if index < len(values) else ""})
+                items += [{"VALUE": v, "VALUE_TYPE": value_type} for v in values[len(items):]]
+                out[code] = items
+            elif key == "website" and key in allowed:
+                out["WEB"] = _multi_field([str(value)], "OTHER") if value else []
+            elif key in allowed and key in ADMIN_FIELD_CODES:
+                code = ADMIN_FIELD_CODES[key]
+                if key in ("assignee_id", "contact_id"):
+                    out[code] = _int_id(str(value))
+                else:
+                    out[code] = _bitrix_value(value)
+            elif key in {item.value for item in CustomField}:
+                code = self._fields.get(CustomField(key))
+                if code is None:
+                    raise ValueError(f"{key} has no Bitrix field configured on this portal")
+                out[code] = _bitrix_value(value)
+            elif key in raw_codes:
+                if key not in writable:
+                    raise ValueError(f"{key} is not a writable {kind.value} field in Bitrix")
+                out[key] = _bitrix_value(value)
+            else:
+                names = ", ".join(sorted(allowed))
+                raise ValueError(f"{key!r} cannot be set on a {kind.value}. Use: {names}, a custom field or a UF_CRM_ code")
+        return out
+
+    async def update_fields(self, ref: EntityRef, fields: Mapping[str, Any]) -> list[str]:
+        if not fields:
+            return []
+        entity_id = _int_id(ref.id)
+        current: Mapping[str, Any] | None = None
+        if any(key in fields for key in ("emails", "phones")):
+            record = await self.get(ref)
+            current = record.raw if record else None
+        payload = await self._admin_fields(ref.kind, fields, current=current)
+        if ref.kind == EntityKind.LEAD:
+            await self._crm.update_lead(entity_id, payload)
+        elif ref.kind == EntityKind.DEAL:
+            await self._crm.update_deal(entity_id, payload)
+        else:
+            await self._admin_call("update_contact", entity_id, payload)
+        return sorted(payload)
+
+    async def create_contact(self, fields: Mapping[str, Any]) -> str:
+        payload = await self._admin_fields(EntityKind.CONTACT, fields)
+        payload.setdefault("SOURCE_ID", "WEB")
+        payload["ORIGINATOR_ID"] = ORIGINATOR_ID
+        return str(await self._admin_call("add_contact", payload))
+
+    async def create_deal(self, fields: Mapping[str, Any]) -> str:
+        """``fields``: the deal's neutral names plus ``pipeline``, ``stage_id`` and ``lead_id``."""
+        extra = {key: fields[key] for key in ("pipeline", "stage_id", "lead_id") if fields.get(key) not in (None, "")}
+        payload = await self._admin_fields(
+            EntityKind.DEAL, {k: v for k, v in fields.items() if k not in ("pipeline", "stage_id", "lead_id")})
+        if "pipeline" in extra:
+            payload["CATEGORY_ID"] = _int_id(str(extra["pipeline"]))
+        if "stage_id" in extra:
+            payload["STAGE_ID"] = str(extra["stage_id"])
+        if "lead_id" in extra:
+            payload["LEAD_ID"] = _int_id(str(extra["lead_id"]))
+        payload["ORIGINATOR_ID"] = ORIGINATOR_ID
+        return str(await self._admin_call("add_deal", payload))
+
+    async def move_deal_pipeline(self, deal_id: str, pipeline: str, stage_id: str) -> None:
+        await self._admin_call("move_deal_category", _int_id(deal_id), _int_id(str(pipeline)), stage_id)
+
+    @staticmethod
+    def _status_entity(kind: EntityKind, pipeline: str | None) -> str:
+        if kind == EntityKind.CONTACT:
+            raise ValueError("contacts have no stages")
+        return "STATUS" if kind == EntityKind.LEAD else _deal_status_entity(pipeline)
+
+    async def _stage(self, kind: EntityKind, stage_id: str, pipeline: str | None) -> Stage:
+        found = next((stage for stage in await self.list_stages(kind, pipeline) if stage.id == stage_id), None)
+        if found is None:
+            raise ValueError(f"{stage_id} is not a {kind.value} stage{'' if kind == EntityKind.LEAD else f' of pipeline {pipeline or 0}'}")
+        return found
+
+    async def create_stage(
+        self, kind: EntityKind, *, name: str, pipeline: str | None = None, sort: int | None = None,
+        color: str | None = None, group: StageGroup = StageGroup.OPEN,
+    ) -> Stage:
+        """A new status with a fresh ``UC_`` id (``C<pipeline>:UC_…`` outside the default pipeline).
+        With no ``sort`` an open stage goes after the last open one."""
+        entity = self._status_entity(kind, pipeline)
+        existing = await self.list_stages(kind, pipeline)
+        if any(_normalized(stage.name) == _normalized(name) for stage in existing):
+            raise ValueError(f"a {kind.value} stage named {name!r} already exists")
+        if sort is None:
+            open_sorts = [stage.sort for stage in existing if stage.group == StageGroup.OPEN]
+            sort = (max(open_sorts) if open_sorts else 0) + 5
+        taken = {stage.id for stage in existing}
+        prefix = f"C{pipeline}:" if kind == EntityKind.DEAL and pipeline and str(pipeline) != "0" else ""
+        while True:
+            stage_id = f"{prefix}UC_{''.join(secrets.choice(_STAGE_ALPHABET) for _ in range(6))}"
+            if stage_id not in taken:
+                break
+        fields: dict[str, Any] = {"ENTITY_ID": entity, "STATUS_ID": stage_id, "NAME": name, "SORT": sort}
+        if color:
+            fields["COLOR"] = color
+        if group in GROUP_SEMANTIC:
+            fields["SEMANTICS"] = GROUP_SEMANTIC[group]
+        await self._admin_call("add_status", fields)
+        return Stage(id=stage_id, name=name, sort=sort, group=group,
+                     pipeline=None if kind == EntityKind.LEAD else str(pipeline or "0"))
+
+    async def update_stage(
+        self, kind: EntityKind, stage_id: str, *, pipeline: str | None = None, name: str | None = None,
+        sort: int | None = None, color: str | None = None,
+    ) -> Stage:
+        current = await self._stage(kind, stage_id, pipeline)
+        fields: dict[str, Any] = {}
+        if name is not None and name != current.name:
+            fields["NAME"] = name
+        if sort is not None and sort != current.sort:
+            fields["SORT"] = sort
+        if color:
+            fields["COLOR"] = color
+        if fields:
+            await self._admin_call("update_status", self._status_entity(kind, pipeline), stage_id, fields)
+        return Stage(id=stage_id, name=name or current.name, sort=current.sort if sort is None else sort,
+                     group=current.group, pipeline=current.pipeline)
+
+    async def delete_stage(self, kind: EntityKind, stage_id: str, *, pipeline: str | None = None) -> None:
+        await self._stage(kind, stage_id, pipeline)
+        await self._admin_call("delete_status", self._status_entity(kind, pipeline), stage_id)
+
+    async def stage_has_records(self, kind: EntityKind, stage_id: str, *, pipeline: str | None = None) -> bool:
+        category = None if kind == EntityKind.LEAD else int(pipeline or 0)
+        return bool(await self._admin_call("any_in_status", kind.value, stage_id, category))
+
+    async def create_pipeline(self, name: str, *, sort: int | None = None) -> Pipeline:
+        existing = await self.list_pipelines()
+        if any(_normalized(item.name) == _normalized(name) for item in existing):
+            raise ValueError(f"a pipeline named {name!r} already exists")
+        new_id = await self._admin_call("add_deal_category", name, sort if sort is not None else 500)
+        return Pipeline(id=str(new_id), name=name)
+
+    async def rename_pipeline(self, pipeline_id: str, name: str) -> Pipeline:
+        if not any(item.id == str(pipeline_id) for item in await self.list_pipelines()):
+            raise ValueError(f"pipeline {pipeline_id} does not exist")
+        await self._admin_call("update_deal_category", _int_id(str(pipeline_id)), {"name": name})
+        return Pipeline(id=str(pipeline_id), name=name)
+
+    async def granted_scopes(self) -> dict[str, list[str] | str] | None:
+        call = getattr(self._crm, "scopes", None)
+        return await call() if callable(call) else None
 
     def _field_code(self, kind: EntityKind, key: str) -> str:
         if kind == EntityKind.CONTACT:

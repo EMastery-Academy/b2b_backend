@@ -47,11 +47,27 @@ _sales_catalog: dict[str, Callable[[], list[dict[str, Any]]]] = {}
 
 
 def register_sales_catalog(
-    *, rep_tasks: Callable[[], list[dict[str, Any]]], whatsapp: Callable[[], list[dict[str, Any]]]
+    *, rep_tasks: Callable[[], list[dict[str, Any]]], whatsapp: Callable[[], list[dict[str, Any]]],
+    stages: Callable[[], Any] | None = None,
 ) -> None:
-    """``rep_tasks``: ``[{key, title}]``; ``whatsapp``: ``[{key, category}]``."""
+    """``rep_tasks``: ``[{key, title}]``; ``whatsapp``: ``[{key, category}]``; ``stages``: an async
+    callable returning ``[{key: "lead:<id>"|"deal:<id>", name, entity, pipeline}]`` (the CRM stage map)."""
     _sales_catalog["rep_tasks"] = rep_tasks
     _sales_catalog["whatsapp"] = whatsapp
+    if stages is not None:
+        _sales_catalog["stages"] = stages
+
+
+async def sales_stages() -> list[dict[str, Any]] | None:
+    """The synced CRM stages, or None when sales registered none (validation then skips the check)."""
+    source = _sales_catalog.get("stages")
+    if source is None:
+        return None
+    try:
+        return list(await source())
+    except Exception as exc:  # noqa: BLE001 - a read problem must not block saving a draft
+        logger.warning("crm_flow_stage_catalog_failed", extra={"error": str(exc)[:200]})
+        return None
 
 
 def sales_rep_tasks() -> list[dict[str, Any]] | None:
@@ -218,6 +234,7 @@ __all__ = [
     "flows_on",
     "forget_live_flows",
     "register_sales_catalog",
+    "sales_stages",
     "retry_pending_flow_starts",
     "sales_rep_tasks",
     "sales_whatsapp_templates",

@@ -193,6 +193,28 @@ async def _sync_b2b_contact(settings: Settings, **kwargs: Any) -> Any:
 # =========================================================================== contact link
 
 
+async def on_stage_changed(event: IntegrationEvent) -> None:
+    """``sales.stage_changed`` {email, lead_id, entity, stage, crm_lead_id, crm_deal_id}: start the
+    custom flows whose trigger is this CRM stage, and answer flow runs waiting for it."""
+    from app.modules.marketing.application.flows import FlowDispatcher, flows_on
+
+    settings = get_settings()
+    p = event.payload
+    email = str(p.get("email") or "").strip()
+    stage = str(p.get("stage") or "")
+    if not email or not stage or not flows_on(settings) or not recipient_allowed(settings, email):
+        return
+    await _link_contact({**p, "customer_name": p.get("full_name")}, email)
+    async with marketing_session() as session:
+        repo = MarketingRepository(session)
+        contact = await repo.get_marketing_contact(email_key(email))
+        tags = list((contact or {}).get("tags") or [])
+        started = await FlowDispatcher(repo, settings).occurred(
+            email=email, occurrences=[("stage", stage)], tags=tags, lead_id=p.get("lead_id"))
+    if started:
+        logger.info("crm_stage_flows_started", extra={"stage": stage, "workflows": started})
+
+
 async def _link_contact(p: dict[str, Any], email: str) -> None:
     lead = p.get("lead") or {}
     async with marketing_session() as session:

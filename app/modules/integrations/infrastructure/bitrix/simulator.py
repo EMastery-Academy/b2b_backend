@@ -291,7 +291,7 @@ class SimulatedBitrixAdapter:
             from app.modules.integrations.infrastructure.bitrix.client import BitrixError
 
             raise BitrixError("crm.lead.update", "NOT_FOUND", "Not found")
-        record.update(copy.deepcopy(fields))
+        self._merge_multi(record, fields)
         if "STATUS_ID" in fields:
             record["STATUS_SEMANTIC_ID"] = _LEAD_SEMANTICS.get(str(fields["STATUS_ID"])) or "P"
         record["DATE_MODIFY"] = portal_time()
@@ -309,7 +309,7 @@ class SimulatedBitrixAdapter:
             from app.modules.integrations.infrastructure.bitrix.client import BitrixError
 
             raise BitrixError("crm.deal.update", "NOT_FOUND", "Not found")
-        record.update(copy.deepcopy(fields))
+        self._merge_multi(record, fields)
         if "STAGE_ID" in fields:
             record["MOVED_TIME"] = portal_time()
             record["STAGE_SEMANTIC_ID"] = _DEAL_SEMANTICS.get(str(fields["STAGE_ID"]).split(":")[-1]) or "P"
@@ -415,14 +415,24 @@ class SimulatedBitrixAdapter:
 
     # ------------------------------------------------------------------ configuration
 
-    async def list_statuses(self, entity_id: str) -> list[dict[str, Any]]:
+    async def _statuses(self, entity_id: str) -> list[dict[str, Any]]:
+        """Built-in rows (with edits from ``status_override``) plus added rows; deleted ones dropped."""
         base = {"STATUS": LEAD_STATUSES, "DEAL_STAGE": DEAL_STAGES}.get(entity_id, ())
-        rows = [
-            {"ENTITY_ID": entity_id, "STATUS_ID": sid, "NAME": name, "SORT": str(sort),
-             "SEMANTICS": sem, "SYSTEM": "N"}
-            for sid, name, sort, sem in base
-        ]
-        rows += [r for r in await self.store.all("status") if r.get("ENTITY_ID") == entity_id]
+        system = {"NEW", "CONVERTED", "JUNK", "WON", "LOSE"}
+        overrides = await self._status_overrides(entity_id)
+        rows = []
+        for sid, name, sort, sem in base:
+            row = {"ENTITY_ID": entity_id, "STATUS_ID": sid, "NAME": name, "SORT": str(sort),
+                   "SEMANTICS": sem, "SYSTEM": "Y" if sid in system else "N"}
+            edit = overrides.get(sid) or {}
+            row.update({k: v for k, v in edit.items() if k in ("NAME", "SORT", "COLOR", "DELETED")})
+            rows.append(row)
+        rows += [dict(r) for r in await self.store.all("status") if r.get("ENTITY_ID") == entity_id]
+        live = [r for r in rows if r.get("DELETED") != "Y"]
+        return sorted(live, key=lambda r: int(r.get("SORT") or 0))
+
+    async def list_statuses(self, entity_id: str) -> list[dict[str, Any]]:
+        rows = await self._statuses(entity_id)
         return await self._logged("crm.status.list", {"filter": {"ENTITY_ID": entity_id}}, rows)
 
     async def add_status(self, fields: dict[str, Any]) -> int:
@@ -441,10 +451,156 @@ class SimulatedBitrixAdapter:
         return await self._logged(f"crm.{entity}.userfield.add", {"fields": fields}, field_id)
 
     async def list_deal_categories(self) -> list[dict[str, Any]]:
-        return await self._logged("crm.category.list", {"entityTypeId": 2}, [{"id": 0, "name": "Closing pipeline"}])
+        rows = [{"id": 0, "name": "Closing pipeline", "sort": 100}]
+        rows += [{"id": int(r["CATEGORY"]), "name": r.get("name"), "sort": int(r.get("sort") or 0)}
+                 for r in await self.store.all("category")]
+        return await self._logged("crm.category.list", {"entityTypeId": 2}, rows)
+
+    # ------------------------------------------------------------------ admin (CrmAdmin)
+
+    async def _status_overrides(self, entity_id: str) -> dict[str, dict[str, Any]]:
+        return {str(r.get("STATUS_ID")): r for r in await self.store.all("status_override")
+                if r.get("ENTITY_ID") == entity_id}
+
+    async def update_status(self, entity_id: str, status_id: str, fields: dict[str, Any]) -> None:
+        from app.modules.integrations.infrastructure.bitrix.client import BitrixError
+
+        rows = await self._statuses(entity_id)
+        if not any(str(r.get("STATUS_ID")) == status_id for r in rows):
+            raise BitrixError("crm.status.list", "NOT_FOUND", f"{status_id} is not in {entity_id}")
+        added = next((r for r in await self.store.all("status")
+                      if r.get("ENTITY_ID") == entity_id and r.get("STATUS_ID") == status_id), None)
+        clean = {k: str(v) for k, v in fields.items()}
+        if added is not None:
+            await self.store.put("status", int(added["ID"]), {**added, **clean})
+        else:
+            current = (await self._status_overrides(entity_id)).get(status_id)
+            if current is not None:
+                await self.store.put("status_override", int(current["ID"]), {**current, **clean})
+            else:
+                await self.store.insert("status_override", {"ENTITY_ID": entity_id, "STATUS_ID": status_id, **clean})
+        await self._logged("crm.status.update", {"entity": entity_id, "status": status_id, "fields": fields}, True)
+
+    async def delete_status(self, entity_id: str, status_id: str) -> None:
+        await self.update_status(entity_id, status_id, {"DELETED": "Y"})
+        await self._logged("crm.status.delete", {"entity": entity_id, "status": status_id}, True)
+
+    async def any_in_status(self, entity: str, status_id: str, category_id: int | None = None) -> bool:
+        key = "STATUS_ID" if entity == "lead" else "STAGE_ID"
+        hit = any(
+            str(r.get(key) or "") == status_id
+            and (entity == "lead" or category_id is None or str(r.get("CATEGORY_ID") or "0") == str(category_id))
+            for r in await self.store.all(entity)
+        )
+        return await self._logged(f"crm.{entity}.list", {"filter": {key: status_id}}, hit)
+
+    async def entity_fields(self, entity: str) -> dict[str, Any]:
+        def f(title: str, kind: str = "string", *, read_only: bool = False, multiple: bool = False) -> dict[str, Any]:
+            return {"type": kind, "title": title, "isReadOnly": read_only, "isMultiple": multiple, "isRequired": False}
+
+        common = {"ID": f("ID", "integer", read_only=True), "COMMENTS": f("Comment"),
+                  "ASSIGNED_BY_ID": f("Responsible", "user"), "DATE_CREATE": f("Created", "datetime", read_only=True)}
+        by_entity = {
+            "lead": {"TITLE": f("Lead name"), "NAME": f("First name"), "LAST_NAME": f("Last name"),
+                     "COMPANY_TITLE": f("Company name"), "POST": f("Position"), "STATUS_ID": f("Status", "crm_status"),
+                     "SOURCE_ID": f("Source", "crm_status"), "SOURCE_DESCRIPTION": f("Source information"),
+                     "OPPORTUNITY": f("Total", "double"), "CURRENCY_ID": f("Currency", "crm_currency"),
+                     "EMAIL": f("E-mail", "crm_multifield", multiple=True),
+                     "PHONE": f("Phone", "crm_multifield", multiple=True),
+                     "WEB": f("Website", "crm_multifield", multiple=True),
+                     "ADDRESS_COUNTRY_CODE": f("Country code"), "UF_CRM_SA_TAGS": f("SA tags", multiple=True)},
+            "deal": {"TITLE": f("Name"), "STAGE_ID": f("Stage", "crm_status"), "CATEGORY_ID": f("Pipeline", "crm_category"),
+                     "OPPORTUNITY": f("Total", "double"), "CURRENCY_ID": f("Currency", "crm_currency"),
+                     "SOURCE_ID": f("Source", "crm_status"), "SOURCE_DESCRIPTION": f("Source information"),
+                     "CONTACT_ID": f("Contact", "crm_contact"), "LEAD_ID": f("Lead", "crm_lead", read_only=True)},
+            "contact": {"NAME": f("First name"), "LAST_NAME": f("Last name"), "POST": f("Position"),
+                        "EMAIL": f("E-mail", "crm_multifield", multiple=True),
+                        "PHONE": f("Phone", "crm_multifield", multiple=True)},
+        }
+        return await self._logged(f"crm.{entity}.fields", {}, {**common, **by_entity.get(entity, {})})
+
+    def _merge_multi(self, record: dict[str, Any], fields: dict[str, Any]) -> None:
+        """Bitrix multi-field semantics: an item with ID updates it (empty VALUE deletes it), without ID adds."""
+        for key in ("EMAIL", "PHONE", "WEB"):
+            if key not in fields:
+                continue
+            items = {str(item.get("ID")): dict(item) for item in record.get(key) or []}
+            for change in fields[key] or []:
+                item_id = str(change.get("ID") or "")
+                if item_id and item_id in items:
+                    if change.get("VALUE"):
+                        items[item_id]["VALUE"] = str(change["VALUE"])
+                    else:
+                        items.pop(item_id)
+                elif change.get("VALUE"):
+                    next_id = str(max([int(i) for i in items] + [0]) + 1)
+                    items[next_id] = {"ID": next_id, "VALUE_TYPE": change.get("VALUE_TYPE") or "WORK",
+                                      "VALUE": str(change["VALUE"]), "TYPE_ID": key}
+            record[key] = list(items.values())
+            fields = {k: v for k, v in fields.items() if k != key}
+        record.update(copy.deepcopy(fields))
+
+    async def update_contact(self, contact_id: int, fields: dict[str, Any]) -> None:
+        from app.modules.integrations.infrastructure.bitrix.client import BitrixError
+
+        record = await self.store.get("contact", contact_id)
+        if record is None:
+            raise BitrixError("crm.contact.update", "NOT_FOUND", "Not found")
+        self._merge_multi(record, fields)
+        record["DATE_MODIFY"] = portal_time()
+        await self.store.put("contact", contact_id, record)
+        await self._logged("crm.contact.update", {"id": contact_id, "fields": fields}, True)
+
+    async def add_contact(self, fields: dict[str, Any]) -> int:
+        now = portal_time()
+        record = {"NAME": "", "LAST_NAME": "", "DATE_CREATE": now, "DATE_MODIFY": now, **copy.deepcopy(fields)}
+        record["EMAIL"] = _multi(fields.get("EMAIL"), "EMAIL")
+        record["PHONE"] = _multi(fields.get("PHONE"), "PHONE")
+        contact_id = await self.store.insert("contact", record)
+        return await self._logged("crm.contact.add", {"fields": fields}, contact_id)
+
+    async def add_deal(self, fields: dict[str, Any]) -> int:
+        now = portal_time()
+        stage = str(fields.get("STAGE_ID") or "NEW")
+        semantic = _DEAL_SEMANTICS.get(stage.split(":")[-1]) or "P"
+        record = {"TITLE": "", "CATEGORY_ID": "0", "STAGE_ID": stage, "OPPORTUNITY": "0.00", "CURRENCY_ID": "USD",
+                  "DATE_CREATE": now, "DATE_MODIFY": now, "MOVED_TIME": now, **{k: copy.deepcopy(v) for k, v in fields.items()}}
+        record.update({"STAGE_SEMANTIC_ID": semantic, "CLOSED": "Y" if semantic in ("S", "F") else "N",
+                       "CATEGORY_ID": str(fields.get("CATEGORY_ID") or "0")})
+        deal_id = await self.store.insert("deal", record)
+        return await self._logged("crm.deal.add", {"fields": fields}, deal_id)
+
+    async def move_deal_category(self, deal_id: int, category_id: int, stage_id: str) -> None:
+        await self.update_deal(deal_id, {"CATEGORY_ID": str(category_id), "STAGE_ID": stage_id})
+        await self._logged("crm.item.update", {"id": deal_id, "categoryId": category_id, "stageId": stage_id}, True)
+
+    async def add_deal_category(self, name: str, sort: int) -> int:
+        """Like Bitrix, a new pipeline gets its default stages (``C<id>:NEW`` … WON / LOSE)."""
+        existing = await self.store.all("category")
+        category_id = max([int(r.get("CATEGORY") or 0) for r in existing] + [0]) + 1
+        await self.store.insert("category", {"CATEGORY": str(category_id), "name": name, "sort": str(sort)})
+        entity = f"DEAL_STAGE_{category_id}"
+        for status, title, order, sem in (("NEW", "New", 10, None), ("PREPARATION", "Preparation", 20, None),
+                                          ("WON", "Deal won", 90, "S"), ("LOSE", "Deal lost", 100, "F")):
+            await self.store.insert("status", {"ENTITY_ID": entity, "STATUS_ID": f"C{category_id}:{status}",
+                                               "NAME": title, "SORT": str(order), "SEMANTICS": sem or "",
+                                               "SYSTEM": "Y"})
+        return await self._logged("crm.category.add", {"name": name}, category_id)
+
+    async def update_deal_category(self, category_id: int, fields: dict[str, Any]) -> None:
+        from app.modules.integrations.infrastructure.bitrix.client import BitrixError
+
+        row = next((r for r in await self.store.all("category") if str(r.get("CATEGORY")) == str(category_id)), None)
+        if row is None:
+            raise BitrixError("crm.category.update", "NOT_FOUND", "Not found")
+        await self.store.put("category", int(row["ID"]), {**row, **{k: str(v) for k, v in fields.items()}})
+        await self._logged("crm.category.update", {"id": category_id, "fields": fields}, True)
+
+    async def scopes(self) -> dict[str, list[str] | str]:
+        return {"simulator": ["bizproc", "crm", "task", "user_brief"]}
 
     async def modified_since(self, entity: str, since_iso: str | None) -> list[dict[str, Any]]:
-        since = datetime.fromisoformat(since_iso) if since_iso else None
+        since =datetime.fromisoformat(since_iso) if since_iso else None
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=UTC)
         rows = []

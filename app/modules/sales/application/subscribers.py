@@ -39,3 +39,38 @@ async def on_unsubscribed(event: IntegrationEvent) -> None:
             subject_key=f"email:{email}", tag=Tag.UNSUBSCRIBED.value, lead_id=None, bitrix_lead_id=None,
             bitrix_deal_id=None, email=email, phone=None, matrix_row=None,
         )
+
+
+async def on_whatsapp_requested(event: IntegrationEvent) -> None:
+    """``marketing.whatsapp_requested`` {workflow_id, step_key, template, entity, bitrix_id, lead_id}:
+    a custom flow's WhatsApp step. Sent like a journey's (approved template, consent, test
+    recipients, send log, reply watch) and deduped by the flow's workflow id + step key, so a
+    redelivered event never sends twice. Never raised back to the outbox: a failed send is
+    recorded on the step and not retried (a timeout may already have delivered it)."""
+    from app.modules.sales.workflows.activities import crm_step
+
+    settings = get_settings()
+    p = event.payload
+    if not settings.crm_enabled:
+        logger.info("crm_flow_whatsapp_ignored_crm_disabled", extra={"template": p.get("template")})
+        return
+    entity, bitrix_id = str(p.get("entity") or ""), int(p.get("bitrix_id") or 0)
+    if entity not in ("lead", "deal") or bitrix_id <= 0 or not p.get("template"):
+        logger.warning("crm_flow_whatsapp_bad_event", extra={"key": event.key})
+        return
+    cmd = {
+        "workflow_id": str(p["workflow_id"]),
+        "step_key": f"{p['step_key']}:whatsapp",
+        "action": "whatsapp",
+        "entity": entity,
+        "bitrix_id": bitrix_id,
+        "lead_id": p.get("lead_id"),
+        "params": {"template": str(p["template"])},
+    }
+    try:
+        outcome = await crm_step(cmd)
+    except Exception as exc:  # noqa: BLE001 - recorded as a failed step by crm_step
+        logger.warning("crm_flow_whatsapp_failed", extra={"key": event.key, "error": str(exc)[:200]})
+        return
+    logger.info("crm_flow_whatsapp", extra={"key": event.key, "status": outcome.get("status"),
+                                            "detail": outcome.get("detail")})

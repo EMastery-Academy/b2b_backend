@@ -342,9 +342,67 @@ class TemplateNotUsable(ValueError):
 _PLACEHOLDER = re.compile(r"\{\{(\d+)\}\}")
 
 
-def resolve(key: str, overrides: dict[str, dict[str, str]] | None = None) -> WhatsAppTemplate | None:
-    """Catalog entry for a journey message; CRM_WHATSAPP_TEMPLATES may rename the template."""
-    entry = CATALOG.get(ALIASES.get(key, key))
+# Values a custom template's {{n}} may take (what the send activity fills in).
+CUSTOM_PARAMS = ("first_name", "rep_name", "company", "booking_url", "meeting_at", "meeting_when", "meeting_link",
+                 "meeting_time")
+CUSTOM_KEY = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
+CUSTOM_CATEGORIES = ("UTILITY", "MARKETING")
+
+
+def check_custom(key: str, spec: dict[str, Any]) -> list[str]:
+    """Problems with one custom template (empty = fine). Meta's rules: positional {{1}}…{{n}}, the
+    body neither starts nor ends with a variable, at most 1024 characters."""
+    problems: list[str] = []
+    if not CUSTOM_KEY.match(key):
+        problems.append("key: 3–40 characters, lowercase letters, digits and _ , starting with a letter")
+    if key in CATALOG or key in ALIASES:
+        problems.append(f"{key} is a built-in message; pick another key")
+    if spec.get("category") not in CUSTOM_CATEGORIES:
+        problems.append("category is UTILITY or MARKETING")
+    body = str(spec.get("body") or "")
+    if not body.strip() or len(body) > 1024:
+        problems.append("body: 1–1024 characters")
+    params = list(spec.get("params") or [])
+    for name in params:
+        if name not in CUSTOM_PARAMS and not (isinstance(name, str) and name.startswith("link:")):
+            problems.append(f"param {name!r} is not one of {', '.join(CUSTOM_PARAMS)} or link:<content key>")
+    numbers = sorted({int(n) for n in _PLACEHOLDER.findall(body)})
+    if numbers != list(range(1, len(numbers) + 1)):
+        problems.append("placeholders are numbered {{1}}, {{2}} … with no gaps")
+    if len(numbers) != len(params):
+        problems.append(f"the body has {len(numbers)} placeholders but {len(params)} params")
+    stripped = body.strip()
+    if _PLACEHOLDER.match(stripped) or re.search(r"\{\{\d+\}\}$", stripped):
+        problems.append("Meta rejects a body that starts or ends with a variable")
+    return problems
+
+
+def parse_custom(raw: str | None) -> dict[str, WhatsAppTemplate]:
+    """CRM_WHATSAPP_CUSTOM_TEMPLATES: {"key": {"category", "body", "params": [...]}} -> catalog
+    entries (template name = key). Invalid entries are dropped."""
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, WhatsAppTemplate] = {}
+    for key, spec in data.items():
+        if not isinstance(spec, dict) or check_custom(str(key), spec):
+            continue
+        params = tuple(str(p) for p in spec.get("params") or [])
+        out[str(key)] = WhatsAppTemplate(
+            key=str(key), name=str(key), category=str(spec["category"]), body_params=params,
+            draft=str(spec["body"]), examples=tuple(_EXAMPLES.get(p, "مثال") for p in params),
+        )
+    return out
+
+
+def resolve(key: str, overrides: dict[str, dict[str, str]] | None = None,
+            custom: dict[str, WhatsAppTemplate] | None = None) -> WhatsAppTemplate | None:
+    """Catalog entry for a journey message (built-in, else a custom template); CRM_WHATSAPP_TEMPLATES
+    may rename the template."""
+    entry = CATALOG.get(ALIASES.get(key, key)) or (custom or {}).get(key)
     if entry is None:
         return None
     override = (overrides or {}).get(key) or (overrides or {}).get(entry.key)

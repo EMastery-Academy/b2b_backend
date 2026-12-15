@@ -12,6 +12,10 @@ class MessagingSettings(BaseSettings):
     # Optional JSON overrides of the catalog (domain/whatsapp_catalog.py), message key ->
     # {"name": "<template name>", "language": "ar"}, e.g. {"lead_welcome": {"name": "welcome_v2"}}.
     crm_whatsapp_templates: str = "{}"
+    # Custom templates written from the dashboard / MCP (whatsapp.template_save), message key ->
+    # {"category": "MARKETING", "body": "هلا {{1}} …", "params": ["first_name"]}. Submitted to Meta
+    # like the catalog drafts; usable in flows once approved (domain/whatsapp_catalog.py).
+    crm_whatsapp_custom_templates: str = "{}"
     # Path after the booking site for template URL buttons (https://emastryacademy.bitrix24.site/{{1}})
     # when the lead has no personal booking link on that site.
     crm_whatsapp_booking_path: str | None = None

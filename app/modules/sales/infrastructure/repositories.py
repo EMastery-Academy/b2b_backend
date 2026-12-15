@@ -186,6 +186,18 @@ class CrmRepository:
             )
         )
 
+    async def inbound_event_counts(self, *, days: int = 7) -> dict[str, int]:
+        """Bitrix outbound-webhook events received per event type (ONCRMLEADUPDATE …) lately."""
+        result = await self._execute(
+            """
+            SELECT UPPER(event_type) AS event_type, COUNT(*) AS n FROM crm.inbound_events
+            WHERE source = N'bitrix24' AND received_at >= DATEADD(day, -:days, SYSUTCDATETIME())
+            GROUP BY UPPER(event_type)
+            """,
+            {"days": days},
+        )
+        return {str(row["event_type"]): int(row["n"]) for row in result.mappings().all()}
+
     async def update_lead(self, lead_id: str | UUID, **values: Any) -> None:
         allowed = {
             "status", "stage", "bitrix_lead_id", "bitrix_deal_id", "assigned_user_id", "workflow_id",

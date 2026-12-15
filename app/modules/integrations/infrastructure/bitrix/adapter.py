@@ -250,6 +250,74 @@ class BitrixCrmAdapter:
         result = await self._client.call("crm.category.list", {"entityTypeId": 2})
         return (result or {}).get("categories") or []
 
+    # ------------------------------------------------------------------ admin (CrmAdmin)
+
+    async def _status_row(self, entity_id: str, status_id: str) -> dict[str, Any]:
+        for row in await self.list_statuses(entity_id):
+            if str(row.get("STATUS_ID")) == status_id:
+                return row
+        raise BitrixError("crm.status.list", "NOT_FOUND", f"{status_id} is not in {entity_id}")
+
+    async def update_status(self, entity_id: str, status_id: str, fields: dict[str, Any]) -> None:
+        row = await self._status_row(entity_id, status_id)
+        await self._client.call("crm.status.update", {"id": int(row["ID"]), "fields": fields})
+
+    async def delete_status(self, entity_id: str, status_id: str) -> None:
+        """Not retried: a second delete after a timeout would answer NOT_FOUND anyway."""
+        row = await self._status_row(entity_id, status_id)
+        await self._client.call("crm.status.delete", {"id": int(row["ID"]), "params": {"FORCED": "N"}}, retry=False)
+
+    async def any_in_status(self, entity: str, status_id: str, category_id: int | None = None) -> bool:
+        if entity == "lead":
+            flt: dict[str, Any] = {"STATUS_ID": status_id}
+        else:
+            flt = {"STAGE_ID": status_id}
+            if category_id is not None:
+                flt["CATEGORY_ID"] = category_id
+        rows = await self._client.call(f"crm.{entity}.list", {"filter": flt, "select": ["ID"]})
+        return bool(rows)
+
+    async def entity_fields(self, entity: str) -> dict[str, Any]:
+        return await self._client.call(f"crm.{entity}.fields", {}) or {}
+
+    async def update_contact(self, contact_id: int, fields: dict[str, Any]) -> None:
+        await self._client.call("crm.contact.update", {"id": contact_id, "fields": fields})
+
+    async def add_contact(self, fields: dict[str, Any]) -> int:
+        """Not retried: it is not idempotent."""
+        return int(await self._client.call("crm.contact.add", {"fields": fields}, retry=False))
+
+    async def add_deal(self, fields: dict[str, Any]) -> int:
+        """Not retried: it is not idempotent (callers look for the lead's deal first)."""
+        return int(await self._client.call("crm.deal.add", {"fields": fields, "params": {"REGISTER_SONET_EVENT": "Y"}},
+                                           retry=False))
+
+    async def move_deal_category(self, deal_id: int, category_id: int, stage_id: str) -> None:
+        """crm.deal.update cannot change CATEGORY_ID; the universal crm.item.update can."""
+        await self._client.call(
+            "crm.item.update",
+            {"entityTypeId": 2, "id": deal_id, "fields": {"categoryId": category_id, "stageId": stage_id}},
+        )
+
+    async def add_deal_category(self, name: str, sort: int) -> int:
+        result = await self._client.call(
+            "crm.category.add", {"entityTypeId": 2, "fields": {"name": name, "sort": sort}}, retry=False)
+        return int(((result or {}).get("category") or {}).get("id"))
+
+    async def update_deal_category(self, category_id: int, fields: dict[str, Any]) -> None:
+        await self._client.call("crm.category.update", {"entityTypeId": 2, "id": category_id, "fields": fields})
+
+    async def scopes(self) -> dict[str, list[str] | str]:
+        """Scopes per endpoint (``webhook``, ``fallback``): a list, or the error code it answered."""
+        endpoints = getattr(self._client, "_endpoints", None) or [("webhook", self._client)]
+        out: dict[str, list[str] | str] = {}
+        for name, client in endpoints:
+            try:
+                out[name] = sorted(str(item) for item in (await client.call("scope", {}) or []))
+            except BitrixError as exc:
+                out[name] = exc.code
+        return out
+
     async def modified_since(self, entity: str, since_iso: str | None) -> list[dict[str, Any]]:
         if entity == "lead":
             method, select = "crm.lead.list", ["ID", "STATUS_ID", "DATE_MODIFY", "SOURCE_DESCRIPTION", "ORIGINATOR_ID"]
