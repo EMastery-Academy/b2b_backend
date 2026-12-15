@@ -61,7 +61,9 @@ def client_info(policy: OAuthPolicy, metadata: dict[str, Any]) -> OAuthClientInf
         info.client_secret = policy.client_secret(info.client_id)
         info.client_secret_expires_at = 0
     if not info.scope:
-        info.scope = " ".join(policy.default_resource.offered_scopes)
+        # A client that declares no scope (ChatGPT's metadata document) may ask for any offered scope: ChatGPT
+        # requests every `scopes_supported` of the endpoint it connects to, and the consent screen narrows them.
+        info.scope = " ".join(policy.all_offered_scopes)
     return info
 
 
