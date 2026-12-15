@@ -19,6 +19,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from app.core.config import Settings, get_settings
+from app.core.email_address import clean_email, email_issue
 from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured
 from app.modules.integrations.domain.models import EntityKind, EntityRef, StageGroup
 from app.modules.marketing.application import signals
@@ -123,9 +124,10 @@ def _fill_link(template: str, values: dict[str, str]) -> str:
 
 async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
     """One automation email: the first ready template of ``templates`` (variant, then base)."""
-    email_to = params.get("email")
-    if not email_to:
-        raise _Skip("no_customer_email")
+    issue = email_issue(params.get("email"))
+    if issue:
+        raise _Skip(issue)
+    email_to = clean_email(params.get("email"))
     if not b2b_email.recipient_allowed(settings, email_to):
         raise _Skip("not_in_test_recipients")
     keys = [str(k) for k in params.get("templates") or []]

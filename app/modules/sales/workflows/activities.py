@@ -9,6 +9,7 @@ journey cannot send an email, a WhatsApp message or a task twice.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -20,6 +21,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from app.core.config import Settings, get_settings
+from app.core.email_address import clean_email, email_issue
 from app.modules.sales.domain.models import (
     LEAD_TERMINAL,
     ORIGINATOR_ID,
@@ -488,11 +490,15 @@ class _Target:
     bitrix_id: int  # the CRM record id (column names kept from the B2C backend)
     record: CrmRecord | None
     lead_row: dict[str, Any] | None
-    customer_email: str | None
+    customer_email: str | None  # cleaned (clean_email); None when missing or unusable
     customer_phone: str | None
     customer_name: str
     company: str | None
     assigned_user_id: int | None
+    email_issue: str | None = None  # no_customer_email | invalid_customer_email
+
+    def no_email(self) -> "_Skip":
+        return _Skip(self.email_issue or "no_customer_email")
 
 
 async def _load_target(entity: str, bitrix_id: int, lead_id: str | None) -> _Target:
@@ -520,12 +526,16 @@ async def _load_target(entity: str, bitrix_id: int, lead_id: str | None) -> _Tar
             name = (contact.first_name if contact else None) or (lead_row or {}).get("full_name") or ""
             company = (lead_row or {}).get("company") or (record.title if record else None)
     first_name = str(name).split()[0] if str(name).split() else "بك"
+    issue = email_issue(email)
+    if issue == "invalid_customer_email":
+        logger.warning("crm_customer_email_invalid", extra={"entity": entity, "id": bitrix_id})
     return _Target(
         entity=entity,
         bitrix_id=bitrix_id,
         record=record,
         lead_row=lead_row,
-        customer_email=email,
+        customer_email=clean_email(email),
+        email_issue=issue,
         customer_phone=phone,
         customer_name=first_name,
         company=company,
@@ -646,8 +656,27 @@ def _partner_logo(target: "_Target", settings: Settings) -> str | None:
 
 
 def _meeting_link(target: "_Target", settings: Settings) -> str | None:
+    """The record's own link; else the rep's meeting room (CRM_REP_MEETING_LINKS); else the team
+    room (CRM_DEFAULT_MEETING_LINK). Without any, meeting WhatsApps skip and the rep gets a note."""
     link = custom_text(target.record, CustomField.MEETING_LINK)
-    return link if link and link.startswith(("http://", "https://")) else None
+    if link and link.startswith(("http://", "https://")):
+        return link
+    rooms = rep_meeting_links(settings.crm_rep_meeting_links)
+    fallback = rooms.get(str(target.assigned_user_id)) if target.assigned_user_id else None
+    fallback = fallback or (settings.crm_default_meeting_link or "").strip()
+    return fallback if fallback.startswith("https://") else None
+
+
+def rep_meeting_links(raw: str | None) -> dict[str, str]:
+    """CRM_REP_MEETING_LINKS JSON -> {user id: https link}; anything else is dropped."""
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k).strip(): str(v).strip() for k, v in data.items()
+            if isinstance(v, str) and v.strip().startswith("https://")}
 
 
 def _calendar_url(meeting: str | None, settings: Settings, link: str | None) -> str | None:
@@ -798,6 +827,57 @@ async def _whatsapp_values(target: "_Target", settings: Settings, params: dict[s
     return values
 
 
+WHATSAPP_CONFIRM_DELAY_SECONDS = 3.0
+_OUTBOUND = 2  # SendPulse message direction: 2 = from the bot
+
+
+def outbound_since(messages: list[Any], started: datetime, template: str) -> dict[str, Any] | None:
+    """The bot message sent at or after ``started`` (10 s clock margin), for this template if it says."""
+    from app.modules.sales.application.whatsapp import parse_time
+
+    floor = started - timedelta(seconds=10)
+    for message in messages:
+        if not isinstance(message, dict) or message.get("direction") != _OUTBOUND:
+            continue
+        at = parse_time(message.get("created_at"))
+        if at is None or at < floor:
+            continue
+        data = message.get("data") if isinstance(message.get("data"), dict) else {}
+        sent = data.get("template") if isinstance(data.get("template"), dict) else {}
+        if sent.get("name") and sent.get("name") != template:
+            continue
+        return message
+    return None
+
+
+async def _confirm_or_resend(
+    client: Any, phone: str, entry: WhatsAppTemplate, components: Any, started: datetime, error: Exception
+) -> dict[str, Any]:
+    """After a send timeout: if SendPulse shows the message, use it; if it shows none, send once more."""
+    await asyncio.sleep(WHATSAPP_CONFIRM_DELAY_SECONDS)
+    try:
+        contact = await client.contact_by_phone(phone)
+        recent = await client.messages(str(contact["id"]), size=5) if contact else []
+    except SendPulseError as exc:
+        # Cannot tell whether it went out: stop rather than risk a second message.
+        raise ApplicationError(
+            f"WhatsApp send timed out and could not be confirmed: {error}; check failed: {exc}",
+            type="CrmWhatsAppFailed",
+            non_retryable=True,
+        ) from None
+    found = outbound_since(recent, started, entry.name)
+    if found is not None:
+        logger.info("crm_whatsapp_timeout_confirmed_sent", extra={"template": entry.name})
+        return {**found, "contact_id": found.get("contact_id") or (contact or {}).get("id")}
+    logger.warning("crm_whatsapp_timeout_resend", extra={"template": entry.name})
+    try:
+        return await client.send_template(phone=phone, name=entry.name, language=entry.language, components=components)
+    except SendPulseError as exc:
+        raise ApplicationError(
+            f"WhatsApp not sent (after one resend): {exc}", type="CrmWhatsAppFailed", non_retryable=True
+        ) from None
+
+
 async def _send_whatsapp(crm: CrmProvider, target: "_Target", settings: Settings, params: dict[str, Any]) -> str:
     """Send one approved template through the SendPulse API (no retry: never twice)."""
     if not settings.crm_whatsapp_enabled:
@@ -835,11 +915,15 @@ async def _send_whatsapp(crm: CrmProvider, target: "_Target", settings: Settings
         if any("missing_value:meeting_link" in reason for reason in reasons):
             await _ask_for_meeting_link(crm, target, settings, key)
         raise _Skip(" | ".join(reasons))
+    started = datetime.now(timezone.utc)
     try:
         message = await client.send_template(phone=phone, name=entry.name, language=entry.language, components=components)
     except SendPulseError as exc:
-        # Not retried: a timeout may already have delivered it. Recorded as a failed step.
-        raise ApplicationError(f"WhatsApp not sent: {exc}", type="CrmWhatsAppFailed", non_retryable=True) from None
+        if exc.code != "NETWORK":
+            # SendPulse answered with an error: nothing was sent. Recorded as a failed step.
+            raise ApplicationError(f"WhatsApp not sent: {exc}", type="CrmWhatsAppFailed", non_retryable=True) from None
+        # A timeout may or may not have delivered it: look before sending again (never twice).
+        message = await _confirm_or_resend(client, phone, entry, components, started, exc)
 
     message_id = str(message.get("id") or "")
     contact_id = str(message.get("contact_id") or "") or None
@@ -1084,7 +1168,7 @@ async def _marketing_event(target: "_Target", settings: Settings, params: dict[s
     """A lifecycle event without an SA-* tag (deal_lost): marketing only."""
     event = str(params["event"])
     if not target.customer_email:
-        raise _Skip("no_customer_email")
+        raise target.no_email()
     step = f"{cmd.get('workflow_id') or target.entity + '-' + str(target.bitrix_id)}:{cmd.get('step_key') or event}"
     if not await _publish_milestone(settings, target, cmd, key=f"milestone:{step}", event=event):
         raise _Skip("marketing_not_queued")
@@ -1094,9 +1178,10 @@ async def _marketing_event(target: "_Target", settings: Settings, params: dict[s
 async def _campaign_email(settings: Settings, params: dict[str, Any]) -> str:
     """One campaign email to one address: a webinar invitation (row 20), a segment campaign
     (``EmailCampaignWorkflow``) or a one-off send without a CRM record (``outreach.send_to_lead``)."""
-    email_to = params.get("email")
-    if not email_to:
-        raise _Skip("no_customer_email")
+    issue = email_issue(params.get("email"))
+    if issue:
+        raise _Skip(issue)
+    email_to = clean_email(params.get("email"))
     if not _test_recipient_allowed(settings, email_to):
         raise _Skip("not_in_test_recipients")
     if await _unsubscribed(email_to):
@@ -1200,7 +1285,7 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
 
     if action == "email":
         if not target.customer_email:
-            raise _Skip("no_customer_email")
+            raise target.no_email()
         if not _test_recipient_allowed(settings, target.customer_email):
             raise _Skip("not_in_test_recipients")
         if params["template"] in MARKETING_EMAIL_KEYS:
