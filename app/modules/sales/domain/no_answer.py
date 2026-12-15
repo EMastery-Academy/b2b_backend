@@ -13,7 +13,9 @@ backend runs the ladder (``LeadJourneyWorkflow``):
 
 The backend never moves a lead the rep moved meanwhile, nor one whose customer replied or booked
 a meeting. Status ids are portal configuration (settings); ``POST /admin/crm/setup/ensure``
-creates them. Pure and deterministic: the workflow reads it through the activity snapshot.
+creates them. A rung can accept more than one status (``UC_G24FQL|UC_NOANS1,UC_NOANS2``): the
+first id is the one the backend moves leads to, the others (a duplicate "No Answer 1" a rep may
+pick) start the same rung. Pure and deterministic: the workflow reads it through the activity snapshot.
 """
 
 from __future__ import annotations
@@ -35,18 +37,19 @@ DEFAULT_NURTURE_STATUS: tuple[str, str, int] = ("UC_NURTURE", "متردد / Nurt
 
 @dataclass(frozen=True)
 class NoAnswerRules:
-    statuses: tuple[str, ...]  # ordered: No Answer 1, 2, 3
+    statuses: tuple[str, ...]  # ordered: No Answer 1, 2, 3 (the id the backend moves to)
     nurture_status: str | None
     advance_after: timedelta = timedelta(hours=24)  # No Answer 1 -> No Answer 2
     nurture_after: timedelta = timedelta(days=7)  # No Answer 2 (or 3) -> nurture
     enabled: bool = True
+    aliases: tuple[tuple[str, int], ...] = ()  # (other status id, 1-based rung) that start the same rung
 
     def level(self, status_id: str | None) -> int:
         """1-based position of ``status_id`` in the ladder; 0 when it is not a no-answer status."""
-        try:
-            return self.statuses.index(str(status_id or "")) + 1
-        except ValueError:
-            return 0
+        status = str(status_id or "")
+        if status in self.statuses:
+            return self.statuses.index(status) + 1
+        return next((rung for alias, rung in self.aliases if alias == status), 0)
 
     def next_move(self, status_id: str | None) -> tuple[str, timedelta] | None:
         """(target status, delay from entering ``status_id``) or None when nothing is automatic."""
@@ -74,13 +77,26 @@ class NoAnswerRules:
         }
 
 
+def parse_rungs(value: str | None) -> list[list[str]]:
+    """``"A|A2,B,C"`` -> [["A", "A2"], ["B"], ["C"]] (comma = rung, ``|`` = alternative ids)."""
+    rungs = []
+    for part in str(value or "").split(","):
+        ids = [item.strip() for item in part.split("|") if item.strip()]
+        if ids:
+            rungs.append(ids)
+    return rungs
+
+
 def parse_status_ids(value: str | None) -> tuple[str, ...]:
-    return tuple(part.strip() for part in str(value or "").split(",") if part.strip())
+    """The id of each rung the backend moves leads to (the first of its alternatives)."""
+    return tuple(rung[0] for rung in parse_rungs(value))
 
 
 def rules_from(settings) -> NoAnswerRules:
+    raw = getattr(settings, "crm_lead_no_answer_status_ids", "")
     return NoAnswerRules(
-        statuses=parse_status_ids(getattr(settings, "crm_lead_no_answer_status_ids", "")),
+        statuses=parse_status_ids(raw),
+        aliases=tuple((alias, index + 1) for index, rung in enumerate(parse_rungs(raw)) for alias in rung[1:]),
         nurture_status=(getattr(settings, "crm_lead_nurture_status_id", "") or "").strip() or None,
         advance_after=timedelta(hours=float(getattr(settings, "crm_no_answer_advance_hours", 24))),
         nurture_after=timedelta(days=float(getattr(settings, "crm_no_answer_nurture_days", 7))),

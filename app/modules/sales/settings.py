@@ -38,6 +38,8 @@ class SalesSettings(BaseSettings):
     # («متردد / Nurturing») after CRM_NO_ANSWER_NURTURE_DAYS. Ordered status ids, comma list.
     # On by default; set CRM_NO_ANSWER_ENABLED=false as a kill switch.
     crm_no_answer_enabled: bool = True
+    # Comma = rung (No Answer 1, 2, 3); "|" = other statuses that start the same rung
+    # (e.g. "UC_G24FQL|UC_NOANS1,UC_NOANS2,UC_NOANS3"). The first id is where the backend moves leads.
     crm_lead_no_answer_status_ids: str = "UC_NOANS1,UC_NOANS2,UC_NOANS3"
     crm_lead_nurture_status_id: str = "UC_NURTURE"
     crm_no_answer_advance_hours: float = Field(default=24.0, gt=0)
