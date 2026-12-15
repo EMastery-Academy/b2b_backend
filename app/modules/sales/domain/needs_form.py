@@ -475,6 +475,12 @@ def default_copy() -> dict[str, Any]:
 # --------------------------------------------------------------------------- helpers
 
 
+def live_form(doc: dict[str, Any]) -> dict[str, Any]:
+    """The form as the company sees it: steps the admin hid are left out (validation, progress,
+    summaries and exports all read this)."""
+    return {**doc, "steps": [s for s in doc.get("steps") or [] if isinstance(s, dict) and not s.get("hidden")]}
+
+
 def questions(doc: dict[str, Any]) -> list[dict[str, Any]]:
     return [q for step in doc.get("steps") or [] for q in step.get("questions") or []]
 
@@ -555,6 +561,8 @@ def validate_doc(doc: Any) -> list[Issue]:
         return [Issue("/steps", "يجب أن يحتوي النموذج على خطوة واحدة على الأقل")]
     if len(steps) > MAX_STEPS:
         issues.append(Issue("/steps", f"الحد الأقصى {MAX_STEPS} خطوة"))
+    if all(isinstance(s, dict) and s.get("hidden") for s in steps):
+        issues.append(Issue("/steps", "اترك خطوة واحدة ظاهرة على الأقل"))
     step_ids: set[str] = set()
     seen: dict[str, str] = {}  # question id -> type, in order (show_if must look back)
     for s, step in enumerate(steps):
@@ -829,6 +837,36 @@ def summary_sections(doc: dict[str, Any], answers: dict[str, Any]) -> list[dict[
     return out
 
 
+def report_sections(doc: dict[str, Any], answers: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every visible step with every visible question, answered or not (exports):
+    [{step_id, section, title, answered, total, items: [{code, label, value | None, required}]}]."""
+    out: list[dict[str, Any]] = []
+    for step in live_form(doc)["steps"]:
+        items = []
+        for q in step.get("questions") or []:
+            if q.get("type") == "info" or not is_visible(q, answers):
+                continue
+            items.append({"code": q.get("code") or "", "label": q.get("label") or "",
+                          "value": answer_text(q, answers), "required": bool(q.get("required"))})
+        if items:
+            out.append({"step_id": step.get("id"), "section": step.get("section"), "title": step.get("title"),
+                        "answered": sum(1 for i in items if i["value"] is not None), "total": len(items),
+                        "items": items})
+    return out
+
+
+def step_position(doc: dict[str, Any], step_id: str | None) -> dict[str, Any] | None:
+    """Where a draft stopped: {id, index (1-based), total, title, section}; None when unknown."""
+    steps = live_form(doc)["steps"]
+    for i, step in enumerate(steps):
+        if step.get("id") == step_id:
+            return {"id": step_id, "index": i + 1, "total": len(steps), "title": step.get("title"),
+                    "section": step.get("section")}
+    if step_id in ("review", "done"):
+        return {"id": step_id, "index": len(steps), "total": len(steps), "title": "المراجعة والإرسال", "section": None}
+    return None
+
+
 def summary_text(doc: dict[str, Any], answers: dict[str, Any], *, limit: int = 60000) -> str:
     lines: list[str] = []
     for block in summary_sections(doc, answers):
@@ -850,10 +888,13 @@ __all__ = [
     "default_copy",
     "default_template",
     "is_visible",
+    "live_form",
     "missing_required",
     "progress_pct",
     "question_map",
     "questions",
+    "report_sections",
+    "step_position",
     "step_progress",
     "summary_sections",
     "summary_text",

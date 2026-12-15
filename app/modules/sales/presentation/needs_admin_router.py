@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.responses import Response
@@ -19,6 +19,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.config import Settings, get_settings
 from app.modules.identity import AdminUser, require_permissions
 from app.modules.identity.domain.scopes import SALES_READ, SALES_WRITE
+from app.modules.sales.application import needs_export
 from app.modules.sales.application.needs_pages import NeedsError, NeedsPageService
 from app.modules.sales.domain import needs_form
 from app.modules.sales.domain.company_brand import FONTS, MAX_LOGO_BYTES, clean_hex, contrast, logo_etag, sniff_image
@@ -153,27 +154,31 @@ async def get_page_answers(
 @router.get("/pages/{page_hash}/needs/export")
 async def export_page_answers(
     page_hash: str,
+    format: Literal["xlsx", "pdf", "csv"] = "xlsx",  # noqa: A002 - the query parameter's name
     _: AdminUser = Depends(_read),
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    """CSV (UTF-8 with BOM, opens in Excel with Arabic intact): section, question, answer."""
+    """Excel (.xlsx: answers + progress sheets), PDF (company-branded report) or CSV (UTF-8 + BOM).
+    Every visible question is listed, unanswered ones too, so a draft shows what is missing."""
+    service = _service(session, settings)
     try:
-        view = await _service(session, settings).answers_view(page_hash)
+        report = await service.export_report(page_hash, public=False)
     except NeedsError as exc:
         raise _http(exc) from exc
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(["القسم", "السؤال", "الإجابة"])
-    for block in view["sections"]:
-        for item in block["items"]:
-            writer.writerow([f"{block['section']} {block['title']}", item["label"], item["value"]])
-    data = "﻿" + buffer.getvalue()
-    return Response(
-        content=data.encode("utf-8"),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="needs-{page_hash}.csv"'},
-    )
+    if format == "csv":
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(["القسم", "الرقم", "السؤال", "الإجابة"])
+        for block in report["sections"]:
+            for item in block["items"]:
+                writer.writerow([f"{block['section']} {block['title']}", item["code"], item["label"],
+                                 item["value"] if item["value"] is not None else "—"])
+        body, media, name = ("\ufeff" + buffer.getvalue()).encode("utf-8"), "text/csv; charset=utf-8", needs_export.filename(report, "csv")
+    else:
+        body, media, name = await needs_export.render(report, format)
+    return Response(content=body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                                              "Cache-Control": "no-store"})
 
 
 @router.post("/pages/{page_hash}/needs/reopen")

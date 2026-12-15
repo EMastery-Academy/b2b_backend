@@ -28,6 +28,7 @@ dependencies = [
     "opentelemetry-instrumentation-httpx>=0.66b2",
     "opentelemetry-instrumentation-redis>=0.66b2",
     "mcp==2.3.0",
+    "weasyprint==66.0",
 ]
 
 [dependency-groups]

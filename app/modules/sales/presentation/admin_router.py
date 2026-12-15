@@ -979,19 +979,30 @@ async def list_company_pages(
 ) -> list[dict]:
     from app.modules.sales.domain.offer_pricing import page_url
 
+    from app.modules.sales.application.needs_pages import NeedsPageService
+    from app.modules.sales.domain import needs_form
     from app.modules.sales.infrastructure.needs_repository import NeedsRepository
 
     rows = await CrmRepository(session).list_company_pages(limit=limit)
     needs = await NeedsRepository(session).responses_for([r["page_hash"] for r in rows if r["kind"] == "needs"])
+    repo = CrmRepository(session)
     for row in rows:
         row["url"] = page_url(settings.crm_company_pages_base_url, row["kind"], row["slug"], row["page_hash"])
         if row["kind"] == "needs":
             response = needs.get(row["page_hash"]) or {}
+            step = None
+            if response.get("status") == "draft" and response.get("current_step"):
+                # Where the company stopped, by the page's own form (few needs pages: one read each).
+                page = await repo.get_company_page(row["page_hash"])
+                if page is not None:
+                    step = needs_form.step_position(NeedsPageService.form_of(page), response["current_step"])
             row["needs"] = {
                 "status": response.get("status") or "new",
                 "progress_pct": int(response.get("progress_pct") or 0),
                 "submitted_at": response.get("submitted_at"),
                 "updated_at": response.get("updated_at"),
+                "respondent_name": response.get("respondent_name"),
+                "step": step,
             }
     return rows
 

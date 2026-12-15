@@ -227,7 +227,7 @@ class NeedsRepository:
         if not hashes:
             return {}
         statement = text(
-            "SELECT page_hash, status, progress_pct, submitted_at, updated_at, respondent_name "
+            "SELECT page_hash, status, progress_pct, current_step, submitted_at, updated_at, respondent_name "
             "FROM crm.needs_responses WHERE page_hash IN :hs"
         ).bindparams(bindparam("hs", expanding=True))
         result = await self._session.execute(statement, {"hs": list(hashes)})

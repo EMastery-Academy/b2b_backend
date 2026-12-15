@@ -106,7 +106,8 @@ class NeedsPageService:
 
     @staticmethod
     def form_of(page: dict[str, Any]) -> dict[str, Any]:
-        return ((page.get("config") or {}).get("needs") or {}).get("form") or needs_form.default_template()
+        doc = ((page.get("config") or {}).get("needs") or {}).get("form") or needs_form.default_template()
+        return needs_form.live_form(doc)
 
     async def brand_for(self, company: str, *, created_by: str | None, slug: str | None = None) -> dict[str, Any]:
         slug = slug or slugify(company)
@@ -278,7 +279,7 @@ class NeedsPageService:
             needs = (page.get("config") or {}).get("needs") or {}
             response = await self._needs.get_response(page_hash)
             view["needs"] = {
-                "form": needs.get("form") or needs_form.default_template(),
+                "form": self.form_of(page),
                 "copy": {**needs_form.default_copy(), **(needs.get("copy") or {})},
                 "response": {
                     "answers": (response or {}).get("answers") or {},
@@ -429,6 +430,7 @@ class NeedsPageService:
             "status": (response or {}).get("status") or "new",
             "progress_pct": needs_form.progress_pct(doc, answers),
             "current_step": (response or {}).get("current_step"),
+            "step": needs_form.step_position(doc, (response or {}).get("current_step")),
             "submitted_at": (response or {}).get("submitted_at"),
             "updated_at": (response or {}).get("updated_at"),
             "respondent_name": (response or {}).get("respondent_name"),
@@ -438,6 +440,45 @@ class NeedsPageService:
                           "items": [{"label": label, "value": text} for label, text in b["items"]]}
                          for b in needs_form.summary_sections(doc, answers)],
             "answers": answers,
+        }
+
+    async def export_report(self, page_hash: str, *, public: bool) -> dict[str, Any]:
+        """Everything an export shows: every visible question (answered or not), progress, where a
+        draft stopped, and the brand (colours + logo bytes). ``public`` = the company's own download:
+        live pages only, kill switch respected, and only once something is saved."""
+        if public:
+            if not needs_on(self._settings):
+                raise NeedsError("not_found")
+            page = await self._live_needs_page(page_hash)
+        else:
+            page = await self._repo.get_company_page(page_hash)
+            if page is None or page["kind"] != NEEDS:
+                raise NeedsError("not_found")
+        doc = self.form_of(page)
+        response = await self._needs.get_response(page_hash) or {}
+        if public and not response:
+            raise NeedsError("not_found")
+        answers = response.get("answers") or {}
+        brand = await self._needs.get_brand(str(page["brand_id"])) if page.get("brand_id") else None
+        logo = await self._needs.get_brand_logo(str(brand["brand_id"])) if brand and brand.get("logo_etag") else None
+        return {
+            "hash": page_hash,
+            "slug": page.get("slug"),
+            "company": page.get("company"),
+            "status": response.get("status") or "new",
+            "progress_pct": needs_form.progress_pct(doc, answers),
+            "step": needs_form.step_position(doc, response.get("current_step")),
+            "submitted_at": response.get("submitted_at"),
+            "updated_at": response.get("updated_at"),
+            "respondent_name": response.get("respondent_name") or answers.get("name"),
+            "respondent_email": response.get("respondent_email") or answers.get("email"),
+            "sections": needs_form.report_sections(doc, answers),
+            "generated_at": datetime.now(UTC).astimezone(self._calendar.tz),
+            "brand": {
+                "primary": (brand or {}).get("primary_hex"),
+                "ink": (brand or {}).get("ink_hex"),
+                "logo": (logo[0], logo[1]) if logo else None,
+            },
         }
 
 
