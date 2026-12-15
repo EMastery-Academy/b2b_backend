@@ -56,13 +56,16 @@ logger = logging.getLogger("app.crm.company_pages")
 
 OFFER = "offer"
 ONBOARDING = "onboarding"
+NEEDS = "needs"  # «نموذج تحليل الاحتياج», made by hand (application/needs_pages.py), never by a stage
 KINDS = (OFFER, ONBOARDING)
 
 LINKED_EVENT = "sales.company_page_linked"
 VIEWED_EVENT = "sales.company_page_viewed"
 
-_URL_FIELD = {OFFER: CustomField.OFFER_URL, ONBOARDING: CustomField.ONBOARDING_URL}
-_URL_SETTING = {OFFER: "crm_offer_url_field", ONBOARDING: "crm_onboarding_url_field"}
+_URL_FIELD = {OFFER: CustomField.OFFER_URL, ONBOARDING: CustomField.ONBOARDING_URL, NEEDS: CustomField.NEEDS_URL}
+_URL_SETTING = {OFFER: "crm_offer_url_field", ONBOARDING: "crm_onboarding_url_field", NEEDS: "crm_needs_url_field"}
+_LABEL = {OFFER: "عرض السعر المخصص", ONBOARDING: "صفحة التهيئة المخصصة", NEEDS: "نموذج تحليل الاحتياج المخصص"}
+_SEEN = {OFFER: "عرض السعر", ONBOARDING: "صفحة التهيئة", NEEDS: "نموذج تحليل الاحتياج"}
 
 
 def pages_on(settings: Settings) -> bool:
@@ -286,7 +289,7 @@ class CompanyPageService:
             except Exception:  # noqa: BLE001 - the field may not exist yet (run /admin/crm/setup/ensure)
                 logger.warning("crm_company_page_link_write_failed", extra={"deal_id": bitrix_deal_id, "kind": kind})
         if created:
-            label = "عرض السعر المخصص" if kind == OFFER else "صفحة التهيئة المخصصة"
+            label = _LABEL.get(kind, "الصفحة المخصصة")
             try:
                 await self._crm.add_note(ref, f"🔗 {label} للعميل: {url}")
             except Exception:  # noqa: BLE001
@@ -363,7 +366,7 @@ class CompanyPageService:
         first = await self._repo.record_company_page_view(page_hash)
         deal_id = page.get("bitrix_deal_id")
         if first and deal_id and self._crm is not None:
-            what = "عرض السعر" if page["kind"] == OFFER else "صفحة التهيئة"
+            what = _SEEN.get(page["kind"], "الصفحة المخصصة")
             ref = deal_ref(int(deal_id))
             try:
                 await self._crm.add_note(ref, f"👀 العميل فتح {what} لأول مرة: {self.url(page)}")
@@ -432,4 +435,4 @@ class CompanyPageService:
         return out
 
 
-__all__ = ["KINDS", "OFFER", "ONBOARDING", "CompanyPageService", "kind_for_stage", "pages_on"]
+__all__ = ["KINDS", "NEEDS", "OFFER", "ONBOARDING", "CompanyPageService", "kind_for_stage", "pages_on"]

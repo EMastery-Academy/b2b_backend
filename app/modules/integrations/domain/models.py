@@ -59,6 +59,7 @@ class CustomField(StrEnum):
     OFFER_DISCOUNT = "offer_discount"
     OFFER_URL = "offer_url"
     ONBOARDING_URL = "onboarding_url"
+    NEEDS_URL = "needs_url"
 
 
 @dataclass(frozen=True)

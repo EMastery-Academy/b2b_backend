@@ -45,7 +45,7 @@ async def list_pages(ctx: ToolContext, data: ListIn) -> list[dict[str, Any]]:
 
 
 class CandidatesIn(Input):
-    kind: Literal["offer", "onboarding"] = "offer"
+    kind: Literal["offer", "onboarding", "needs"] = "offer"
     q: str | None = Field(default=None, max_length=120, description="Deal id, title, company, name or email contains")
 
 
@@ -59,13 +59,16 @@ async def candidates(ctx: ToolContext, data: CandidatesIn) -> dict[str, Any]:
 
 
 class CreateIn(Input):
-    bitrix_deal_id: int = Field(gt=0)
-    kind: Literal["offer", "onboarding"] = "offer"
+    bitrix_deal_id: int | None = Field(default=None, gt=0, description="Required for offer / onboarding")
+    kind: Literal["offer", "onboarding", "needs"] = "offer"
+    company: str | None = Field(default=None, max_length=200, description="Needs page without a deal: the company name")
+    slug: str | None = Field(default=None, max_length=48, description="Needs page: link slug (a-z, 0-9, -), e.g. sasco")
 
 
 @tool("pages.create", title="Create a company page", scopes=WRITE, risk=Risk.WRITE)
 async def create(ctx: ToolContext, data: CreateIn) -> dict[str, Any]:
-    """Create (or refresh) the offer / onboarding page of a deal, whatever its stage. Returns its URL."""
+    """Create (or refresh) the offer / onboarding page of a deal, whatever its stage, or a
+    needs-analysis page («نموذج تحليل الاحتياج») for a deal or a company. Returns its URL."""
     r = _r()
     async with _session() as session:
         out = await call(r.create_company_page(body=r.CompanyPageIn(**data.model_dump()), admin=ctx.user,
@@ -101,4 +104,20 @@ async def revoke(ctx: ToolContext, data: RevokeIn) -> dict[str, Any]:
         out = await call(r.revoke_company_page(page_hash=data.page_hash, _=ctx.user, session=session,
                                                settings=get_settings()))
     ctx.record("company_page.revoked", "crm.company_page", data.page_hash, None, None)
+    return out
+
+
+class NeedsIn(Input):
+    page_hash: str = Field(min_length=12, max_length=12)
+
+
+@tool("pages.needs_answers", title="A company's needs-analysis answers", scopes=READ)
+async def needs_answers(ctx: ToolContext, data: NeedsIn) -> dict[str, Any]:
+    """Status, progress and every answer (as readable Arabic text) of a needs page."""
+    from app.modules.sales.presentation import needs_admin_router as n
+
+    async with _session() as session:
+        out = await call(n.get_page_answers(page_hash=data.page_hash, _=ctx.user, session=session,
+                                            settings=get_settings()))
+    out.pop("answers", None)
     return out

@@ -107,6 +107,7 @@ FIELD_SETTINGS = {
     CustomField.OFFER_DISCOUNT: "crm_offer_discount_field",
     CustomField.OFFER_URL: "crm_offer_url_field",
     CustomField.ONBOARDING_URL: "crm_onboarding_url_field",
+    CustomField.NEEDS_URL: "crm_needs_url_field",
 }
 
 

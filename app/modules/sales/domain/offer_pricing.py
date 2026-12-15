@@ -178,7 +178,7 @@ def new_hash() -> str:
 
 def page_url(base_url: str, kind: str, slug: str, page_hash: str) -> str:
     url = f"{base_url.rstrip('/')}/{slug}/{page_hash}"
-    return url + "/onboarding" if kind == "onboarding" else url
+    return url + f"/{kind}" if kind in ("onboarding", "needs") else url
 
 
 # --------------------------------------------------------------------------- onboarding timeline

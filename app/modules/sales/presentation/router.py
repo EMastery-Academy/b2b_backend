@@ -272,12 +272,15 @@ async def get_company_page(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Public: the 12-character hash is the only key. Unknown, revoked or disabled -> 404."""
-    from app.modules.sales.application.company_pages import CompanyPageService, pages_on
+    """Public: the 12-character hash is the only key. Unknown, revoked or disabled -> 404.
+
+    Every kind carries the company's ``brand``; needs pages also carry ``needs`` (form, copy and
+    the saved answers)."""
+    from app.modules.sales.application.company_pages import pages_on
 
     if not pages_on(settings):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
-    view = await CompanyPageService(CrmRepository(session), None, settings).public_view(page_hash)
+    view = await _needs_service(session, settings).public_view(page_hash)
     if view is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
     return view
@@ -313,3 +316,168 @@ async def company_page_viewed(
     if pages_on(settings) and HASH_RE.match(page_hash or ""):
         background.add_task(_handle_page_view, page_hash, settings)
     return WebhookAck(status="accepted")
+
+
+# --------------------------------------------------------------------------- needs pages (public)
+
+NEEDS_POLICY_NAME = "crm-needs-page"
+NEEDS_MAX_BODY = 64 * 1024
+
+
+def _needs_service(session: AsyncSession, settings: Settings, crm=None):
+    from app.modules.sales.application.needs_pages import NeedsPageService
+    from app.modules.sales.infrastructure.needs_repository import NeedsRepository
+
+    return NeedsPageService(CrmRepository(session), NeedsRepository(session), crm, settings)
+
+
+def _client_ip(request: Request) -> str:
+    ip = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return ip or (request.client.host if request.client else "")
+
+
+async def _needs_rate_limited(settings: Settings, page_hash: str, ip: str, *, submit: bool) -> bool:
+    """Autosave: 30/min, 600/h per IP and page; submit: 5/min, 20/h. Fails open without Redis."""
+    from app.core.rate_limiting import RateLimitPolicy, RedisRateLimiter, create_redis_client
+
+    try:
+        limiter = RedisRateLimiter(create_redis_client(settings.redis_url))
+        policy = (
+            RateLimitPolicy(name=f"{NEEDS_POLICY_NAME}-submit", per_minute=5, per_hour=20)
+            if submit
+            else RateLimitPolicy(name=NEEDS_POLICY_NAME, per_minute=30, per_hour=600)
+        )
+        result = await limiter.check(policy=policy, identifiers=[f"{page_hash}:{ip or 'unknown'}"])
+        return not result.allowed
+    except Exception:  # noqa: BLE001
+        logger.warning("crm_needs_rate_limit_unavailable")
+        return False
+
+
+async def _needs_body(request: Request) -> dict:
+    body = await read_body(request, NEEDS_MAX_BODY)
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_json") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="expected_object")
+    return payload
+
+
+def _needs_http(exc) -> HTTPException:
+    mapping = {"not_found": 404, "locked": 409, "conflict": 409, "invalid": 422}
+    code = mapping.get(exc.code, 400)
+    detail: dict = {"code": exc.code}
+    if exc.issues:
+        detail["errors"] = exc.issues
+    if exc.current_revision is not None:
+        detail["current_revision"] = exc.current_revision
+    return HTTPException(status_code=code, detail=detail)
+
+
+async def _notify_needs(page_hash: str, settings: Settings) -> None:
+    from app.modules.sales.infrastructure.database import crm_session
+
+    try:
+        crm = get_crm_provider(settings) if crm_ready(settings) else None
+        async with crm_session() as session:
+            await _needs_service(session, settings, crm).notify(page_hash)
+    except Exception:  # noqa: BLE001 - the answers are stored; the dashboard shows them anyway
+        logger.exception("crm_needs_notify_crashed", extra={"hash": page_hash})
+
+
+@router.put("/pages/{page_hash}/needs/draft", summary="Autosave the company's needs-analysis answers (partial)")
+async def save_needs_draft(
+    page_hash: str,
+    request: Request,
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Body ``{answers, current_step, base_revision}``. 409 ``conflict`` (another tab saved first:
+    ``current_revision``) or ``locked`` (already submitted)."""
+    from app.modules.sales.application.needs_pages import NeedsError, needs_on
+
+    if not needs_on(settings):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
+    payload = await _needs_body(request)
+    if str(payload.get("hp") or payload.get("website") or "").strip():
+        return {"status": "saved", "revision": int(payload.get("base_revision") or 0), "issues": []}
+    ip = _client_ip(request)
+    if await _needs_rate_limited(settings, page_hash, ip, submit=False):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too_many_requests")
+    try:
+        base = int(payload.get("base_revision") or 0)
+    except (TypeError, ValueError):
+        base = 0
+    try:
+        return await _needs_service(session, settings).save_draft(
+            page_hash, answers=payload.get("answers") or {}, current_step=str(payload.get("current_step") or "")[:40] or None,
+            base_revision=base, source_ip=ip,
+        )
+    except NeedsError as exc:
+        raise _needs_http(exc) from exc
+
+
+@router.post("/pages/{page_hash}/needs/submit", summary="Submit the company's needs-analysis answers")
+async def submit_needs(
+    page_hash: str,
+    request: Request,
+    background: BackgroundTasks,
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Body ``{answers, current_step}``. 422 with ``errors`` (JSON paths) when required answers
+    are missing. Idempotent: a second submit answers ``already_submitted``."""
+    from app.modules.sales.application.needs_pages import NeedsError, needs_on
+
+    if not needs_on(settings):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
+    payload = await _needs_body(request)
+    if str(payload.get("hp") or payload.get("website") or "").strip():
+        return {"status": "submitted"}
+    ip = _client_ip(request)
+    if await _needs_rate_limited(settings, page_hash, ip, submit=True):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too_many_requests")
+    try:
+        result = await _needs_service(session, settings).submit(
+            page_hash, answers=payload.get("answers") or {}, current_step=str(payload.get("current_step") or "")[:40] or None,
+            source_ip=ip,
+        )
+    except NeedsError as exc:
+        raise _needs_http(exc) from exc
+    if result.pop("first", False):
+        background.add_task(_notify_needs, page_hash, settings)
+    return result
+
+
+@router.get("/brands/{brand_id}/logo", summary="A company's logo on its pages")
+async def company_brand_logo(
+    brand_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_crm_session),
+):
+    """The stored logo (PNG / WebP / JPEG). Cached for a year: the URL carries ``?v=<etag>``."""
+    from uuid import UUID
+
+    from fastapi.responses import Response
+
+    from app.modules.sales.infrastructure.needs_repository import NeedsRepository
+
+    try:
+        UUID(brand_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found") from exc
+    logo = await NeedsRepository(session).get_brand_logo(brand_id)
+    if logo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
+    data, content_type, etag = logo
+    headers = {
+        "ETag": f'"{etag}"',
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'",
+    }
+    if request.headers.get("if-none-match", "").strip('"') == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=data, media_type=content_type, headers=headers)

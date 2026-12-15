@@ -105,6 +105,13 @@ class SalesSettings(BaseSettings):
     crm_offer_discount_field: str | None = "UF_CRM_SA_OFFER_DISCOUNT"
     crm_offer_url_field: str | None = "UF_CRM_SA_OFFER_URL"
     crm_onboarding_url_field: str | None = "UF_CRM_SA_ONBOARDING_URL"
+    # Company needs-analysis pages /{slug}/{hash}/needs («نموذج تحليل الاحتياج», made from the
+    # dashboard; sales/application/needs_pages.py). On by default (needs the company pages on
+    # too); set false as a kill switch. The link goes into this deal field; submitted answers are
+    # emailed to the rep and to CRM_NEEDS_NOTIFY_EMAIL (empty = CRM_EMAIL_CONTACT).
+    crm_needs_pages_enabled: bool = True
+    crm_needs_url_field: str | None = "UF_CRM_SA_NEEDS_URL"
+    crm_needs_notify_email: str | None = None
     # Public base URL of this API (signed click redirects /crm/r, unsubscribe links).
     api_public_base_url: str = "http://localhost:8000"
     # One-off email campaigns to a lead segment (POST /admin/crm/campaigns/email, AI emails.send_to_segment).
