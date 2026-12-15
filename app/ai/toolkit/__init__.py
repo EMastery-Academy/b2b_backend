@@ -12,6 +12,7 @@ from app.ai.toolkit import (  # noqa: F401 - registers tools
     flows,
     forms,
     leads,
+    needs,
     pages,
     pipeline,
     runtime_settings,

@@ -52,7 +52,7 @@ def _ctx(scopes=frozenset({"*"}), capabilities=frozenset({"publish", "destructiv
 
 def test_tools_registered_with_scopes_and_risks() -> None:
     ours = {name: item for name, item in TOOLKIT.items() if name.startswith(GROUPS)}
-    assert len(ours) == 56
+    assert len(ours) == 67  # 56 + 11 needs-analysis page tools (app/ai/toolkit/needs.py)
     for name, item in ours.items():
         assert item.scopes, name
         assert item.description, name
@@ -66,7 +66,7 @@ def test_tools_registered_with_scopes_and_risks() -> None:
     assert TOOLKIT["pages.create"].scopes == (SALES_WRITE,)
     assert TOOLKIT["whatsapp.template_save"].scopes == (SALES_WRITE,)
     assert TOOLKIT["whatsapp.template_save"].risk is Risk.WRITE
-    for name in ("automations.cancel_run", "pages.revoke", "catalog.unpublish", "team.invite", "team.update",
+    for name in ("automations.cancel_run", "pages.revoke", "pages.needs_form_reset", "catalog.unpublish", "team.invite", "team.update",
                  "team.api_key_revoke"):
         assert TOOLKIT[name].risk is Risk.DESTRUCTIVE, name
     assert TOOLKIT["catalog.company_save"].scopes == (CATALOG_WRITE,)

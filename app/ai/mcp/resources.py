@@ -6,10 +6,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from app.core.mcp import Resource, ResourceRegistry
+from app.core.mcp import Resource, ResourceRegistry, ResourceTemplate
 
 GUIDE_DIR = Path(__file__).resolve().parents[1] / "guide"
 EXTRA: list[Resource] = []  # toolkit modules append reference resources here at import
+EXTRA_TEMPLATES: list[ResourceTemplate] = []  # ... and URI templates (b2b://needs/pages/{hash})
 
 
 def _json(value: Any) -> str:
@@ -54,7 +55,7 @@ def resources() -> ResourceRegistry:
         Resource("b2b://reference/scopes", "scopes", "Scopes a token or connection can carry.",
                  "application/json", _scopes, title="Scopes"),
     ]
-    return ResourceRegistry([*base, *EXTRA], allowed=resource_allowed)
+    return ResourceRegistry([*base, *EXTRA], EXTRA_TEMPLATES, allowed=resource_allowed)
 
 
-__all__ = ["EXTRA", "resources"]
+__all__ = ["EXTRA", "EXTRA_TEMPLATES", "resources"]
