@@ -150,6 +150,8 @@ _PLAIN: dict[str, tuple[str, ...]] = {
         "CRM_SENDPULSE_NURTURE_BOOK_ID",
         "CRM_LEAD_MISSED_STATUS_IDS",
         "CRM_MEETING_LINK_FIELD",
+        "CRM_REP_MEETING_LINKS",
+        "CRM_DEFAULT_MEETING_LINK",
     ),
     "crm.activecampaign": (
         "ACTIVECAMPAIGN_B2B_ENABLED",

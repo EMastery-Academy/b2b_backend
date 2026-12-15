@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import re
-
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+from app.core.email_address import clean_email
 
 
 class VisitorAttributionIn(BaseModel):
@@ -49,10 +47,10 @@ class VisitorIn(BaseModel):
     @field_validator("email")
     @classmethod
     def _email(cls, value: str) -> str:
-        value = value.strip()
-        if not EMAIL_RE.match(value):
+        cleaned = clean_email(value)
+        if cleaned is None:
             raise ValueError("invalid email")
-        return value
+        return cleaned
 
     @field_validator("behavior", mode="before")
     @classmethod

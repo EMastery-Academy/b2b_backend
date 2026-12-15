@@ -46,6 +46,10 @@ class SalesSettings(BaseSettings):
     crm_no_answer_nurture_days: float = Field(default=7.0, gt=0)
     # Lead/deal custom field with the online-meeting link (Zoom/Meet); empty = generic text.
     crm_meeting_link_field: str | None = None
+    # When that field is empty: the rep's own meeting room, then one team room. JSON
+    # {"<CRM user id>": "https://meet.google.com/..."}; https links only.
+    crm_rep_meeting_links: str = ""
+    crm_default_meeting_link: str | None = None
     # Deal custom fields (UF_CRM_*): meeting date-time, proposal link, loss reason.
     # Booking link in messages: the lead's own link field when filled, else CRM_BOOKING_URL.
     crm_booking_link_field: str | None = "UF_CRM_1775660373352"  # lead "Personalized_link"

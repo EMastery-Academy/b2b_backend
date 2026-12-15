@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.email_address import clean_email
 from app.modules.sales.domain.models import (
     EMPLOYEE_RANGE_BY_VALUE,
     Attribution,
@@ -17,7 +18,6 @@ from app.modules.sales.domain.models import (
     LeadStage,
 )
 
-EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
 PHONE_RE = re.compile(r"^\+?\d{8,15}$")
 WEBSITE_RE = re.compile(r"^(https?://)?([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?([/?#]\S*)?$", re.IGNORECASE)
 
@@ -119,16 +119,15 @@ class LeadIntakeIn(BaseModel):
     @field_validator("email")
     @classmethod
     def _email(cls, value: str) -> str:
-        value = value.strip()
-        if not EMAIL_RE.match(value):
+        cleaned = clean_email(value)  # strips invisible/Arabic marks providers refuse
+        if cleaned is None:
             raise ValueError("invalid email")
-        return value
+        return cleaned
 
     @field_validator("invite_email")
     @classmethod
     def _invite(cls, value: str | None) -> str | None:
-        value = (value or "").strip()
-        return value if value and EMAIL_RE.match(value) else None  # a bad invite never blocks the lead
+        return clean_email(value)  # a bad invite never blocks the lead
 
     @field_validator("behavior", mode="before")
     @classmethod
