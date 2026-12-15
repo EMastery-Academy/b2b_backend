@@ -253,3 +253,17 @@ async def test_simulator_delete_keeps_ids_unique() -> None:
     assert await store.insert("lead", {"TITLE": "b"}) == first + 1
     assert [r["TITLE"] for r in await store.all("lead")] == ["b"]
     assert await store.delete("lead", first) is False
+
+
+def test_a_rung_accepts_alternative_statuses() -> None:
+    settings = SimpleNamespace(crm_no_answer_enabled=True, crm_lead_no_answer_status_ids="UC_G24FQL|UC_NOANS1, UC_NOANS2,UC_NOANS3",
+                               crm_lead_nurture_status_id="UC_NURTURE", crm_no_answer_advance_hours=24,
+                               crm_no_answer_nurture_days=7)
+    rules = rules_from(settings)
+    assert rules.statuses == ("UC_G24FQL", "UC_NOANS2", "UC_NOANS3")
+    # Either "No Answer 1" starts the ladder and moves on to No Answer 2 after 24 h.
+    for first in ("UC_G24FQL", "UC_NOANS1"):
+        assert rules.level(first) == 1
+        assert rules.next_move(first) == ("UC_NOANS2", timedelta(hours=24))
+        assert rules.snapshot(first)["status"] == first
+    assert rules.level("UC_NOANS2") == 2 and rules.level("NEW") == 0
