@@ -4,6 +4,64 @@
   "title": "نموذج تحليل الاحتياج",
   "steps": [
    {
+    "id": "s00",
+    "section": "00",
+    "section_title": "بيانات المرسل",
+    "title": "بيانات المرسل",
+    "subtitle": "من يعبّئ هذه النسخة؟ لكل موظف نسخته الخاصة من الإجابات",
+    "questions": [
+     {
+      "id": "company",
+      "type": "text",
+      "label": "اسم الشركة",
+      "columns": 2,
+      "required": true
+     },
+     {
+      "id": "sector",
+      "type": "text",
+      "label": "القطاع / النشاط",
+      "columns": 2,
+      "required": true
+     },
+     {
+      "id": "name",
+      "type": "text",
+      "label": "الاسم",
+      "columns": 2,
+      "required": true
+     },
+     {
+      "id": "job_title",
+      "type": "text",
+      "label": "المسمى الوظيفي",
+      "columns": 2,
+      "required": true
+     },
+     {
+      "id": "email",
+      "type": "email",
+      "label": "البريد الإلكتروني",
+      "columns": 2,
+      "required": true
+     },
+     {
+      "id": "phone",
+      "type": "phone",
+      "label": "رقم الجوال",
+      "columns": 2,
+      "required": true
+     },
+     {
+      "id": "city",
+      "type": "text",
+      "label": "المدينة / المقر",
+      "columns": 2,
+      "required": true
+     }
+    ]
+   },
+   {
     "id": "s01a",
     "section": "01",
     "section_title": "الوضع الحالي للشركة ومنظومة التدريب",
@@ -15,7 +73,6 @@
       "code": "1.1",
       "type": "single",
       "label": "إجمالي عدد الموظفين",
-      "required": true,
       "columns": 3,
       "options": [
        {
@@ -42,7 +99,8 @@
         "value": "gt3000",
         "label": "أكثر من 3,000"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_2",
@@ -67,7 +125,8 @@
         "value": "gt15",
         "label": "أكثر من 15 موقعاً"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_3",
@@ -126,7 +185,8 @@
         "value": "projects",
         "label": "المشاريع / الهندسة"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_4",
@@ -159,7 +219,8 @@
         "label": "المستوى التنفيذي / الخط الأمامي",
         "hint": "مبيعات، خدمة، تشغيل"
        }
-      ]
+      ],
+      "required": true
      }
     ]
    },
@@ -167,33 +228,11 @@
     "id": "s01b",
     "section": "01",
     "section_title": "الوضع الحالي للشركة ومنظومة التدريب",
-    "title": "لغة التدريب والممارسات",
+    "title": "المستهدفون والممارسات",
     "questions": [
      {
-      "id": "q1_5",
-      "code": "1.5",
-      "type": "single",
-      "label": "لغة التدريب المفضلة",
-      "columns": 3,
-      "other": true,
-      "options": [
-       {
-        "value": "ar",
-        "label": "العربية"
-       },
-       {
-        "value": "en",
-        "label": "الإنجليزية"
-       },
-       {
-        "value": "bi",
-        "label": "ثنائي اللغة (عربي وإنجليزي)"
-       }
-      ]
-     },
-     {
       "id": "q1_6n",
-      "code": "1.6",
+      "code": "1.5",
       "type": "count_table",
       "label": "عدد المستهدفين بالتدريب وغير الناطقين بالعربية",
       "hint": "العدد التقريبي",
@@ -206,11 +245,12 @@
         "id": "non_arabic",
         "label": "عدد غير الناطقين بالعربية منهم"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_7",
-      "code": "1.7",
+      "code": "1.6",
       "type": "single",
       "label": "ما مرجعية الممارسات الإدارية والمهنية الأكثر استخداماً في شركتكم؟",
       "columns": 2,
@@ -231,11 +271,12 @@
         "value": "mixed",
         "label": "مزيج من المحلي والعالمي"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_8",
-      "code": "1.8",
+      "code": "1.7",
       "type": "multi",
       "label": "أي مما يلي متوفر لديكم حالياً؟",
       "hint": "يمكن اختيار أكثر من إجابة",
@@ -261,7 +302,8 @@
         "value": "none",
         "label": "لا يوجد شيء مما سبق"
        }
-      ]
+      ],
+      "required": true
      }
     ]
    },
@@ -273,7 +315,7 @@
     "questions": [
      {
       "id": "q1_9",
-      "code": "1.9",
+      "code": "1.8",
       "type": "multi",
       "label": "أنواع التدريب المقدّمة حالياً",
       "hint": "يمكن اختيار أكثر من إجابة",
@@ -312,14 +354,14 @@
         "value": "none",
         "label": "لا يوجد تدريب منظم حالياً"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_10",
-      "code": "1.10",
+      "code": "1.9",
       "type": "single",
       "label": "متوسط ساعات التدريب للموظف الواحد سنوياً",
-      "required": true,
       "columns": 3,
       "options": [
        {
@@ -342,11 +384,12 @@
         "value": "unmeasured",
         "label": "غير مقاس"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_11",
-      "code": "1.11",
+      "code": "1.10",
       "type": "multi",
       "label": "كيف تقيسون أثر التدريب حالياً؟",
       "hint": "يمكن اختيار أكثر من إجابة",
@@ -372,7 +415,8 @@
         "value": "none",
         "label": "لا يتم القياس حالياً"
        }
-      ]
+      ],
+      "required": true
      }
     ]
    },
@@ -384,10 +428,9 @@
     "questions": [
      {
       "id": "q1_12",
-      "code": "1.12",
+      "code": "1.11",
       "type": "single",
       "label": "هل تستخدمون منصة تعلم إلكتروني (LMS) حالياً؟",
-      "required": true,
       "columns": 3,
       "options": [
        {
@@ -402,11 +445,12 @@
         "value": "previous",
         "label": "استخدمنا منصة سابقاً وتوقفنا"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_13",
-      "code": "1.13",
+      "code": "1.12",
       "type": "text",
       "label": "اسم المنصة ومدة استخدامها",
       "placeholder": "مثال: اسم المنصة – منذ سنتين",
@@ -416,11 +460,12 @@
         "yes",
         "previous"
        ]
-      }
+      },
+      "required": true
      },
      {
       "id": "q1_14",
-      "code": "1.14",
+      "code": "1.13",
       "type": "single",
       "label": "متوسط نسبة إكمال الدورات على المنصة",
       "columns": 3,
@@ -452,11 +497,12 @@
         "value": "unmeasured",
         "label": "غير مقاسة"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_15",
-      "code": "1.15",
+      "code": "1.14",
       "type": "single",
       "label": "مستوى تفاعل الموظفين (الدخول والمشاهدات)",
       "columns": 4,
@@ -484,39 +530,12 @@
         "value": "unmeasured",
         "label": "غير مقاس"
        }
-      ]
-     },
-     {
-      "id": "q1_16",
-      "code": "1.16",
-      "type": "single",
-      "label": "هل كانت المنصة تقيس أثر التدريب على أداء الموظف؟",
-      "columns": 3,
-      "show_if": {
-       "q": "q1_12",
-       "in": [
-        "yes",
-        "previous"
-       ]
-      },
-      "options": [
-       {
-        "value": "yes",
-        "label": "نعم، بشكل منهجي"
-       },
-       {
-        "value": "partial",
-        "label": "جزئياً"
-       },
-       {
-        "value": "no",
-        "label": "لا"
-       }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_17",
-      "code": "1.17",
+      "code": "1.15",
       "type": "scale",
       "label": "إلى أي درجة حققت المنصة أهدافكم التدريبية؟",
       "min_label": "لم تحقق الأهداف",
@@ -527,11 +546,12 @@
         "yes",
         "previous"
        ]
-      }
+      },
+      "required": true
      },
      {
       "id": "q1_18",
-      "code": "1.18",
+      "code": "1.16",
       "type": "multi",
       "label": "أبرز التحديات التي واجهتموها مع المنصة الحالية",
       "hint": "يمكن اختيار أكثر من إجابة",
@@ -577,11 +597,12 @@
         "value": "cost",
         "label": "ارتفاع التكلفة"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q1_19",
-      "code": "1.19",
+      "code": "1.17",
       "type": "textarea",
       "label": "ما السبب الرئيسي للتفكير في منصة جديدة الآن؟",
       "show_if": {
@@ -590,7 +611,8 @@
         "yes",
         "previous"
        ]
-      }
+      },
+      "required": true
      }
     ]
    },
@@ -606,7 +628,6 @@
       "code": "2.1",
       "type": "single",
       "label": "عدد المستخدمين المتوقع على المنصة في السنة الأولى",
-      "required": true,
       "columns": 3,
       "options": [
        {
@@ -629,14 +650,15 @@
         "value": "gt5000",
         "label": "أكثر من 5,000"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q2_go",
       "code": "2.2",
       "type": "single",
       "label": "ما المدة المتوقعة لتفعيل المنصة الجديدة؟",
-      "columns": 3,
+      "columns": 4,
       "options": [
        {
         "value": "1m",
@@ -647,10 +669,15 @@
         "label": "1 – 3 أشهر"
        },
        {
+        "value": "3_6m",
+        "label": "3 – 6 أشهر"
+       },
+       {
         "value": "gt6m",
         "label": "أكثر من 6 أشهر"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q2_2",
@@ -784,7 +811,8 @@
         "hint": "التوافق مع نظام حماية البيانات الشخصية",
         "group": "التكامل والأمن"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q2_3",
@@ -818,21 +846,34 @@
         "value": "none",
         "label": "لا يوجد ربط مطلوب"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q2_4",
       "code": "2.5",
       "type": "text",
-      "label": "اسم النظام ومزوّده إن وُجد",
-      "placeholder": "مثال: SAP SuccessFactors، Oracle HCM، جسر، ZenHR، نظام داخلي…"
+      "label": "اسم النظام ومزوّده",
+      "placeholder": "مثال: SAP SuccessFactors، Oracle HCM، جسر، ZenHR، نظام داخلي…",
+      "show_if": {
+       "q": "q2_3",
+       "in": [
+        "hrms",
+        "erp",
+        "performance",
+        "payroll",
+        "inhouse"
+       ]
+      },
+      "required": true
      },
      {
       "id": "q2_7",
       "code": "2.6",
       "type": "textarea",
       "label": "متطلبات فنية أو أمنية أخرى",
-      "optional": true
+      "hint": "اكتبوا «لا يوجد» إن لم تكن لديكم متطلبات أخرى",
+      "required": true
      }
     ]
    },
@@ -867,7 +908,8 @@
         "value": "live",
         "label": "جلسات تدريب مباشرة مكمّلة للمنصة"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q3_2",
@@ -918,7 +960,8 @@
         "value": "sector",
         "label": "مهارات فنية خاصة بقطاعكم"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q3_3",
@@ -952,7 +995,8 @@
         "value": "audio",
         "label": "محتوى صوتي (بودكاست)"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q3_4",
@@ -977,7 +1021,8 @@
         "value": "gt45",
         "label": "أكثر من 45 دقيقة"
        }
-      ]
+      ],
+      "required": true
      }
     ]
    },
@@ -1010,7 +1055,8 @@
         "value": "ar_en_subs",
         "label": "عربي مع ترجمة نصية إنجليزية"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q3_6",
@@ -1031,7 +1077,8 @@
         "value": "full",
         "label": "تخصيص كامل بسياساتنا وحالاتنا الواقعية"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q3_7",
@@ -1057,7 +1104,8 @@
         "value": "none",
         "label": "غير مطلوب"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q3_8",
@@ -1078,14 +1126,14 @@
         "value": "no",
         "label": "لا"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q3_9",
       "code": "3.9",
       "type": "textarea",
-      "label": "إن وُجد، ما نوعه وكميته التقريبية؟",
-      "optional": true,
+      "label": "ما نوع المحتوى الداخلي وكميته التقريبية؟",
       "placeholder": "مثال: 20 عرضاً تقديمياً، 15 فيديو، أدلة إجراءات…",
       "show_if": {
        "q": "q3_8",
@@ -1093,14 +1141,15 @@
         "large",
         "limited"
        ]
-      }
+      },
+      "required": true
      },
      {
       "id": "q3_10",
       "code": "3.10",
       "type": "text",
       "label": "عدد الدورات أو الساعات التدريبية المتوقع سنوياً",
-      "optional": true
+      "required": true
      }
     ]
    },
@@ -1154,7 +1203,8 @@
         "value": "all",
         "label": "جميع الموظفين"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q4_2",
@@ -1179,7 +1229,8 @@
         "value": "gt150",
         "label": "أكثر من 150"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q4_3",
@@ -1225,29 +1276,8 @@
         "id": "promotion",
         "label": "دعم قرارات الترقية"
        }
-      ]
-     },
-     {
-      "id": "q4_4",
-      "code": "4.4",
-      "type": "multi",
-      "label": "كيف ستُستخدم نتائج التقييم؟",
-      "hint": "يمكن اختيار أكثر من إجابة",
-      "columns": 1,
-      "options": [
-       {
-        "value": "development",
-        "label": "للتطوير فقط (خطط تدريب وتطوير)"
-       },
-       {
-        "value": "advisory",
-        "label": "مدخل استرشادي ضمن قرارات وظيفية"
-       },
-       {
-        "value": "decisions",
-        "label": "أساس مباشر لقرارات التعيين أو الترقية أو التعاقب"
-       }
-      ]
+      ],
+      "required": true
      }
     ]
    },
@@ -1259,7 +1289,7 @@
     "questions": [
      {
       "id": "q4_5",
-      "code": "4.5",
+      "code": "4.4",
       "type": "multi",
       "label": "أين سيتم توظيف النتائج؟",
       "hint": "يمكن اختيار أكثر من إجابة",
@@ -1289,11 +1319,12 @@
         "value": "teams",
         "label": "بناء الفرق وتوزيع الأدوار"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q4_6",
-      "code": "4.6",
+      "code": "4.5",
       "type": "single",
       "label": "هل لديكم إطار جدارات معتمد ومعرّف بمؤشرات سلوكية لكل مستوى؟",
       "columns": 3,
@@ -1310,11 +1341,12 @@
         "value": "none",
         "label": "لا يوجد"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q4_7",
-      "code": "4.7",
+      "code": "4.6",
       "type": "single",
       "label": "متى تحتاجون نتائج التقييم؟",
       "columns": 4,
@@ -1335,11 +1367,12 @@
         "value": "none",
         "label": "لا يوجد موعد محدد"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q4_8",
-      "code": "4.8",
+      "code": "4.7",
       "type": "multi",
       "label": "أدوات تقييم استخدمتموها سابقاً",
       "hint": "يمكن اختيار أكثر من إجابة",
@@ -1374,70 +1407,16 @@
         "value": "none",
         "label": "لم نستخدم أي أداة"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q4_10",
-      "code": "4.9",
+      "code": "4.8",
       "type": "textarea",
       "label": "ملاحظات إضافية حول التقييم",
-      "optional": true
-     }
-    ]
-   },
-   {
-    "id": "s00",
-    "section": "05",
-    "section_title": "معلومات ختامية",
-    "title": "بيانات المستفيد",
-    "subtitle": "معلومات التواصل مع الشخص المسؤول عن تعبئة النموذج",
-    "questions": [
-     {
-      "id": "company",
-      "type": "text",
-      "label": "اسم الشركة",
-      "required": true,
-      "columns": 2
-     },
-     {
-      "id": "sector",
-      "type": "text",
-      "label": "القطاع / النشاط",
-      "required": true,
-      "columns": 2
-     },
-     {
-      "id": "name",
-      "type": "text",
-      "label": "الاسم",
-      "required": true,
-      "columns": 2
-     },
-     {
-      "id": "job_title",
-      "type": "text",
-      "label": "المسمى الوظيفي",
-      "columns": 2
-     },
-     {
-      "id": "email",
-      "type": "email",
-      "label": "البريد الإلكتروني",
-      "required": true,
-      "columns": 2
-     },
-     {
-      "id": "phone",
-      "type": "phone",
-      "label": "رقم الجوال",
-      "required": true,
-      "columns": 2
-     },
-     {
-      "id": "city",
-      "type": "text",
-      "label": "المدينة / المقر",
-      "columns": 2
+      "hint": "اكتبوا «لا يوجد» إن لم تكن لديكم ملاحظات",
+      "required": true
      }
     ]
    },
@@ -1472,7 +1451,8 @@
         "value": "committee",
         "label": "لجنة مشتركة"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q5_2",
@@ -1497,7 +1477,8 @@
         "value": "gt3m",
         "label": "أكثر من 3 أشهر"
        }
-      ]
+      ],
+      "required": true
      },
      {
       "id": "q5_3",
@@ -1510,14 +1491,16 @@
       "id": "q5_4",
       "code": "5.4",
       "type": "textarea",
-      "label": "ما الذي يعني نجاح هذا المشروع بالنسبة لكم بعد 12 شهراً؟"
+      "label": "ما الذي يعني نجاح هذا المشروع بالنسبة لكم بعد 12 شهراً؟",
+      "required": true
      },
      {
       "id": "q5_5",
       "code": "5.5",
       "type": "text",
       "label": "الوقت المناسب لجلسة مناقشة (30 – 45 دقيقة)",
-      "placeholder": "اليوم والوقت المقترح"
+      "placeholder": "اليوم والوقت المقترح",
+      "required": true
      }
     ]
    }
@@ -1535,110 +1518,1718 @@
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
   },
   {
-   "name": "empty submit lists the required fields",
+   "name": "empty submit lists every visible question",
    "final": true,
    "answers": {},
    "expected": {
     "cleaned": {},
     "issues": [
+     "/answers/city",
      "/answers/company",
      "/answers/email",
+     "/answers/job_title",
      "/answers/name",
      "/answers/phone",
      "/answers/q1_1",
      "/answers/q1_10",
+     "/answers/q1_11",
      "/answers/q1_12",
+     "/answers/q1_2",
+     "/answers/q1_3",
+     "/answers/q1_4",
+     "/answers/q1_6n",
+     "/answers/q1_7",
+     "/answers/q1_8",
+     "/answers/q1_9",
      "/answers/q2_1",
+     "/answers/q2_2",
+     "/answers/q2_3",
+     "/answers/q2_7",
+     "/answers/q2_go",
+     "/answers/q3_1",
+     "/answers/q3_10",
+     "/answers/q3_2",
+     "/answers/q3_3",
+     "/answers/q3_4",
+     "/answers/q3_5",
+     "/answers/q3_6",
+     "/answers/q3_7",
+     "/answers/q3_8",
+     "/answers/q4_1",
+     "/answers/q4_10",
+     "/answers/q4_2",
+     "/answers/q4_3",
+     "/answers/q4_5",
+     "/answers/q4_6",
+     "/answers/q4_7",
+     "/answers/q4_8",
+     "/answers/q5_1",
+     "/answers/q5_2",
      "/answers/q5_3",
+     "/answers/q5_4",
+     "/answers/q5_5",
      "/answers/sector"
     ],
     "progress_pct": 0,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
   },
   {
-   "name": "minimal submit (no LMS)",
+   "name": "complete submit (no LMS)",
    "final": true,
    "answers": {
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
     "q1_12": "no",
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
-     "q1_1": "gt3000",
-     "q1_10": "10_20",
-     "q1_12": "no",
-     "q2_1": "1001_5000",
      "company": "ساسكو",
      "sector": "خدمات السيارات والمحطات",
      "name": "سارة",
-     "email": "sara@example.com",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
      "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [],
-    "progress_pct": 21,
+    "progress_pct": 100,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
   },
   {
-   "name": "LMS questions only when used",
+   "name": "one answer missing",
    "final": true,
    "answers": {
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
-    "q1_12": "yes",
-    "q1_13": "منصة داخلية – منذ سنتين",
-    "q1_17": 3,
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
-     "q1_1": "gt3000",
-     "q1_10": "10_20",
-     "q1_12": "yes",
-     "q1_13": "منصة داخلية – منذ سنتين",
-     "q1_17": 3,
-     "q2_1": "1001_5000",
      "company": "ساسكو",
      "sector": "خدمات السيارات والمحطات",
      "name": "سارة",
-     "email": "sara@example.com",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
      "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
-    "issues": [],
-    "progress_pct": 22,
+    "issues": [
+     "/answers/q1_2"
+    ],
+    "progress_pct": 98,
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
+     "q3_9": false
+    }
+   }
+  },
+  {
+   "name": "LMS questions are required when used",
+   "final": true,
+   "answers": {
+    "company": "ساسكو",
+    "sector": "خدمات السيارات والمحطات",
+    "name": "سارة",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
+    "phone": "+966551234567",
+    "city": "الرياض",
+    "q1_1": "gt3000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "yes",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً",
+    "q1_13": "منصة داخلية",
+    "q1_17": 3
+   },
+   "expected": {
+    "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "yes",
+     "q1_13": "منصة داخلية",
+     "q1_17": 3,
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
+    },
+    "issues": [
+     "/answers/q1_14",
+     "/answers/q1_15",
+     "/answers/q1_18",
+     "/answers/q1_19"
+    ],
+    "progress_pct": 92,
     "visible": {
      "q1_13": true,
      "q1_19": true,
+     "q2_4": false,
+     "q3_9": false
+    }
+   }
+  },
+  {
+   "name": "complete submit with every condition on",
+   "final": true,
+   "answers": {
+    "company": "ساسكو",
+    "sector": "خدمات السيارات والمحطات",
+    "name": "سارة",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
+    "phone": "+966551234567",
+    "city": "الرياض",
+    "q1_1": "gt3000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "yes",
+    "q1_13": "لا يوجد",
+    "q1_14": "lt30",
+    "q1_15": "high",
+    "q1_17": 4,
+    "q1_18": [
+     "engagement"
+    ],
+    "q1_19": "لا يوجد",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "hrms"
+    ],
+    "q2_4": "لا يوجد",
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "large",
+    "q3_9": "لا يوجد",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
+   },
+   "expected": {
+    "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "yes",
+     "q1_13": "لا يوجد",
+     "q1_14": "lt30",
+     "q1_15": "high",
+     "q1_17": 4,
+     "q1_18": [
+      "engagement"
+     ],
+     "q1_19": "لا يوجد",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "hrms"
+     ],
+     "q2_4": "لا يوجد",
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "large",
+     "q3_9": "لا يوجد",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
+    },
+    "issues": [],
+    "progress_pct": 100,
+    "visible": {
+     "q1_13": true,
+     "q1_19": true,
+     "q2_4": true,
+     "q3_9": true
+    }
+   }
+  },
+  {
+   "name": "a table needs all its rows",
+   "final": true,
+   "answers": {
+    "company": "ساسكو",
+    "sector": "خدمات السيارات والمحطات",
+    "name": "سارة",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
+    "phone": "+966551234567",
+    "city": "الرياض",
+    "q1_1": "gt3000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": "12",
+     "frontline": "1,500"
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
+   },
+   "expected": {
+    "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 12,
+      "frontline": 1500
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
+    },
+    "issues": [
+     "/answers/q1_4"
+    ],
+    "progress_pct": 98,
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
+     "q3_9": false
+    }
+   }
+  },
+  {
+   "name": "a zero counts as an answer",
+   "final": true,
+   "answers": {
+    "company": "ساسكو",
+    "sector": "خدمات السيارات والمحطات",
+    "name": "سارة",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
+    "phone": "+966551234567",
+    "city": "الرياض",
+    "q1_1": "gt3000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 40,
+     "non_arabic": 0
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
+   },
+   "expected": {
+    "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 40,
+      "non_arabic": 0
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
+    },
+    "issues": [],
+    "progress_pct": 100,
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
+     "q3_9": false
+    }
+   }
+  },
+  {
+   "name": "the matrix needs all its rows",
+   "final": true,
+   "answers": {
+    "company": "ساسكو",
+    "sector": "خدمات السيارات والمحطات",
+    "name": "سارة",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
+    "phone": "+966551234567",
+    "city": "الرياض",
+    "q1_1": "gt3000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
+   },
+   "expected": {
+    "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
+    },
+    "issues": [
+     "/answers/q2_2"
+    ],
+    "progress_pct": 98,
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
@@ -1650,50 +3241,235 @@
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
     "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
     "q2_2": {
      "upload": "essential",
      "internal_reports": "essential",
      "certificates": "essential",
      "paths": "essential",
      "tests": "essential",
-     "blended": "essential"
+     "question_bank": "essential",
+     "blended": "no",
+     "ai_assistant": "no",
+     "ai_paths": "no",
+     "ai_generate": "no",
+     "ai_mcp": "no",
+     "dashboards": "no",
+     "disclosure": "no",
+     "scheduled": "no",
+     "rtl": "no",
+     "mobile": "no",
+     "white_label": "no",
+     "gamification": "no",
+     "api": "no",
+     "sso": "no",
+     "meetings": "no",
+     "scorm": "no",
+     "ksa_hosting": "no"
     },
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
      "q1_1": "gt3000",
-     "q1_10": "10_20",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
      "q1_12": "no",
-     "q2_1": "1001_5000",
+     "q2_1": "lt100",
+     "q2_go": "1m",
      "q2_2": {
       "upload": "essential",
       "internal_reports": "essential",
       "certificates": "essential",
       "paths": "essential",
       "tests": "essential",
-      "blended": "essential"
+      "question_bank": "essential",
+      "blended": "no",
+      "ai_assistant": "no",
+      "ai_paths": "no",
+      "ai_generate": "no",
+      "ai_mcp": "no",
+      "dashboards": "no",
+      "disclosure": "no",
+      "scheduled": "no",
+      "rtl": "no",
+      "mobile": "no",
+      "white_label": "no",
+      "gamification": "no",
+      "api": "no",
+      "sso": "no",
+      "meetings": "no",
+      "scorm": "no",
+      "ksa_hosting": "no"
      },
-     "company": "ساسكو",
-     "sector": "خدمات السيارات والمحطات",
-     "name": "سارة",
-     "email": "sara@example.com",
-     "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [
      "/answers/q2_2"
     ],
-    "progress_pct": 23,
+    "progress_pct": 100,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
@@ -1705,50 +3481,467 @@
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
     "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
     "q2_2": {
      "upload": "essential",
      "internal_reports": "essential",
      "certificates": "essential",
      "paths": "essential",
      "tests": "essential",
-     "blended": "desired",
-     "rtl": "no"
+     "question_bank": "no",
+     "blended": "no",
+     "ai_assistant": "no",
+     "ai_paths": "no",
+     "ai_generate": "no",
+     "ai_mcp": "no",
+     "dashboards": "no",
+     "disclosure": "no",
+     "scheduled": "no",
+     "rtl": "no",
+     "mobile": "no",
+     "white_label": "no",
+     "gamification": "no",
+     "api": "no",
+     "sso": "no",
+     "meetings": "no",
+     "scorm": "no",
+     "ksa_hosting": "no"
     },
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
      "q1_1": "gt3000",
-     "q1_10": "10_20",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
      "q1_12": "no",
-     "q2_1": "1001_5000",
+     "q2_1": "lt100",
+     "q2_go": "1m",
      "q2_2": {
       "upload": "essential",
       "internal_reports": "essential",
       "certificates": "essential",
       "paths": "essential",
       "tests": "essential",
-      "blended": "desired",
-      "rtl": "no"
+      "question_bank": "no",
+      "blended": "no",
+      "ai_assistant": "no",
+      "ai_paths": "no",
+      "ai_generate": "no",
+      "ai_mcp": "no",
+      "dashboards": "no",
+      "disclosure": "no",
+      "scheduled": "no",
+      "rtl": "no",
+      "mobile": "no",
+      "white_label": "no",
+      "gamification": "no",
+      "api": "no",
+      "sso": "no",
+      "meetings": "no",
+      "scorm": "no",
+      "ksa_hosting": "no"
      },
-     "company": "ساسكو",
-     "sector": "خدمات السيارات والمحطات",
-     "name": "سارة",
-     "email": "sara@example.com",
-     "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [],
-    "progress_pct": 23,
+    "progress_pct": 100,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
+     "q3_9": false
+    }
+   }
+  },
+  {
+   "name": "the ranking must be whole",
+   "final": true,
+   "answers": {
+    "company": "ساسكو",
+    "sector": "خدمات السيارات والمحطات",
+    "name": "سارة",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
+    "phone": "+966551234567",
+    "city": "الرياض",
+    "q1_1": "gt3000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "idp": 2
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
+   },
+   "expected": {
+    "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "idp": 2
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
+    },
+    "issues": [
+     "/answers/q4_3"
+    ],
+    "progress_pct": 98,
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
@@ -1760,42 +3953,229 @@
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
     "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
     "q4_3": {
      "gaps": 1,
      "idp": 1
     },
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
      "q1_1": "gt3000",
-     "q1_10": "10_20",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
      "q1_12": "no",
-     "q2_1": "1001_5000",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
      "q4_3": {
       "gaps": 1,
       "idp": 1
      },
-     "company": "ساسكو",
-     "sector": "خدمات السيارات والمحطات",
-     "name": "سارة",
-     "email": "sara@example.com",
-     "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [
      "/answers/q4_3"
     ],
-    "progress_pct": 23,
+    "progress_pct": 98,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
@@ -1807,37 +4187,224 @@
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
     "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
     "q4_3": {
      "gaps": 6
     },
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
-     "q1_1": "gt3000",
-     "q1_10": "10_20",
-     "q1_12": "no",
-     "q2_1": "1001_5000",
      "company": "ساسكو",
      "sector": "خدمات السيارات والمحطات",
      "name": "سارة",
-     "email": "sara@example.com",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
      "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [
      "/answers/q4_3"
     ],
-    "progress_pct": 21,
+    "progress_pct": 98,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
@@ -1849,33 +4416,476 @@
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
     "q1_12": "maybe",
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
-     "q1_1": "gt3000",
-     "q1_10": "10_20",
-     "q2_1": "1001_5000",
      "company": "ساسكو",
      "sector": "خدمات السيارات والمحطات",
      "name": "سارة",
-     "email": "sara@example.com",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
      "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [
      "/answers/q1_12"
     ],
-    "progress_pct": 19,
+    "progress_pct": 98,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
+     "q3_9": false
+    }
+   }
+  },
+  {
+   "name": "other needs its text",
+   "final": true,
+   "answers": {
+    "company": "ساسكو",
+    "sector": "خدمات السيارات والمحطات",
+    "name": "سارة",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
+    "phone": "+966551234567",
+    "city": "الرياض",
+    "q1_1": "gt3000",
+    "q1_2": "one",
+    "q1_3": [
+     "hr",
+     "other"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
+   },
+   "expected": {
+    "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "hr",
+      "other"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
+    },
+    "issues": [
+     "/answers/q1_3"
+    ],
+    "progress_pct": 98,
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
@@ -1887,42 +4897,237 @@
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
-    "q1_12": "no",
+    "q1_2": "one",
     "q1_3": [
      "hr",
      "other"
     ],
-    "q1_3_other": "الاستدامة",
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً",
+    "q1_3_other": "الاستدامة"
    },
    "expected": {
     "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
      "q1_1": "gt3000",
+     "q1_2": "one",
      "q1_3": [
       "hr",
       "other"
      ],
      "q1_3_other": "الاستدامة",
-     "q1_10": "10_20",
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
      "q1_12": "no",
-     "q2_1": "1001_5000",
-     "company": "ساسكو",
-     "sector": "خدمات السيارات والمحطات",
-     "name": "سارة",
-     "email": "sara@example.com",
-     "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [],
-    "progress_pct": 23,
+    "progress_pct": 100,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
@@ -1934,83 +5139,491 @@
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
+    "job_title": "مديرة التدريب",
     "email": "nope",
     "phone": "12",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
+    },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
     "q1_12": "no",
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
-     "q1_1": "gt3000",
-     "q1_10": "10_20",
-     "q1_12": "no",
-     "q2_1": "1001_5000",
      "company": "ساسكو",
      "sector": "خدمات السيارات والمحطات",
      "name": "سارة",
+     "job_title": "مديرة التدريب",
      "email": "nope",
      "phone": "12",
-     "q5_3": "500 ألف ريال"
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [
      "/answers/email",
      "/answers/phone"
     ],
-    "progress_pct": 21,
+    "progress_pct": 100,
     "visible": {
      "q1_13": false,
      "q1_19": false,
+     "q2_4": false,
      "q3_9": false
     }
    }
   },
   {
-   "name": "counts and scale",
+   "name": "scale out of range",
    "final": true,
    "answers": {
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
-    "q1_12": "previous",
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
     "q1_4": {
-     "top": "12",
-     "frontline": "1,500"
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
     },
+    "q1_6n": {
+     "trainees": 10,
+     "non_arabic": 10
+    },
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "previous",
+    "q1_13": "لا يوجد",
+    "q1_14": "lt30",
+    "q1_15": "high",
     "q1_17": 9,
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
+    "q1_18": [
+     "engagement"
+    ],
+    "q1_19": "لا يوجد",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
+    "q4_3": {
+     "gaps": 1,
+     "impact": 2,
+     "behavior": 3,
+     "idp": 4,
+     "talent": 5
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً"
    },
    "expected": {
     "cleaned": {
-     "q1_1": "gt3000",
-     "q1_4": {
-      "top": 12,
-      "frontline": 1500
-     },
-     "q1_10": "10_20",
-     "q1_12": "previous",
-     "q2_1": "1001_5000",
      "company": "ساسكو",
      "sector": "خدمات السيارات والمحطات",
      "name": "سارة",
-     "email": "sara@example.com",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
      "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "previous",
+     "q1_13": "لا يوجد",
+     "q1_14": "lt30",
+     "q1_15": "high",
+     "q1_18": [
+      "engagement"
+     ],
+     "q1_19": "لا يوجد",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
+     "q4_3": {
+      "gaps": 1,
+      "impact": 2,
+      "behavior": 3,
+      "idp": 4,
+      "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
     },
     "issues": [
      "/answers/q1_17"
     ],
-    "progress_pct": 20,
+    "progress_pct": 98,
     "visible": {
      "q1_13": true,
      "q1_19": true,
+     "q2_4": false,
      "q3_9": false
     }
    }
@@ -2022,88 +5635,287 @@
     "company": "ساسكو",
     "sector": "خدمات السيارات والمحطات",
     "name": "سارة",
-    "email": "sara@example.com",
+    "job_title": "مديرة التدريب",
+    "email": "sara@client.co",
     "phone": "+966551234567",
+    "city": "الرياض",
     "q1_1": "gt3000",
-    "q2_1": "1001_5000",
-    "q1_12": "no",
-    "q1_13": "old",
-    "q1_10": "10_20",
-    "q5_3": "500 ألف ريال"
-   },
-   "expected": {
-    "cleaned": {
-     "q1_1": "gt3000",
-     "q1_10": "10_20",
-     "q1_12": "no",
-     "q1_13": "old",
-     "q2_1": "1001_5000",
-     "company": "ساسكو",
-     "sector": "خدمات السيارات والمحطات",
-     "name": "سارة",
-     "email": "sara@example.com",
-     "phone": "+966551234567",
-     "q5_3": "500 ألف ريال"
+    "q1_2": "one",
+    "q1_3": [
+     "exec"
+    ],
+    "q1_4": {
+     "top": 10,
+     "middle": 10,
+     "supervisory": 10,
+     "specialist": 10,
+     "frontline": 10
     },
-    "issues": [],
-    "progress_pct": 21,
-    "visible": {
-     "q1_13": false,
-     "q1_19": false,
-     "q3_9": false
-    }
-   }
-  },
-  {
-   "name": "legacy single answer to a multi question",
-   "final": false,
-   "answers": {
-    "q4_4": "development",
     "q1_6n": {
-     "trainees": "120",
-     "non_arabic": "15"
-    }
-   },
-   "expected": {
-    "cleaned": {
-     "q1_6n": {
-      "trainees": 120,
-      "non_arabic": 15
-     },
-     "q4_4": [
-      "development"
-     ]
+     "trainees": 10,
+     "non_arabic": 10
     },
-    "issues": [],
-    "progress_pct": 4,
-    "visible": {}
-   }
-  },
-  {
-   "name": "rank up to five",
-   "final": false,
-   "answers": {
+    "q1_7": "local",
+    "q1_8": [
+     "td_dept"
+    ],
+    "q1_9": [
+     "inhouse"
+    ],
+    "q1_10": "lt10",
+    "q1_11": [
+     "satisfaction"
+    ],
+    "q1_12": "no",
+    "q2_1": "lt100",
+    "q2_go": "1m",
+    "q2_2": {
+     "upload": "essential",
+     "internal_reports": "essential",
+     "certificates": "essential",
+     "paths": "desired",
+     "tests": "desired",
+     "question_bank": "desired",
+     "blended": "desired",
+     "ai_assistant": "desired",
+     "ai_paths": "desired",
+     "ai_generate": "desired",
+     "ai_mcp": "desired",
+     "dashboards": "desired",
+     "disclosure": "desired",
+     "scheduled": "desired",
+     "rtl": "desired",
+     "mobile": "desired",
+     "white_label": "desired",
+     "gamification": "desired",
+     "api": "desired",
+     "sso": "desired",
+     "meetings": "desired",
+     "scorm": "desired",
+     "ksa_hosting": "desired"
+    },
+    "q2_3": [
+     "none"
+    ],
+    "q2_7": "لا يوجد",
+    "q3_1": [
+     "library"
+    ],
+    "q3_2": [
+     "leadership"
+    ],
+    "q3_3": [
+     "micro"
+    ],
+    "q3_4": "5_10",
+    "q3_5": [
+     "fusha"
+    ],
+    "q3_6": "general",
+    "q3_7": [
+     "completion"
+    ],
+    "q3_8": "no",
+    "q3_10": "لا يوجد",
+    "q4_1": [
+     "top"
+    ],
+    "q4_2": "lt20",
     "q4_3": {
      "gaps": 1,
      "impact": 2,
      "behavior": 3,
      "idp": 4,
      "talent": 5
-    }
+    },
+    "q4_5": [
+     "annual_plan"
+    ],
+    "q4_6": "yes",
+    "q4_7": "weeks",
+    "q4_8": [
+     "disc"
+    ],
+    "q4_10": "لا يوجد",
+    "q5_1": "ceo",
+    "q5_2": "2w",
+    "q5_3": "لا يوجد",
+    "q5_4": "لا يوجد",
+    "q5_5": "الأحد 10 صباحاً",
+    "q1_13": "old"
    },
    "expected": {
     "cleaned": {
+     "company": "ساسكو",
+     "sector": "خدمات السيارات والمحطات",
+     "name": "سارة",
+     "job_title": "مديرة التدريب",
+     "email": "sara@client.co",
+     "phone": "+966551234567",
+     "city": "الرياض",
+     "q1_1": "gt3000",
+     "q1_2": "one",
+     "q1_3": [
+      "exec"
+     ],
+     "q1_4": {
+      "top": 10,
+      "middle": 10,
+      "supervisory": 10,
+      "specialist": 10,
+      "frontline": 10
+     },
+     "q1_6n": {
+      "trainees": 10,
+      "non_arabic": 10
+     },
+     "q1_7": "local",
+     "q1_8": [
+      "td_dept"
+     ],
+     "q1_9": [
+      "inhouse"
+     ],
+     "q1_10": "lt10",
+     "q1_11": [
+      "satisfaction"
+     ],
+     "q1_12": "no",
+     "q1_13": "old",
+     "q2_1": "lt100",
+     "q2_go": "1m",
+     "q2_2": {
+      "upload": "essential",
+      "internal_reports": "essential",
+      "certificates": "essential",
+      "paths": "desired",
+      "tests": "desired",
+      "question_bank": "desired",
+      "blended": "desired",
+      "ai_assistant": "desired",
+      "ai_paths": "desired",
+      "ai_generate": "desired",
+      "ai_mcp": "desired",
+      "dashboards": "desired",
+      "disclosure": "desired",
+      "scheduled": "desired",
+      "rtl": "desired",
+      "mobile": "desired",
+      "white_label": "desired",
+      "gamification": "desired",
+      "api": "desired",
+      "sso": "desired",
+      "meetings": "desired",
+      "scorm": "desired",
+      "ksa_hosting": "desired"
+     },
+     "q2_3": [
+      "none"
+     ],
+     "q2_7": "لا يوجد",
+     "q3_1": [
+      "library"
+     ],
+     "q3_2": [
+      "leadership"
+     ],
+     "q3_3": [
+      "micro"
+     ],
+     "q3_4": "5_10",
+     "q3_5": [
+      "fusha"
+     ],
+     "q3_6": "general",
+     "q3_7": [
+      "completion"
+     ],
+     "q3_8": "no",
+     "q3_10": "لا يوجد",
+     "q4_1": [
+      "top"
+     ],
+     "q4_2": "lt20",
      "q4_3": {
       "gaps": 1,
       "impact": 2,
       "behavior": 3,
       "idp": 4,
       "talent": 5
+     },
+     "q4_5": [
+      "annual_plan"
+     ],
+     "q4_6": "yes",
+     "q4_7": "weeks",
+     "q4_8": [
+      "disc"
+     ],
+     "q4_10": "لا يوجد",
+     "q5_1": "ceo",
+     "q5_2": "2w",
+     "q5_3": "لا يوجد",
+     "q5_4": "لا يوجد",
+     "q5_5": "الأحد 10 صباحاً"
+    },
+    "issues": [],
+    "progress_pct": 100,
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
+     "q3_9": false
+    }
+   }
+  },
+  {
+   "name": "removed questions are dropped",
+   "final": false,
+   "answers": {
+    "q4_4": [
+     "development"
+    ],
+    "q1_5": "ar",
+    "q1_6n": {
+     "trainees": "120"
+    }
+   },
+   "expected": {
+    "cleaned": {
+     "q1_6n": {
+      "trainees": 120
      }
     },
     "issues": [],
+    "progress_pct": 0,
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
+     "q3_9": false
+    }
+   }
+  },
+  {
+   "name": "single answer to a multi question",
+   "final": false,
+   "answers": {
+    "q4_5": "idp"
+   },
+   "expected": {
+    "cleaned": {
+     "q4_5": [
+      "idp"
+     ]
+    },
+    "issues": [],
     "progress_pct": 2,
-    "visible": {}
+    "visible": {
+     "q1_13": false,
+     "q1_19": false,
+     "q2_4": false,
+     "q3_9": false
+    }
    }
   }
  ]

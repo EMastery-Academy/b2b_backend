@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 
 import json
-from typing import Literal
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
@@ -275,8 +274,8 @@ async def get_company_page(
 ) -> dict:
     """Public: the 12-character hash is the only key. Unknown, revoked or disabled -> 404.
 
-    Every kind carries the company's ``brand``; needs pages also carry ``needs`` (form, copy and
-    the saved answers)."""
+    Every kind carries the company's ``brand``; needs pages also carry ``needs`` (form and
+    copy; a person reads their own answers through ``needs/draft``)."""
     from app.modules.sales.application.company_pages import pages_on
 
     if not pages_on(settings):
@@ -337,20 +336,17 @@ def _client_ip(request: Request) -> str:
     return ip or (request.client.host if request.client else "")
 
 
-async def _needs_rate_limited(settings: Settings, page_hash: str, ip: str, *, submit: bool = False,
-                              export: bool = False) -> bool:
-    """Autosave: 60/min, 1500/h per IP and page; submit: 5/min, 20/h; export (PDF/Excel): 10/min,
-    60/h. Fails open without Redis."""
+async def _needs_rate_limited(settings: Settings, page_hash: str, ip: str, *, submit: bool = False) -> bool:
+    """Per IP and page (colleagues often share one office IP): autosave 240/min, 6000/h; submit
+    20/min, 100/h. Fails open without Redis."""
     from app.core.rate_limiting import RateLimitPolicy, RedisRateLimiter, create_redis_client
 
     try:
         limiter = RedisRateLimiter(create_redis_client(settings.redis_url))
-        if export:
-            policy = RateLimitPolicy(name=f"{NEEDS_POLICY_NAME}-export", per_minute=10, per_hour=60)
-        elif submit:
-            policy = RateLimitPolicy(name=f"{NEEDS_POLICY_NAME}-submit", per_minute=5, per_hour=20)
+        if submit:
+            policy = RateLimitPolicy(name=f"{NEEDS_POLICY_NAME}-submit", per_minute=20, per_hour=100)
         else:
-            policy = RateLimitPolicy(name=NEEDS_POLICY_NAME, per_minute=60, per_hour=1500)
+            policy = RateLimitPolicy(name=NEEDS_POLICY_NAME, per_minute=240, per_hour=6000)
         result = await limiter.check(policy=policy, identifiers=[f"{page_hash}:{ip or 'unknown'}"])
         return not result.allowed
     except Exception:  # noqa: BLE001
@@ -370,7 +366,7 @@ async def _needs_body(request: Request) -> dict:
 
 
 def _needs_http(exc) -> HTTPException:
-    mapping = {"not_found": 404, "locked": 409, "conflict": 409, "invalid": 422}
+    mapping = {"not_found": 404, "conflict": 409, "too_many_people": 409, "invalid": 422}
     code = mapping.get(exc.code, 400)
     detail: dict = {"code": exc.code}
     if exc.issues:
@@ -380,55 +376,47 @@ def _needs_http(exc) -> HTTPException:
     return HTTPException(status_code=code, detail=detail)
 
 
-async def _notify_needs(page_hash: str, settings: Settings, update: bool = False) -> None:
+async def _notify_needs(page_hash: str, version_id: str, settings: Settings) -> None:
     from app.modules.sales.infrastructure.database import crm_session
 
     try:
         crm = get_crm_provider(settings) if crm_ready(settings) else None
         async with crm_session() as session:
-            await _needs_service(session, settings, crm).notify(page_hash, update=update)
+            await _needs_service(session, settings, crm).notify(page_hash, version_id)
     except Exception:  # noqa: BLE001 - the answers are stored; the dashboard shows them anyway
         logger.exception("crm_needs_notify_crashed", extra={"hash": page_hash})
 
 
-@router.put("/pages/{page_hash}/needs/draft", summary="Autosave the company's needs-analysis answers (partial)")
+@router.put("/pages/{page_hash}/needs/draft", summary="Read or autosave one person's needs-analysis answers (partial)")
 async def save_needs_draft(
     page_hash: str,
     request: Request,
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Body ``{answers, current_step, base_revision}``, or ``{merge: true, patch, cleared, current_step}``
-    (several people on one form: only changed answers; the reply carries everyone's ``answers``).
-    409 ``conflict`` (another tab saved first: ``current_revision``) or ``locked`` (already submitted)."""
+    """Body ``{respondent, patch, cleared, current_step}``: ``respondent`` is the browser's own key (32 hex
+    characters), ``patch`` / ``cleared`` only what changed. The reply carries that person's ``answers`` and
+    the ``versions`` they sent; with nothing changed it is a read."""
     from app.modules.sales.application.needs_pages import NeedsError, needs_on
 
     if not needs_on(settings):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
     payload = await _needs_body(request)
     if str(payload.get("hp") or payload.get("website") or "").strip():
-        return {"status": "saved", "revision": int(payload.get("base_revision") or 0), "issues": []}
+        return {"status": "saved", "revision": 0, "answers": {}, "versions": [], "issues": []}
     ip = _client_ip(request)
     if await _needs_rate_limited(settings, page_hash, ip, submit=False):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too_many_requests")
     try:
-        base = int(payload.get("base_revision") or 0)
-    except (TypeError, ValueError):
-        base = 0
-    step = str(payload.get("current_step") or "")[:40] or None
-    try:
-        if payload.get("merge"):
-            return await _needs_service(session, settings).merge_draft(
-                page_hash, patch=payload.get("patch"), cleared=payload.get("cleared"), current_step=step, source_ip=ip,
-            )
         return await _needs_service(session, settings).save_draft(
-            page_hash, answers=payload.get("answers") or {}, current_step=step, base_revision=base, source_ip=ip,
+            page_hash, payload.get("respondent"), patch=payload.get("patch"), cleared=payload.get("cleared"),
+            current_step=str(payload.get("current_step") or "")[:40] or None, source_ip=ip,
         )
     except NeedsError as exc:
         raise _needs_http(exc) from exc
 
 
-@router.post("/pages/{page_hash}/needs/submit", summary="Submit the company's needs-analysis answers")
+@router.post("/pages/{page_hash}/needs/submit", summary="Send one person's needs-analysis answers as a new version")
 async def submit_needs(
     page_hash: str,
     request: Request,
@@ -436,9 +424,8 @@ async def submit_needs(
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Body ``{answers, current_step}``. 422 with ``errors`` (JSON paths) when required answers
-    are missing. The form stays open after it is sent: a later submit (more answers from a colleague)
-    answers ``updated`` and the team is told again."""
+    """Body ``{respondent, answers, current_step}``. 422 with ``errors`` (JSON paths) when required answers
+    are missing. Every send with changed answers is that person's next ``version``."""
     from app.modules.sales.application.needs_pages import NeedsError, needs_on
 
     if not needs_on(settings):
@@ -451,45 +438,15 @@ async def submit_needs(
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too_many_requests")
     try:
         result = await _needs_service(session, settings).submit(
-            page_hash, answers=payload.get("answers") or {}, current_step=str(payload.get("current_step") or "")[:40] or None,
-            source_ip=ip,
+            page_hash, payload.get("respondent"), answers=payload.get("answers") or {},
+            current_step=str(payload.get("current_step") or "")[:40] or None, source_ip=ip,
         )
     except NeedsError as exc:
         raise _needs_http(exc) from exc
-    first, updated = result.pop("first", False), result.pop("updated", False)
-    if first or updated:
-        background.add_task(_notify_needs, page_hash, settings, updated)
+    version_id = result.pop("version_id")
+    if version_id:
+        background.add_task(_notify_needs, page_hash, version_id, settings)
     return result
-
-
-@router.get("/pages/{page_hash}/needs/export", summary="The company downloads its needs-analysis answers")
-async def export_needs(
-    page_hash: str,
-    request: Request,
-    format: Literal["xlsx", "pdf"] = "pdf",  # noqa: A002 - the query parameter's name
-    session: AsyncSession = Depends(get_crm_session),
-    settings: Settings = Depends(get_settings),
-):
-    """PDF (in the company's brand) or Excel of what was saved so far: whoever holds the link owns
-    these answers. Live pages only; 404 until something is saved."""
-    from fastapi.responses import Response
-
-    from app.modules.sales.application import needs_export
-    from app.modules.sales.application.needs_pages import NeedsError
-
-    if await _needs_rate_limited(settings, page_hash, _client_ip(request), export=True):
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="rate_limited")
-    try:
-        report = await _needs_service(session, settings).export_report(page_hash, public=True)
-    except NeedsError as exc:
-        raise _needs_http(exc) from exc
-    body, media, name = await needs_export.render(report, format)
-    return Response(content=body, media_type=media, headers={
-        "Content-Disposition": f'attachment; filename="{name}"',
-        "Cache-Control": "private, no-store",
-        "X-Robots-Tag": "noindex, nofollow",
-        "X-Content-Type-Options": "nosniff",
-    })
 
 
 @router.get("/brands/{brand_id}/logo", summary="A company's logo on its pages")

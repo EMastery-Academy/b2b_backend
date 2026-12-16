@@ -116,6 +116,7 @@ class SalesSettings(BaseSettings):
     # too); set false as a kill switch. The link goes into this deal field; submitted answers are
     # emailed to the rep and to CRM_NEEDS_NOTIFY_EMAIL (empty = CRM_EMAIL_CONTACT).
     crm_needs_pages_enabled: bool = True
+    crm_needs_pages_base_url: str = "https://business.emasteryacademy.com"  # b2b_sites/business
     crm_needs_url_field: str | None = "UF_CRM_SA_NEEDS_URL"
     crm_needs_notify_email: str | None = None
     # Public base URL of this API (signed click redirects /crm/r, unsubscribe links).

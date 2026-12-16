@@ -1,8 +1,9 @@
-"""Storage for company brands, the needs-analysis template and the companies' answers.
+"""Storage for company brands, the needs-analysis template and the answers: one working copy per
+person and the versions they sent.
 
 Company pages themselves stay in ``CrmRepository`` (crm.company_pages); this repository adds the
 revisioned edits the dashboard makes to a page (copy, form, brand) and the needs tables
-(migrations/20270220_crm_company_needs.sql). Raw SQL, like the rest of the sales module.
+(migrations/20270220_crm_company_needs.sql, 20270224_crm_needs_versions.sql). Raw SQL, like the rest of the sales module.
 """
 
 from __future__ import annotations
@@ -11,7 +12,10 @@ import json
 from typing import Any
 
 from sqlalchemy import LargeBinary, bindparam, text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.modules.sales.domain.needs_form import person_key
 
 
 def _json(value: Any) -> str:
@@ -216,26 +220,59 @@ class NeedsRepository:
         if row is None:
             return None
         out = dict(row)
+        out["response_id"] = str(out["response_id"]).lower()
         out["answers"] = _loads(out.pop("answers_json", None), {})
         return out
 
-    async def get_response(self, page_hash: str) -> dict[str, Any] | None:
-        result = await self._execute("SELECT * FROM crm.needs_responses WHERE page_hash = :h", {"h": page_hash})
+    async def get_response(self, page_hash: str, respondent_key: str) -> dict[str, Any] | None:
+        result = await self._execute(
+            "SELECT * FROM crm.needs_responses WHERE page_hash = :h AND respondent_key = :k",
+            {"h": page_hash, "k": respondent_key},
+        )
         return self._response(result.mappings().first())
 
+    async def list_responses(self, page_hash: str) -> list[dict[str, Any]]:
+        """Every person's working copy, latest change first."""
+        result = await self._execute(
+            "SELECT * FROM crm.needs_responses WHERE page_hash = :h ORDER BY updated_at DESC", {"h": page_hash}
+        )
+        return [self._response(row) or {} for row in result.mappings().all()]
+
+    async def count_responses(self, page_hash: str) -> int:
+        result = await self._execute("SELECT COUNT(*) AS n FROM crm.needs_responses WHERE page_hash = :h", {"h": page_hash})
+        return int(result.mappings().first()["n"])
+
     async def responses_for(self, hashes: list[str]) -> dict[str, dict[str, Any]]:
+        """Per page (dashboard list): ``people``, ``versions`` and the latest sent version, or the
+        latest draft when nothing was sent yet."""
         if not hashes:
             return {}
-        statement = text(
-            "SELECT page_hash, status, progress_pct, current_step, submitted_at, updated_at, respondent_name "
-            "FROM crm.needs_responses WHERE page_hash IN :hs"
+        out: dict[str, dict[str, Any]] = {}
+        drafts = text(
+            "SELECT page_hash, progress_pct, current_step, updated_at, respondent_name, respondent_email, response_id "
+            "FROM crm.needs_responses WHERE page_hash IN :hs ORDER BY updated_at DESC"
         ).bindparams(bindparam("hs", expanding=True))
-        result = await self._session.execute(statement, {"hs": list(hashes)})
-        return {row["page_hash"]: dict(row) for row in result.mappings().all()}
+        sent = text(
+            "SELECT page_hash, progress_pct, submitted_at, respondent_name, respondent_email, response_id "
+            "FROM crm.needs_versions WHERE page_hash IN :hs ORDER BY submitted_at DESC"
+        ).bindparams(bindparam("hs", expanding=True))
+        people: dict[str, set[str]] = {}
+        for row in (await self._session.execute(drafts, {"hs": list(hashes)})).mappings().all():
+            page = out.setdefault(row["page_hash"], {**dict(row), "status": "draft", "submitted_at": None, "versions": 0})
+            people.setdefault(row["page_hash"], set()).add(person_key(row))
+            page["people"] = len(people[row["page_hash"]])
+        for row in (await self._session.execute(sent, {"hs": list(hashes)})).mappings().all():
+            page = out.setdefault(row["page_hash"], {"versions": 0, "people": 1, "updated_at": row["submitted_at"]})
+            if not page["versions"]:
+                page.update(status="submitted", submitted_at=row["submitted_at"], progress_pct=row["progress_pct"],
+                            respondent_name=row["respondent_name"], current_step=None)
+            page["versions"] += 1
+        return out
 
     async def save_draft(
         self,
         page_hash: str,
+        respondent_key: str,
         *,
         answers: dict[str, Any],
         current_step: str | None,
@@ -244,32 +281,31 @@ class NeedsRepository:
         respondent_name: str | None,
         respondent_email: str | None,
         source_ip: str | None,
-    ) -> tuple[str, int | None]:
-        """("saved", revision) | ("conflict", current) | ("locked", None)."""
+    ) -> tuple[str, int]:
+        """("saved", revision) | ("conflict", current). One person's working copy."""
         params = {
-            "h": page_hash, "a": _json(answers), "st": (current_step or "")[:40] or None, "p": int(progress),
-            "rev": int(base_revision), "n": (respondent_name or "")[:200] or None,
+            "h": page_hash, "k": respondent_key, "a": _json(answers), "st": (current_step or "")[:40] or None,
+            "p": int(progress), "rev": int(base_revision), "n": (respondent_name or "")[:200] or None,
             "e": (respondent_email or "")[:320] or None, "ip": (source_ip or "")[:64] or None,
         }
         if int(base_revision) == 0:
             try:
                 result = await self._execute(
                     """
-                    INSERT INTO crm.needs_responses (page_hash, answers_json, current_step, progress_pct,
+                    INSERT INTO crm.needs_responses (page_hash, respondent_key, answers_json, current_step, progress_pct,
                       respondent_name, respondent_email, source_ip)
                     OUTPUT inserted.revision AS revision
-                    SELECT :h, :a, :st, :p, :n, :e, :ip
-                    WHERE NOT EXISTS (SELECT 1 FROM crm.needs_responses WITH (UPDLOCK, HOLDLOCK) WHERE page_hash = :h)
+                    SELECT :h, :k, :a, :st, :p, :n, :e, :ip
+                    WHERE NOT EXISTS (SELECT 1 FROM crm.needs_responses WITH (UPDLOCK, HOLDLOCK)
+                                      WHERE page_hash = :h AND respondent_key = :k)
                     """,
                     params,
                 )
                 row = result.mappings().first()
                 await self._session.commit()
-            except Exception:  # noqa: BLE001 - a concurrent first save won: report the conflict
+            except IntegrityError:  # a concurrent first save won: report the conflict
                 await self._session.rollback()
                 row = None
-            if row:
-                return "saved", int(row["revision"])
         else:
             result = await self._execute(
                 """
@@ -278,98 +314,88 @@ class NeedsRepository:
                     respondent_name = COALESCE(:n, respondent_name), respondent_email = COALESCE(:e, respondent_email),
                     source_ip = COALESCE(:ip, source_ip), updated_at = SYSUTCDATETIME()
                 OUTPUT inserted.revision AS revision
-                WHERE page_hash = :h AND revision = :rev AND status IN (N'draft', N'submitted')
+                WHERE page_hash = :h AND respondent_key = :k AND revision = :rev
                 """,
                 params,
             )
             row = result.mappings().first()
             await self._session.commit()
-            if row:
-                return "saved", int(row["revision"])
-        current = await self.get_response(page_hash)
-        if current and current["status"] == "submitted":
-            return "locked", None
+        if row:
+            return "saved", int(row["revision"])
+        current = await self.get_response(page_hash, respondent_key)
         return "conflict", int(current["revision"]) if current else 0
 
-    async def submit(
+    # ------------------------------------------------------------------ versions (never changed)
+
+    async def add_version(
         self,
         page_hash: str,
+        respondent_key: str,
         *,
         answers: dict[str, Any],
-        current_step: str | None,
+        form: dict[str, Any],
         progress: int,
         respondent_name: str | None,
         respondent_email: str | None,
         source_ip: str | None,
-    ) -> str | None:
-        """``first`` for the call that moved draft -> submitted; ``updated`` when the form was already
-        sent and a colleague sends it again with more answers (the team is told again)."""
-        params = {
-            "h": page_hash, "a": _json(answers), "st": (current_step or "")[:40] or None, "p": int(progress),
-            "n": (respondent_name or "")[:200] or None, "e": (respondent_email or "")[:320] or None,
-            "ip": (source_ip or "")[:64] or None,
-        }
+    ) -> dict[str, Any] | None:
+        """Stores the person's working copy as their next version: {version_id, version_no}; None when
+        they have no working copy. Numbers continue across browsers for the same email."""
         result = await self._execute(
             """
-            UPDATE crm.needs_responses
-            SET answers_json = :a, current_step = :st, progress_pct = :p, status = N'submitted',
-                submitted_at = SYSUTCDATETIME(), revision = revision + 1,
-                respondent_name = COALESCE(:n, respondent_name), respondent_email = COALESCE(:e, respondent_email),
-                source_ip = COALESCE(:ip, source_ip), updated_at = SYSUTCDATETIME()
-            OUTPUT inserted.revision AS revision
-            WHERE page_hash = :h AND status = N'draft'
+            SET NOCOUNT ON;
+            DECLARE @rid UNIQUEIDENTIFIER, @no INT;
+            UPDATE crm.needs_responses WITH (UPDLOCK, HOLDLOCK)
+            SET @rid = response_id, status = N'submitted', submitted_at = SYSUTCDATETIME()
+            WHERE page_hash = :h AND respondent_key = :k;
+            SELECT @no = COALESCE(MAX(version_no), 0) + 1 FROM crm.needs_versions WITH (UPDLOCK, HOLDLOCK)
+            WHERE page_hash = :h AND (response_id = @rid OR respondent_email = :e);
+            INSERT INTO crm.needs_versions (response_id, page_hash, version_no, answers_json, form_json, progress_pct,
+              respondent_name, respondent_email, source_ip)
+            OUTPUT inserted.version_id AS version_id, inserted.version_no AS version_no
+            SELECT @rid, :h, @no, :a, :f, :p, :n, :e, :ip WHERE @rid IS NOT NULL;
             """,
-            params,
-        )
-        row = result.mappings().first()
-        if row is not None:
-            await self._session.commit()
-            return "first"
-        result = await self._execute(
-            """
-            UPDATE crm.needs_responses
-            SET answers_json = :a, current_step = :st, progress_pct = :p, notified_at = NULL, revision = revision + 1,
-                respondent_name = COALESCE(:n, respondent_name), respondent_email = COALESCE(:e, respondent_email),
-                source_ip = COALESCE(:ip, source_ip), updated_at = SYSUTCDATETIME()
-            OUTPUT inserted.revision AS revision
-            WHERE page_hash = :h AND status = N'submitted'
-            """,
-            params,
-        )
-        if result.mappings().first() is not None:
-            await self._session.commit()
-            return "updated"
-        result = await self._execute(
-            """
-            INSERT INTO crm.needs_responses (page_hash, answers_json, current_step, progress_pct, status,
-              submitted_at, respondent_name, respondent_email, source_ip)
-            OUTPUT inserted.revision AS revision
-            SELECT :h, :a, :st, :p, N'submitted', SYSUTCDATETIME(), :n, :e, :ip
-            WHERE NOT EXISTS (SELECT 1 FROM crm.needs_responses WITH (UPDLOCK, HOLDLOCK) WHERE page_hash = :h)
-            """,
-            params,
+            {"h": page_hash, "k": respondent_key, "a": _json(answers), "f": _json(form), "p": int(progress),
+             "n": (respondent_name or "")[:200] or None, "e": (respondent_email or "")[:320] or None,
+             "ip": (source_ip or "")[:64] or None},
         )
         row = result.mappings().first()
         await self._session.commit()
-        return "first" if row is not None else None
+        return {"version_id": str(row["version_id"]), "version_no": int(row["version_no"])} if row else None
 
-    async def mark_notified(self, page_hash: str) -> bool:
-        """True once: the call that claims the notification."""
+    @staticmethod
+    def _version(row: Any) -> dict[str, Any]:
+        out = dict(row)
+        out["version_id"], out["response_id"] = str(out["version_id"]).lower(), str(out["response_id"]).lower()
+        out["answers"] = _loads(out.pop("answers_json", None), {})
+        if "form_json" in out:
+            out["form"] = _loads(out.pop("form_json"), None)
+        return out
+
+    async def list_versions(self, page_hash: str) -> list[dict[str, Any]]:
+        """Every sent version of the page, newest first, without the form copies."""
         result = await self._execute(
-            "UPDATE crm.needs_responses SET notified_at = SYSUTCDATETIME() OUTPUT inserted.page_hash AS h "
-            "WHERE page_hash = :h AND notified_at IS NULL AND status = N'submitted'",
+            "SELECT version_id, response_id, page_hash, version_no, answers_json, progress_pct, respondent_name, "
+            "respondent_email, submitted_at, notified_at FROM crm.needs_versions WHERE page_hash = :h "
+            "ORDER BY submitted_at DESC, version_no DESC",
             {"h": page_hash},
         )
-        row = result.mappings().first()
-        await self._session.commit()
-        return row is not None
+        return [self._version(row) for row in result.mappings().all()]
 
-    async def reopen(self, page_hash: str) -> bool:
+    async def get_version(self, page_hash: str, version_id: str) -> dict[str, Any] | None:
         result = await self._execute(
-            "UPDATE crm.needs_responses SET status = N'draft', submitted_at = NULL, notified_at = NULL, "
-            "revision = revision + 1, updated_at = SYSUTCDATETIME() OUTPUT inserted.page_hash AS h "
-            "WHERE page_hash = :h AND status = N'submitted'",
-            {"h": page_hash},
+            "SELECT * FROM crm.needs_versions WHERE page_hash = :h AND version_id = :v",
+            {"h": page_hash, "v": str(version_id)},
+        )
+        row = result.mappings().first()
+        return self._version(row) if row else None
+
+    async def mark_notified(self, version_id: str) -> bool:
+        """True once: the call that claims the version's notification."""
+        result = await self._execute(
+            "UPDATE crm.needs_versions SET notified_at = SYSUTCDATETIME() OUTPUT inserted.version_id AS v "
+            "WHERE version_id = :v AND notified_at IS NULL",
+            {"v": str(version_id)},
         )
         row = result.mappings().first()
         await self._session.commit()

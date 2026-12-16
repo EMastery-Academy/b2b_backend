@@ -4,12 +4,17 @@
         -> crm.company_pages (kind needs, /{slug}/{hash}/needs) with a copy of the form template,
            the page copy and the rep card; the company's brand (crm.company_brands) is shared by
            all of its pages; with a deal the link goes into UF_CRM_SA_NEEDS_URL + a deal note
-    landing    GET  /crm/pages/{hash}                 -> brand + form + saved answers
-               PUT  /crm/pages/{hash}/needs/draft     -> autosave (revisioned, partial answers)
-               POST /crm/pages/{hash}/needs/submit    -> required answers checked, answers locked
-    submit     -> (once) a deal note with the answers + a task for the deal's rep, an email to the
-                  rep (+ CRM_NEEDS_NOTIFY_EMAIL) and a confirmation to the respondent, and the
-                  ``needs_submitted`` intent signal for the lead (outbox, like ``offer_viewed``).
+    landing    GET  /crm/pages/{hash}                 -> brand + form (never anyone's answers)
+               PUT  /crm/pages/{hash}/needs/draft     -> one person's working copy (autosave / read)
+               POST /crm/pages/{hash}/needs/submit    -> required answers checked, stored as the
+                                                         person's next version
+    submit     -> every version: a deal note with the answers and an email to the rep
+                  (+ CRM_NEEDS_NOTIFY_EMAIL); a person's first version also confirms to them; the
+                  page's first version also makes the rep's task and the ``needs_submitted`` signal.
+
+Several employees fill one page. Each browser holds a random ``respondent`` key (32 hex characters,
+also the ``?r=`` of the personal link) and only ever reads its own answers. The dashboard groups
+versions by the sender's email.
 
 Pages are never made by a deal stage: the team decides which company gets one.
 """
@@ -38,6 +43,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger("app.crm.needs_pages")
 
 
+RESPONDENT_RE = re.compile(r"^[0-9a-f]{32}$")
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+MAX_PEOPLE = 200  # working copies on one page; the link is public, so it cannot grow without end
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -283,17 +291,9 @@ class NeedsPageService:
         if page["kind"] == NEEDS:
             view["valid_until"] = None
             needs = (page.get("config") or {}).get("needs") or {}
-            response = await self._needs.get_response(page_hash)
             view["needs"] = {
                 "form": self.form_of(page),
                 "copy": {**needs_form.default_copy(), **(needs.get("copy") or {})},
-                "response": {
-                    "answers": (response or {}).get("answers") or {},
-                    "current_step": (response or {}).get("current_step"),
-                    "status": (response or {}).get("status") or "new",
-                    "revision": int((response or {}).get("revision") or 0),
-                    "submitted_at": (response or {}).get("submitted_at"),
-                },
             }
         return view
 
@@ -301,105 +301,113 @@ class NeedsPageService:
     def _respondent(answers: dict[str, Any]) -> tuple[str | None, str | None]:
         return answers.get("name") or None, answers.get("email") or None
 
-    async def merge_draft(self, page_hash: str, *, patch: Any, cleared: Any, current_step: str | None,
-                          source_ip: str | None) -> dict[str, Any]:
-        """Several people fill one company's form: each browser sends only what it changed
-        (``patch``, ``cleared`` ids) and gets back everyone's answers. No patch and no step change
-        = a read (nothing is written)."""
+    @staticmethod
+    def _key(respondent: Any) -> str:
+        if not isinstance(respondent, str) or not RESPONDENT_RE.match(respondent):
+            raise NeedsError("respondent_required")
+        return respondent
+
+    async def _my_versions(self, page_hash: str, stored: dict[str, Any] | None) -> list[dict[str, Any]]:
+        if not stored or stored.get("status") != "submitted":
+            return []
+        return [{"version": v["version_no"], "submitted_at": v["submitted_at"]}
+                for v in await self._needs.list_versions(page_hash) if v["response_id"] == stored["response_id"]]
+
+    async def save_draft(self, page_hash: str, respondent: Any, *, patch: Any, cleared: Any, current_step: str | None,
+                         source_ip: str | None) -> dict[str, Any]:
+        """One person's working copy. The browser sends only what changed (``patch``, ``cleared``
+        ids), so two tabs never overwrite each other, and gets its answers back. No patch and no step
+        change = a read (nothing is written)."""
         page = await self._live_needs_page(page_hash)
+        key = self._key(respondent)
         doc = self.form_of(page)
         patch = patch if isinstance(patch, dict) else {}
-        cleared = [key for key in cleared if isinstance(key, str)] if isinstance(cleared, list) else []
-        current: int | None = 0
+        cleared = [k for k in cleared if isinstance(k, str)] if isinstance(cleared, list) else []
+        current = 0
         for _ in range(4):
-            stored = await self._needs.get_response(page_hash)
-            # a sent form stays open: colleagues keep adding answers and can send again
+            stored = await self._needs.get_response(page_hash, key)
             base = int(stored["revision"]) if stored else 0
-            merged = dict((stored or {}).get("answers") or {})
-            merged.update(patch)
-            for key in cleared:
-                merged.pop(key, None)
-            cleaned, issues = needs_form.validate_answers(doc, merged, final=False)
+            answers = {**((stored or {}).get("answers") or {}), **patch}
+            for k in cleared:
+                answers.pop(k, None)
+            cleaned, issues = needs_form.validate_answers(doc, answers, final=False)
             step = current_step or (stored or {}).get("current_step")
-            if not patch and not cleared and step == (stored or {}).get("current_step"):
-                return {"status": "unchanged", "revision": base, "answers": cleaned, "current_step": step, "issues": [],
-                        "form_status": (stored or {}).get("status") or "draft"}
+            out = {"status": "unchanged", "revision": base, "answers": cleaned, "current_step": step, "issues": [],
+                   "versions": await self._my_versions(page_hash, stored)}
+            if not patch and not cleared and (stored is None or step == stored.get("current_step")):
+                return out
+            if stored is None and await self._needs.count_responses(page_hash) >= MAX_PEOPLE:
+                raise NeedsError("too_many_people")
             name, email = self._respondent(cleaned)
             outcome, current = await self._needs.save_draft(
-                page_hash, answers=cleaned, current_step=step, progress=needs_form.progress_pct(doc, cleaned),
+                page_hash, key, answers=cleaned, current_step=step, progress=needs_form.progress_pct(doc, cleaned),
                 base_revision=base, respondent_name=name, respondent_email=email, source_ip=source_ip,
             )
-            if outcome == "locked":
-                raise NeedsError("locked")
             if outcome == "saved":
-                return {"status": "saved", "revision": current, "answers": cleaned, "current_step": step,
-                        "issues": [i.as_dict() for i in issues],
-                        "form_status": (stored or {}).get("status") or "draft"}
+                return {**out, "status": "saved", "revision": current, "issues": [i.as_dict() for i in issues]}
         raise NeedsError("conflict", current_revision=current)
 
-    async def save_draft(self, page_hash: str, *, answers: Any, current_step: str | None, base_revision: int,
-                         source_ip: str | None) -> dict[str, Any]:
-        page = await self._live_needs_page(page_hash)
-        doc = self.form_of(page)
-        cleaned, issues = needs_form.validate_answers(doc, answers, final=False)
-        name, email = self._respondent(cleaned)
-        outcome, revision = await self._needs.save_draft(
-            page_hash, answers=cleaned, current_step=current_step, progress=needs_form.progress_pct(doc, cleaned),
-            base_revision=base_revision, respondent_name=name, respondent_email=email, source_ip=source_ip,
-        )
-        if outcome == "locked":
-            raise NeedsError("locked")
-        if outcome == "conflict":
-            raise NeedsError("conflict", current_revision=revision)
-        return {"status": "saved", "revision": revision, "issues": [i.as_dict() for i in issues]}
-
-    async def submit(self, page_hash: str, *, answers: Any, current_step: str | None,
+    async def submit(self, page_hash: str, respondent: Any, *, answers: Any, current_step: str | None,
                      source_ip: str | None) -> dict[str, Any]:
+        """Stores the person's answers as their next version. Sending the same answers twice (a double
+        click, a retry) is not a new version."""
         page = await self._live_needs_page(page_hash)
+        key = self._key(respondent)
         doc = self.form_of(page)
         cleaned, issues = needs_form.validate_answers(doc, answers, final=True)
         if issues:
             raise NeedsError("invalid", issues=[i.as_dict() for i in issues])
+        stored = await self._needs.get_response(page_hash, key)
+        if stored:
+            mine = [v for v in await self._needs.list_versions(page_hash) if v["response_id"] == stored["response_id"]]
+            if mine and mine[0]["answers"] == cleaned:
+                return {"status": "already_submitted", "version": mine[0]["version_no"], "version_id": None}
+        # the working copy becomes exactly what is sent (also when no autosave reached us)
+        await self.save_draft(page_hash, key, patch=cleaned, current_step=current_step, source_ip=source_ip,
+                              cleared=[k for k in (stored or {}).get("answers") or {} if k not in cleaned])
         name, email = self._respondent(cleaned)
-        outcome = await self._needs.submit(
-            page_hash, answers=cleaned, current_step=current_step, progress=needs_form.progress_pct(doc, cleaned),
+        version = await self._needs.add_version(
+            page_hash, key, answers=cleaned, form=doc, progress=needs_form.progress_pct(doc, cleaned),
             respondent_name=name, respondent_email=email, source_ip=source_ip,
         )
-        return {"status": {"first": "submitted", "updated": "updated"}.get(outcome or "", "already_submitted"),
-                "first": outcome == "first", "updated": outcome == "updated"}
+        if version is None:
+            raise NeedsError("not_found")
+        return {"status": "submitted", "version": version["version_no"], "version_id": version["version_id"]}
 
     # ------------------------------------------------------------------ after submit
 
-    async def notify(self, page_hash: str, *, update: bool = False) -> dict[str, Any]:
-        """Once per submission: Bitrix note + task, emails, marketing signal. Best effort per channel.
-        ``update`` (sent again after more answers): a deal note and the team email only."""
-        if not await self._needs.mark_notified(page_hash):
+    async def notify(self, page_hash: str, version_id: str) -> dict[str, Any]:
+        """Once per version: Bitrix note, emails; plus the task and marketing signal for the page's
+        first version. Best effort per channel."""
+        if not await self._needs.mark_notified(version_id):
             return {"status": "skipped"}
         page = await self._repo.get_company_page(page_hash)
-        response = await self._needs.get_response(page_hash)
-        if page is None or response is None:
+        version = await self._needs.get_version(page_hash, version_id)
+        if page is None or version is None:
             return {"status": "missing"}
-        doc = self.form_of(page)
-        answers = response.get("answers") or {}
-        summary = needs_form.summary_text(doc, answers)
+        doc = version.get("form") or self.form_of(page)
+        answers = version["answers"]
+        first = len(await self._needs.list_versions(page_hash)) == 1
         done: dict[str, Any] = {"status": "sent", "crm": False, "emails": 0, "signal": False}
         deal_id = page.get("bitrix_deal_id")
         if deal_id and self._crm is not None:
-            done["crm"] = await self._crm_note(page, int(deal_id), summary, update=update)
-        done["emails"] = await self._emails(page, answers, doc, update=update)
-        if not update:
+            done["crm"] = await self._crm_note(page, int(deal_id), version, needs_form.summary_text(doc, answers), first=first)
+        done["emails"] = await self._emails(page, version, doc)
+        if first:
             done["signal"] = await self._signal(page, answers)
         logger.info("crm_needs_submitted_notified", extra={"hash": page_hash, **done})
         return done
 
-    async def _crm_note(self, page: dict[str, Any], deal_id: int, summary: str, *, update: bool = False) -> bool:
+    async def _crm_note(self, page: dict[str, Any], deal_id: int, version: dict[str, Any], summary: str, *,
+                        first: bool) -> bool:
         ref = deal_ref(deal_id)
         try:
-            if update:
-                await self._crm.add_note(
-                    ref, f"🔄 العميل حدّث إجابات نموذج تحليل الاحتياج بعد إرساله ({self.url(page)})\n\n{summary}"[:60000])
+            who = version.get("respondent_name") or version.get("respondent_email") or "العميل"
+            no = int(version["version_no"])
+            title = f"📋 {who} أرسل نموذج تحليل الاحتياج" if no == 1 else f"🔄 {who} أرسل نسخة جديدة من نموذج تحليل الاحتياج"
+            await self._crm.add_note(ref, f"{title} — نسخة {no} ({self.url(page)})\n\n{summary}"[:60000])
+            if not first:
                 return True
-            await self._crm.add_note(ref, f"📋 العميل أرسل نموذج تحليل الاحتياج ({self.url(page)})\n\n{summary}"[:60000])
             deal = await self._crm.get(ref)
             responsible = int_id(deal.assignee_id) if deal else None
             if responsible:
@@ -426,11 +434,15 @@ class NeedsPageService:
             self._mailer = NotificationService(ResendEmailSender(self._settings))
         return self._mailer
 
-    async def _emails(self, page: dict[str, Any], answers: dict[str, Any], doc: dict[str, Any], *,
-                      update: bool = False) -> int:
+    def personal_url(self, page: dict[str, Any], respondent_key: str) -> str:
+        """The page with one person's own answers, on any device."""
+        return f"{self.url(page)}?r={respondent_key}"
+
+    async def _emails(self, page: dict[str, Any], version: dict[str, Any], doc: dict[str, Any]) -> int:
         from app.modules.sales.application.needs_emails import customer_email, team_email
 
         settings = self._settings
+        answers, no = version["answers"], int(version["version_no"])
         rep = (page.get("config") or {}).get("rep") or {}
         team = [addr for addr in dict.fromkeys([
             rep.get("email"),
@@ -438,10 +450,13 @@ class NeedsPageService:
         ]) if addr]
         from app.modules.messaging.application import b2b_email
 
-        outbound = [team_email(settings, page, answers, doc, to, self.url(page), update=update) for to in team]
+        outbound = [team_email(settings, page, answers, doc, to, self.url(page), version=no) for to in team]
         # Outside production the customer copy goes only to CRM_TEST_RECIPIENTS (like every customer email).
-        if not update and answers.get("email") and b2b_email.recipient_allowed(settings, answers["email"]):
-            outbound.append(customer_email(settings, page, answers, doc))
+        if no == 1 and answers.get("email") and b2b_email.recipient_allowed(settings, answers["email"]):
+            mine = next((r for r in await self._needs.list_responses(page["page_hash"])
+                         if r["response_id"] == version["response_id"]), None)
+            outbound.append(customer_email(settings, page, answers, doc,
+                                           self.personal_url(page, mine["respondent_key"]) if mine else None))
         sent = 0
         mailer = self._mailer_or_default()
         for email in outbound:
@@ -467,61 +482,138 @@ class NeedsPageService:
 
     # ------------------------------------------------------------------ dashboard: answers
 
-    async def answers_view(self, page_hash: str) -> dict[str, Any]:
+    async def _needs_page(self, page_hash: str) -> dict[str, Any]:
         page = await self._repo.get_company_page(page_hash)
         if page is None or page["kind"] != NEEDS:
             raise NeedsError("not_found")
+        return page
+
+    async def _selected(self, page: dict[str, Any], version_id: str | None, response_id: str | None,
+                        responses: list[dict[str, Any]], versions: list[dict[str, Any]]) -> dict[str, Any]:
+        """One set of answers with the form they were given to: a sent version, or a working copy.
+        Neither given: the latest version, else the latest working copy, else nothing yet."""
+        if any(value and not UUID_RE.match(value) for value in (version_id, response_id)):
+            raise NeedsError("not_found")
+        if response_id is None and (version_id or versions):
+            version = await self._needs.get_version(page["page_hash"], version_id or versions[0]["version_id"])
+            if version is None:
+                raise NeedsError("not_found")
+            return {"kind": "version", "id": version["version_id"], "version": int(version["version_no"]),
+                    "status": "submitted", "doc": version.get("form") or self.form_of(page),
+                    "answers": version["answers"], "current_step": None, "submitted_at": version["submitted_at"],
+                    "updated_at": version["submitted_at"], "row": version}
+        row = next((r for r in responses if response_id is None or r["response_id"] == response_id.lower()), None)
+        if row is None and response_id:
+            raise NeedsError("not_found")
+        row = row or {}
+        return {"kind": "draft" if row else None, "id": row.get("response_id"), "version": None,
+                "status": "draft" if row else "new", "doc": self.form_of(page), "answers": row.get("answers") or {},
+                "current_step": row.get("current_step"), "submitted_at": None, "updated_at": row.get("updated_at"),
+                "row": row}
+
+    def _people(self, page: dict[str, Any], responses: list[dict[str, Any]],
+                versions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Everyone who filled the page, latest activity first: who they are, their versions (newest
+        first) and the working copies that hold something not sent yet."""
         doc = self.form_of(page)
-        response = await self._needs.get_response(page_hash)
-        answers = (response or {}).get("answers") or {}
+        people: dict[str, dict[str, Any]] = {}
+
+        def person(row: dict[str, Any], at: Any) -> dict[str, Any]:
+            answers = row["answers"]
+            entry = people.setdefault(needs_form.person_key(row), {
+                "id": row["response_id"], "name": None, "email": None, "phone": None, "job_title": None,
+                "last_activity_at": at, "personal_url": None, "versions": [], "drafts": []})
+            for field in ("name", "email", "phone", "job_title"):
+                entry[field] = entry[field] or answers.get(field) or row.get(f"respondent_{field}")
+            entry["last_activity_at"] = max(entry["last_activity_at"], at)
+            return entry
+
+        for v in versions:
+            person(v, v["submitted_at"])["versions"].append(
+                {"version_id": v["version_id"], "version": int(v["version_no"]), "submitted_at": v["submitted_at"],
+                 "progress_pct": int(v.get("progress_pct") or 0)})
+        for row in responses:
+            entry = person(row, row["updated_at"])
+            entry["personal_url"] = entry["personal_url"] or self.personal_url(page, row["respondent_key"])
+            sent = next((v for v in versions if v["response_id"] == row["response_id"]), None)
+            if sent is None or sent["answers"] != row["answers"]:
+                entry["drafts"].append({"response_id": row["response_id"], "updated_at": row["updated_at"],
+                                        "progress_pct": needs_form.progress_pct(doc, row["answers"]),
+                                        "step": needs_form.step_position(doc, row.get("current_step"))})
+        return sorted(people.values(), key=lambda p: p["last_activity_at"], reverse=True)
+
+    async def answers_view(self, page_hash: str, *, version_id: str | None = None,
+                           response_id: str | None = None) -> dict[str, Any]:
+        """Who filled the page, and one version (or working copy) in full. A later version marks the
+        answers that changed since that person's version before it."""
+        page = await self._needs_page(page_hash)
+        responses, versions = await self._needs.list_responses(page_hash), await self._needs.list_versions(page_hash)
+        chosen = await self._selected(page, version_id, response_id, responses, versions)
+        doc, answers, row = chosen["doc"], chosen["answers"], chosen["row"]
+        before = None
+        if row:
+            mine = [v for v in versions if needs_form.person_key(v) == needs_form.person_key(row)]
+            before = next((v for v in mine if chosen["version"] is None or v["version_no"] < chosen["version"]), None)
+        sections = needs_form.report_sections(doc, answers)
+        if before is not None:
+            known = needs_form.question_map(doc)
+            for block in sections:
+                for item in block["items"]:
+                    was = needs_form.answer_text(known[item["id"]], before["answers"])
+                    if was != item["value"]:
+                        item["changed"], item["previous"] = True, was
+        people = self._people(page, responses, versions)
         return {
             "hash": page_hash,
             "company": page["company"],
-            "status": (response or {}).get("status") or "new",
-            "progress_pct": needs_form.progress_pct(doc, answers),
-            "current_step": (response or {}).get("current_step"),
-            "step": needs_form.step_position(doc, (response or {}).get("current_step")),
-            "submitted_at": (response or {}).get("submitted_at"),
-            "updated_at": (response or {}).get("updated_at"),
-            "respondent_name": (response or {}).get("respondent_name"),
-            "respondent_email": (response or {}).get("respondent_email"),
-            "steps": needs_form.step_progress(doc, answers),
-            "sections": [{"section": b["section"], "title": b["title"],
-                          "items": [{"label": label, "value": text} for label, text in b["items"]]}
-                         for b in needs_form.summary_sections(doc, answers)],
+            "people": people,
+            "totals": {"people": len(people), "versions": len(versions),
+                       "drafts": sum(len(p["drafts"]) for p in people)},
+            "selected": {"kind": chosen["kind"], "id": chosen["id"], "version": chosen["version"],
+                         "compared_to": before["version_no"] if before else None} if chosen["kind"] else None,
+            "status": chosen["status"],
+            "progress_pct": needs_form.progress_pct(needs_form.live_form(doc), answers),
+            "current_step": chosen["current_step"],
+            "step": needs_form.step_position(doc, chosen["current_step"]),
+            "submitted_at": chosen["submitted_at"],
+            "updated_at": chosen["updated_at"],
+            **self._sender(chosen),
+            "steps": needs_form.step_progress(needs_form.live_form(doc), answers),
+            "sections": sections,
             "answers": answers,
         }
 
-    async def export_report(self, page_hash: str, *, public: bool) -> dict[str, Any]:
-        """Everything an export shows: every visible question (answered or not), progress, where a
-        draft stopped, and the brand (colours + logo bytes). ``public`` = the company's own download:
-        live pages only, kill switch respected, and only once something is saved."""
-        if public:
-            if not needs_on(self._settings):
-                raise NeedsError("not_found")
-            page = await self._live_needs_page(page_hash)
-        else:
-            page = await self._repo.get_company_page(page_hash)
-            if page is None or page["kind"] != NEEDS:
-                raise NeedsError("not_found")
-        doc = self.form_of(page)
-        response = await self._needs.get_response(page_hash) or {}
-        if public and not response:
-            raise NeedsError("not_found")
-        answers = response.get("answers") or {}
+    @staticmethod
+    def _sender(chosen: dict[str, Any]) -> dict[str, Any]:
+        answers, row = chosen["answers"], chosen["row"]
+        return {
+            "respondent_name": row.get("respondent_name") or answers.get("name"),
+            "respondent_email": row.get("respondent_email") or answers.get("email"),
+            "respondent_phone": answers.get("phone"),
+            "respondent_job_title": answers.get("job_title"),
+        }
+
+    async def export_report(self, page_hash: str, *, version_id: str | None = None,
+                            response_id: str | None = None) -> dict[str, Any]:
+        """Everything an export shows of one version or working copy (default: the latest): the sender,
+        every visible question (answered or not), progress and the brand (colours + logo bytes)."""
+        page = await self._needs_page(page_hash)
+        chosen = await self._selected(page, version_id, response_id, await self._needs.list_responses(page_hash),
+                                      await self._needs.list_versions(page_hash))
+        doc, answers = chosen["doc"], chosen["answers"]
         brand = await self._needs.get_brand(str(page["brand_id"])) if page.get("brand_id") else None
         logo = await self._needs.get_brand_logo(str(brand["brand_id"])) if brand and brand.get("logo_etag") else None
         return {
             "hash": page_hash,
             "slug": page.get("slug"),
             "company": page.get("company"),
-            "status": response.get("status") or "new",
-            "progress_pct": needs_form.progress_pct(doc, answers),
-            "step": needs_form.step_position(doc, response.get("current_step")),
-            "submitted_at": response.get("submitted_at"),
-            "updated_at": response.get("updated_at"),
-            "respondent_name": response.get("respondent_name") or answers.get("name"),
-            "respondent_email": response.get("respondent_email") or answers.get("email"),
+            "status": chosen["status"],
+            "version": chosen["version"],
+            "progress_pct": needs_form.progress_pct(needs_form.live_form(doc), answers),
+            "step": needs_form.step_position(doc, chosen["current_step"]),
+            "submitted_at": chosen["submitted_at"],
+            "updated_at": chosen["updated_at"],
+            **self._sender(chosen),
             "sections": needs_form.report_sections(doc, answers),
             "generated_at": datetime.now(UTC).astimezone(self._calendar.tz),
             "brand": {

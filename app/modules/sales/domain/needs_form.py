@@ -20,9 +20,9 @@ Answers are ``{question_id: value}``:
     scale -> int 1..5; rank -> {row_id: 1..pick}
     info -> nothing (display only)
 
-``required`` is enforced only on submit (``final=True``); drafts accept partial answers. The PDF
-says the respondent may leave anything blank they cannot answer, so the default template requires
-only the contact details and three sizing questions.
+``required`` is enforced only on submit (``final=True``); drafts accept partial answers. Every
+question of the default template is required, and required means complete: every row of a table, the
+whole ranking, and the text of a chosen «أخرى».
 
 Pure code: the same rules run in the landing (src/company/needs/logic.ts) and are pinned by the
 shared vectors in tests/fixtures/needs_form_vectors.json.
@@ -97,13 +97,29 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
     "title": "نموذج تحليل الاحتياج",
     "steps": [
         {
+            "id": "s00",
+            "section": "00",
+            "section_title": "بيانات المرسل",
+            "title": "بيانات المرسل",
+            "subtitle": "من يعبّئ هذه النسخة؟ لكل موظف نسخته الخاصة من الإجابات",
+            "questions": [
+                {"id": "company", "type": "text", "label": "اسم الشركة", "columns": 2},
+                {"id": "sector", "type": "text", "label": "القطاع / النشاط", "columns": 2},
+                {"id": "name", "type": "text", "label": "الاسم", "columns": 2},
+                {"id": "job_title", "type": "text", "label": "المسمى الوظيفي", "columns": 2},
+                {"id": "email", "type": "email", "label": "البريد الإلكتروني", "columns": 2},
+                {"id": "phone", "type": "phone", "label": "رقم الجوال", "columns": 2},
+                {"id": "city", "type": "text", "label": "المدينة / المقر", "columns": 2},
+            ],
+        },
+        {
             "id": "s01a",
             "section": "01",
             "section_title": "الوضع الحالي للشركة ومنظومة التدريب",
             "title": "حجم الشركة وهيكلها",
             "subtitle": "صورة عامة عن حجم الشركة وهيكلها",
             "questions": [
-                {"id": "q1_1", "code": "1.1", "type": "single", "label": "إجمالي عدد الموظفين", "required": True,
+                {"id": "q1_1", "code": "1.1", "type": "single", "label": "إجمالي عدد الموظفين",
                  "columns": 3, "options": _o(("lt100", "أقل من 100"), ("100_250", "100 – 250"), ("251_500", "251 – 500"),
                                              ("501_1000", "501 – 1,000"), ("1001_3000", "1,001 – 3,000"),
                                              ("gt3000", "أكثر من 3,000"))},
@@ -130,19 +146,17 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
             "id": "s01b",
             "section": "01",
             "section_title": "الوضع الحالي للشركة ومنظومة التدريب",
-            "title": "لغة التدريب والممارسات",
+            "title": "المستهدفون والممارسات",
             "questions": [
-                {"id": "q1_5", "code": "1.5", "type": "single", "label": "لغة التدريب المفضلة", "columns": 3, "other": True,
-                 "options": _o(("ar", "العربية"), ("en", "الإنجليزية"), ("bi", "ثنائي اللغة (عربي وإنجليزي)"))},
-                {"id": "q1_6n", "code": "1.6", "type": "count_table", "label": "عدد المستهدفين بالتدريب وغير الناطقين بالعربية",
+                {"id": "q1_6n", "code": "1.5", "type": "count_table", "label": "عدد المستهدفين بالتدريب وغير الناطقين بالعربية",
                  "hint": "العدد التقريبي",
                  "rows": _r(("trainees", "عدد المستهدفين بالتدريب"),
                             ("non_arabic", "عدد غير الناطقين بالعربية منهم"))},
-                {"id": "q1_7", "code": "1.7", "type": "single",
+                {"id": "q1_7", "code": "1.6", "type": "single",
                  "label": "ما مرجعية الممارسات الإدارية والمهنية الأكثر استخداماً في شركتكم؟", "columns": 2,
                  "options": _o(("local", "محلية (سعودية) بالأساس"), ("gulf", "خليجية / عربية"),
                                ("global", "عالمية (معايير دولية)"), ("mixed", "مزيج من المحلي والعالمي"))},
-                {"id": "q1_8", "code": "1.8", "type": "multi", "label": "أي مما يلي متوفر لديكم حالياً؟",
+                {"id": "q1_8", "code": "1.7", "type": "multi", "label": "أي مما يلي متوفر لديكم حالياً؟",
                  "hint": "يمكن اختيار أكثر من إجابة", "columns": 2,
                  "options": _o(("td_dept", "إدارة تدريب وتطوير مستقلة"), ("annual_plan", "خطة تدريب سنوية معتمدة"),
                                ("job_desc", "وصف وظيفي محدّث لجميع الوظائف"),
@@ -155,17 +169,17 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
             "section_title": "الوضع الحالي للشركة ومنظومة التدريب",
             "title": "التدريب الحالي",
             "questions": [
-                {"id": "q1_9", "code": "1.9", "type": "multi", "label": "أنواع التدريب المقدّمة حالياً",
+                {"id": "q1_9", "code": "1.8", "type": "multi", "label": "أنواع التدريب المقدّمة حالياً",
                  "hint": "يمكن اختيار أكثر من إجابة", "columns": 2, "other": True,
                  "options": _o(("inhouse", "حضوري داخل الشركة"), ("external", "حضوري لدى جهات خارجية"),
                                ("live", "افتراضي مباشر (Live Online)"), ("self", "تعلم ذاتي إلكتروني"),
                                ("ojt", "تدريب على رأس العمل"), ("coaching", "كوتشينغ وإرشاد (Mentoring)"),
                                ("certs", "برامج الشهادات المهنية"), ("none", "لا يوجد تدريب منظم حالياً"))},
-                {"id": "q1_10", "code": "1.10", "type": "single", "label": "متوسط ساعات التدريب للموظف الواحد سنوياً",
-                 "required": True, "columns": 3,
+                {"id": "q1_10", "code": "1.9", "type": "single", "label": "متوسط ساعات التدريب للموظف الواحد سنوياً",
+                 "columns": 3,
                  "options": _o(("lt10", "أقل من 10 ساعات"), ("10_20", "10 – 20 ساعة"), ("21_40", "21 – 40 ساعة"),
                                ("gt40", "أكثر من 40 ساعة"), ("unmeasured", "غير مقاس"))},
-                {"id": "q1_11", "code": "1.11", "type": "multi", "label": "كيف تقيسون أثر التدريب حالياً؟",
+                {"id": "q1_11", "code": "1.10", "type": "multi", "label": "كيف تقيسون أثر التدريب حالياً؟",
                  "hint": "يمكن اختيار أكثر من إجابة", "columns": 2,
                  "options": _o(("satisfaction", "استبيان رضا المتدربين"), ("prepost", "اختبارات قبلية وبعدية"),
                                ("application", "متابعة تطبيق المهارات في العمل"),
@@ -178,30 +192,27 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
             "section_title": "الوضع الحالي للشركة ومنظومة التدريب",
             "title": "منصة التعلم الحالية",
             "questions": [
-                {"id": "q1_12", "code": "1.12", "type": "single", "label": "هل تستخدمون منصة تعلم إلكتروني (LMS) حالياً؟",
-                 "required": True, "columns": 3,
+                {"id": "q1_12", "code": "1.11", "type": "single", "label": "هل تستخدمون منصة تعلم إلكتروني (LMS) حالياً؟",
+                 "columns": 3,
                  "options": _o(("yes", "نعم"), ("no", "لا"), ("previous", "استخدمنا منصة سابقاً وتوقفنا"))},
-                {"id": "q1_13", "code": "1.13", "type": "text", "label": "اسم المنصة ومدة استخدامها",
+                {"id": "q1_13", "code": "1.12", "type": "text", "label": "اسم المنصة ومدة استخدامها",
                  "placeholder": "مثال: اسم المنصة – منذ سنتين", "show_if": _LMS_USED},
-                {"id": "q1_14", "code": "1.14", "type": "single", "label": "متوسط نسبة إكمال الدورات على المنصة",
+                {"id": "q1_14", "code": "1.13", "type": "single", "label": "متوسط نسبة إكمال الدورات على المنصة",
                  "columns": 3, "show_if": _LMS_USED,
                  "options": _o(("lt30", "أقل من 30٪"), ("30_50", "30٪ – 50٪"), ("51_70", "51٪ – 70٪"),
                                ("gt70", "أكثر من 70٪"), ("unmeasured", "غير مقاسة"))},
-                {"id": "q1_15", "code": "1.15", "type": "single", "label": "مستوى تفاعل الموظفين (الدخول والمشاهدات)",
+                {"id": "q1_15", "code": "1.14", "type": "single", "label": "مستوى تفاعل الموظفين (الدخول والمشاهدات)",
                  "columns": 4, "show_if": _LMS_USED,
                  "options": _o(("high", "مرتفع ومنتظم"), ("medium", "متوسط"), ("low", "ضعيف"), ("unmeasured", "غير مقاس"))},
-                {"id": "q1_16", "code": "1.16", "type": "single", "label": "هل كانت المنصة تقيس أثر التدريب على أداء الموظف؟",
-                 "columns": 3, "show_if": _LMS_USED,
-                 "options": _o(("yes", "نعم، بشكل منهجي"), ("partial", "جزئياً"), ("no", "لا"))},
-                {"id": "q1_17", "code": "1.17", "type": "scale", "label": "إلى أي درجة حققت المنصة أهدافكم التدريبية؟",
+                {"id": "q1_17", "code": "1.15", "type": "scale", "label": "إلى أي درجة حققت المنصة أهدافكم التدريبية؟",
                  "min_label": "لم تحقق الأهداف", "max_label": "حققتها بالكامل", "show_if": _LMS_USED},
-                {"id": "q1_18", "code": "1.18", "type": "multi", "label": "أبرز التحديات التي واجهتموها مع المنصة الحالية",
+                {"id": "q1_18", "code": "1.16", "type": "multi", "label": "أبرز التحديات التي واجهتموها مع المنصة الحالية",
                  "hint": "يمكن اختيار أكثر من إجابة", "columns": 2, "other": True, "show_if": _LMS_USED,
                  "options": _o(("engagement", "ضعف تفاعل الموظفين"), ("content", "محتوى غير مناسب للاحتياج"),
                                ("reports", "تقارير محدودة أو غير دقيقة"), ("usability", "صعوبة الاستخدام"),
                                ("integration", "عدم التكامل مع أنظمة الشركة"), ("arabic", "ضعف دعم اللغة العربية"),
                                ("upload", "صعوبة رفع المحتوى الداخلي"), ("cost", "ارتفاع التكلفة"))},
-                {"id": "q1_19", "code": "1.19", "type": "textarea", "label": "ما السبب الرئيسي للتفكير في منصة جديدة الآن؟",
+                {"id": "q1_19", "code": "1.17", "type": "textarea", "label": "ما السبب الرئيسي للتفكير في منصة جديدة الآن؟",
                  "show_if": _LMS_USED},
             ],
         },
@@ -213,12 +224,13 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
             "subtitle": "المتطلبات التقنية والوظيفية التي تحتاجونها في المنصة",
             "questions": [
                 {"id": "q2_1", "code": "2.1", "type": "single", "label": "عدد المستخدمين المتوقع على المنصة في السنة الأولى",
-                 "required": True, "columns": 3,
+                 "columns": 3,
                  "options": _o(("lt100", "أقل من 100"), ("100_500", "100 – 500"), ("501_1000", "501 – 1,000"),
                                ("1001_5000", "1,001 – 5,000"), ("gt5000", "أكثر من 5,000"))},
                 {"id": "q2_go", "code": "2.2", "type": "single", "label": "ما المدة المتوقعة لتفعيل المنصة الجديدة؟",
-                 "columns": 3,
-                 "options": _o(("1m", "خلال شهر"), ("1_3m", "1 – 3 أشهر"), ("gt6m", "أكثر من 6 أشهر"))},
+                 "columns": 4,
+                 "options": _o(("1m", "خلال شهر"), ("1_3m", "1 – 3 أشهر"), ("3_6m", "3 – 6 أشهر"),
+                               ("gt6m", "أكثر من 6 أشهر"))},
                 {"id": "q2_2", "code": "2.3", "type": "importance_matrix", "label": "حدّد أهمية كل ميزة بالنسبة لكم",
                  "hint": "اختر «أساسي» لخمس مزايا فقط كحد أقصى، حتى تتضح أولوياتكم الفعلية", "max_essential": 5,
                  "rows": _r(
@@ -259,9 +271,11 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
                  "options": _o(("hrms", "نظام موارد بشرية (HRMS)"), ("erp", "نظام تخطيط موارد (ERP)"),
                                ("performance", "نظام إدارة الأداء"), ("payroll", "نظام رواتب"),
                                ("inhouse", "نظام مطوّر داخلياً"), ("none", "لا يوجد ربط مطلوب"))},
-                {"id": "q2_4", "code": "2.5", "type": "text", "label": "اسم النظام ومزوّده إن وُجد",
-                 "placeholder": "مثال: SAP SuccessFactors، Oracle HCM، جسر، ZenHR، نظام داخلي…"},
-                {"id": "q2_7", "code": "2.6", "type": "textarea", "label": "متطلبات فنية أو أمنية أخرى", "optional": True},
+                {"id": "q2_4", "code": "2.5", "type": "text", "label": "اسم النظام ومزوّده",
+                 "placeholder": "مثال: SAP SuccessFactors، Oracle HCM، جسر، ZenHR، نظام داخلي…",
+                 "show_if": {"q": "q2_3", "in": ["hrms", "erp", "performance", "payroll", "inhouse"]}},
+                {"id": "q2_7", "code": "2.6", "type": "textarea", "label": "متطلبات فنية أو أمنية أخرى",
+                 "hint": "اكتبوا «لا يوجد» إن لم تكن لديكم متطلبات أخرى"},
             ],
         },
         {
@@ -313,11 +327,10 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
                                ("accredited", "اعتماد من جهة مهنية أو حكومية"), ("none", "غير مطلوب"))},
                 {"id": "q3_8", "code": "3.8", "type": "single", "label": "هل لديكم محتوى تدريبي داخلي جاهز؟", "columns": 3,
                  "options": _o(("large", "نعم، بكمية كبيرة"), ("limited", "نعم، بكمية محدودة"), ("no", "لا"))},
-                {"id": "q3_9", "code": "3.9", "type": "textarea", "label": "إن وُجد، ما نوعه وكميته التقريبية؟",
-                 "optional": True, "placeholder": "مثال: 20 عرضاً تقديمياً، 15 فيديو، أدلة إجراءات…",
+                {"id": "q3_9", "code": "3.9", "type": "textarea", "label": "ما نوع المحتوى الداخلي وكميته التقريبية؟",
+                 "placeholder": "مثال: 20 عرضاً تقديمياً، 15 فيديو، أدلة إجراءات…",
                  "show_if": {"q": "q3_8", "in": ["large", "limited"]}},
-                {"id": "q3_10", "code": "3.10", "type": "text", "label": "عدد الدورات أو الساعات التدريبية المتوقع سنوياً",
-                 "optional": True},
+                {"id": "q3_10", "code": "3.10", "type": "text", "label": "عدد الدورات أو الساعات التدريبية المتوقع سنوياً"},
             ],
         },
         {
@@ -351,11 +364,6 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
                             ("succession", "التعاقب القيادي وإعداد الصف الثاني"),
                             ("hiring", "دعم قرارات الاختيار والتعيين"),
                             ("promotion", "دعم قرارات الترقية"))},
-                {"id": "q4_4", "code": "4.4", "type": "multi", "label": "كيف ستُستخدم نتائج التقييم؟",
-                 "hint": "يمكن اختيار أكثر من إجابة", "columns": 1,
-                 "options": _o(("development", "للتطوير فقط (خطط تدريب وتطوير)"),
-                               ("advisory", "مدخل استرشادي ضمن قرارات وظيفية"),
-                               ("decisions", "أساس مباشر لقرارات التعيين أو الترقية أو التعاقب"))},
             ],
         },
         {
@@ -364,38 +372,23 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
             "section_title": "الاحتياج من مركز التقييم",
             "title": "توظيف النتائج والمستوى المناسب",
             "questions": [
-                {"id": "q4_5", "code": "4.5", "type": "multi", "label": "أين سيتم توظيف النتائج؟",
+                {"id": "q4_5", "code": "4.4", "type": "multi", "label": "أين سيتم توظيف النتائج؟",
                  "hint": "يمكن اختيار أكثر من إجابة", "columns": 2,
                  "options": _o(("annual_plan", "خطة التدريب السنوية"), ("idp", "خطط التطوير الفردية"),
                                ("performance", "نظام إدارة الأداء"), ("talent", "برامج المواهب والتعاقب"),
                                ("hiring", "التوظيف والاختيار"), ("teams", "بناء الفرق وتوزيع الأدوار"))},
-                {"id": "q4_6", "code": "4.6", "type": "single",
+                {"id": "q4_6", "code": "4.5", "type": "single",
                  "label": "هل لديكم إطار جدارات معتمد ومعرّف بمؤشرات سلوكية لكل مستوى؟", "columns": 3,
                  "options": _o(("yes", "نعم، معتمد ومطبّق"), ("update", "موجود ويحتاج تحديثاً"), ("none", "لا يوجد"))},
-                {"id": "q4_7", "code": "4.7", "type": "single", "label": "متى تحتاجون نتائج التقييم؟", "columns": 4,
+                {"id": "q4_7", "code": "4.6", "type": "single", "label": "متى تحتاجون نتائج التقييم؟", "columns": 4,
                  "options": _o(("weeks", "خلال أسابيع"), ("1_3m", "خلال 1 – 3 أشهر"), ("3_6m", "خلال 3 – 6 أشهر"),
                                ("none", "لا يوجد موعد محدد"))},
-                {"id": "q4_8", "code": "4.8", "type": "multi", "label": "أدوات تقييم استخدمتموها سابقاً",
+                {"id": "q4_8", "code": "4.7", "type": "multi", "label": "أدوات تقييم استخدمتموها سابقاً",
                  "hint": "يمكن اختيار أكثر من إجابة", "columns": 4, "other": True,
                  "options": _o(("disc", "DISC"), ("birkman", "Birkman"), ("mbti", "MBTI"), ("hogan", "Hogan"),
                                ("shl", "SHL"), ("ac", "مركز تقييم متكامل"), ("none", "لم نستخدم أي أداة"))},
-                {"id": "q4_10", "code": "4.9", "type": "textarea", "label": "ملاحظات إضافية حول التقييم", "optional": True},
-            ],
-        },
-        {
-            "id": "s00",
-            "section": "05",
-            "section_title": "معلومات ختامية",
-            "title": "بيانات المستفيد",
-            "subtitle": "معلومات التواصل مع الشخص المسؤول عن تعبئة النموذج",
-            "questions": [
-                {"id": "company", "type": "text", "label": "اسم الشركة", "required": True, "columns": 2},
-                {"id": "sector", "type": "text", "label": "القطاع / النشاط", "required": True, "columns": 2},
-                {"id": "name", "type": "text", "label": "الاسم", "required": True, "columns": 2},
-                {"id": "job_title", "type": "text", "label": "المسمى الوظيفي", "columns": 2},
-                {"id": "email", "type": "email", "label": "البريد الإلكتروني", "required": True, "columns": 2},
-                {"id": "phone", "type": "phone", "label": "رقم الجوال", "required": True, "columns": 2},
-                {"id": "city", "type": "text", "label": "المدينة / المقر", "columns": 2},
+                {"id": "q4_10", "code": "4.8", "type": "textarea", "label": "ملاحظات إضافية حول التقييم",
+                 "hint": "اكتبوا «لا يوجد» إن لم تكن لديكم ملاحظات"},
             ],
         },
         {
@@ -411,7 +404,7 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
                                ("td", "مدير التدريب والتطوير"), ("committee", "لجنة مشتركة"))},
                 {"id": "q5_2", "code": "5.2", "type": "single", "label": "متى تتوقعون اتخاذ القرار؟", "columns": 4,
                  "options": _o(("2w", "خلال أسبوعين"), ("1m", "خلال شهر"), ("1_3m", "خلال 1 – 3 أشهر"), ("gt3m", "أكثر من 3 أشهر"))},
-                {"id": "q5_3", "code": "5.3", "type": "text", "label": "النطاق التقريبي لميزانية المشروع", "required": True},
+                {"id": "q5_3", "code": "5.3", "type": "text", "label": "النطاق التقريبي لميزانية المشروع"},
                 {"id": "q5_4", "code": "5.4", "type": "textarea", "label": "ما الذي يعني نجاح هذا المشروع بالنسبة لكم بعد 12 شهراً؟"},
                 {"id": "q5_5", "code": "5.5", "type": "text", "label": "الوقت المناسب لجلسة مناقشة (30 – 45 دقيقة)",
                  "placeholder": "اليوم والوقت المقترح"},
@@ -420,12 +413,17 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
     ],
 }
 
+for _step in DEFAULT_TEMPLATE["steps"]:
+    for _question in _step["questions"]:
+        if _question["type"] != "info":
+            _question["required"] = True
+
 DEFAULT_COPY: dict[str, Any] = {
     "hero_title": "نموذج تحليل الاحتياج",
     "hero_subtitle": "منصة التعلم الإلكتروني • المحتوى التدريبي • مركز التقييم",
     "intro": "يهدف هذا النموذج إلى فهم الوضع الحالي لمنظومة التدريب في شركتكم وتحديد متطلباتكم من منصة التعلم "
              "والمحتوى وأدوات التقييم بدقة، حتى نقدّم لكم حلاً مُصمَّماً على احتياجكم الفعلي، لا حلاً عاماً.",
-    "estimated_minutes": "15 – 20",
+    "estimated_minutes": "20 – 25",
     "privacy": "تُستخدم المعلومات حصراً لإعداد العرض الفني والمالي، ولا تُشارك مع أي طرف آخر.",
     "thanks_title": "شكراً لوقتكم",
     "thanks": "سيتواصل معكم فريق ماستري أكاديمي لمراجعة الإجابات معاً وتقديم التصور المقترح للمنصة والمحتوى وأدوات التقييم.",
@@ -441,6 +439,12 @@ def default_copy() -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- helpers
+
+
+def person_key(row: Any) -> str:
+    """Who a working copy or version belongs to: the email (the same person may use two browsers),
+    else the working copy itself."""
+    return str(row["respondent_email"] or row["response_id"]).strip().lower()
 
 
 def live_form(doc: dict[str, Any]) -> dict[str, Any]:
@@ -487,12 +491,28 @@ def is_answered(question: dict[str, Any], answers: dict[str, Any]) -> bool:
     return False
 
 
+def is_complete(question: dict[str, Any], answers: dict[str, Any]) -> bool:
+    """Answered with nothing left out: every row, the whole ranking, the text of «أخرى»."""
+    if not is_answered(question, answers):
+        return False
+    value = answers[question["id"]]
+    kind = question.get("type")
+    rows = [r["id"] for r in question.get("rows") or []]
+    if kind in ("count_table", "importance_matrix"):
+        return all(value.get(r) not in (None, "") for r in rows)
+    if kind == "rank":
+        return len(value) >= min(int(question.get("pick") or 3), len(rows))
+    if kind in CHOICE_TYPES and OTHER in (value if isinstance(value, list) else [value]):
+        return bool(str(answers.get(f"{question['id']}_other") or "").strip())
+    return True
+
+
 def step_progress(doc: dict[str, Any], answers: dict[str, Any]) -> list[dict[str, Any]]:
     """Per step: how many of its visible questions have an answer."""
     out = []
     for step in doc.get("steps") or []:
         visible = [q for q in step.get("questions") or [] if q.get("type") != "info" and is_visible(q, answers)]
-        done = sum(1 for q in visible if is_answered(q, answers))
+        done = sum(1 for q in visible if (is_complete if q.get("required") else is_answered)(q, answers))
         out.append({"id": step["id"], "title": step.get("title"), "answered": done, "total": len(visible)})
     return out
 
@@ -740,8 +760,9 @@ def clean_answers(doc: dict[str, Any], answers: Any) -> tuple[dict[str, Any], li
 def missing_required(doc: dict[str, Any], answers: dict[str, Any]) -> list[Issue]:
     issues = []
     for q in questions(doc):
-        if q.get("required") and q.get("type") != "info" and is_visible(q, answers) and not is_answered(q, answers):
-            issues.append(Issue(f"/answers/{q['id']}", "هذا الحقل مطلوب"))
+        if q.get("required") and q.get("type") != "info" and is_visible(q, answers) and not is_complete(q, answers):
+            partial = is_answered(q, answers)
+            issues.append(Issue(f"/answers/{q['id']}", "أكملوا كل بنود هذا السؤال" if partial else "هذا الحقل مطلوب"))
     return issues
 
 
@@ -809,14 +830,14 @@ def summary_sections(doc: dict[str, Any], answers: dict[str, Any]) -> list[dict[
 
 def report_sections(doc: dict[str, Any], answers: dict[str, Any]) -> list[dict[str, Any]]:
     """Every visible step with every visible question, answered or not (exports):
-    [{step_id, section, title, answered, total, items: [{code, label, value | None, required}]}]."""
+    [{step_id, section, title, answered, total, items: [{id, code, label, value | None, required}]}]."""
     out: list[dict[str, Any]] = []
     for step in live_form(doc)["steps"]:
         items = []
         for q in step.get("questions") or []:
             if q.get("type") == "info" or not is_visible(q, answers):
                 continue
-            items.append({"code": q.get("code") or "", "label": q.get("label") or "",
+            items.append({"id": q["id"], "code": q.get("code") or "", "label": q.get("label") or "",
                           "value": answer_text(q, answers), "required": bool(q.get("required"))})
         if items:
             out.append({"step_id": step.get("id"), "section": step.get("section"), "title": step.get("title"),
@@ -857,9 +878,11 @@ __all__ = [
     "clean_answers",
     "default_copy",
     "default_template",
+    "is_complete",
     "is_visible",
     "live_form",
     "missing_required",
+    "person_key",
     "progress_pct",
     "question_map",
     "questions",

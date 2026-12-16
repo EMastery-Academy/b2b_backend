@@ -1,5 +1,5 @@
 """Needs-analysis pages («نموذج تحليل الاحتياج») end to end: page copy, rep card, the form (per page and
-the default template), the company brand (colours, font, logo), answers, reopen and downloads.
+the default template), the company brand (colours, font, logo), answers and versions.
 
 Same services and checks as the dashboard (`/admin/crm/pages/{hash}/config`, `/admin/crm/brands*`,
 `/admin/crm/needs/template`). Every edit takes `base_revision` and returns the new one; a 409 carries
@@ -52,12 +52,6 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
-def _downloads(page_hash: str) -> dict[str, str]:
-    """The company's own PDF / Excel links (work once something is saved on the page)."""
-    base = get_settings().crm_company_pages_base_url.rstrip("/")
-    return {fmt: f"{base}/api/v1/crm/pages/{page_hash}/needs/export?format={fmt}" for fmt in ("pdf", "xlsx")}
-
-
 async def _config(session: Any, page_hash: str) -> dict[str, Any]:
     n = _n()
     view = await call(n.get_page_config(page_hash=page_hash, _=None, session=session, settings=get_settings()))
@@ -90,16 +84,13 @@ class PageIn(Input):
 @tool("pages.needs_get", title="A needs-analysis page: copy, rep, brand, form outline", scopes=READ)
 async def needs_get(ctx: ToolContext, data: PageIn) -> dict[str, Any]:
     """Everything the page editor edits (company, slug, rep card, brand, copy texts and the form as an
-    outline), the page revision for edits, progress, where a draft stopped and the company's own
-    PDF / Excel download links."""
+    outline), the page revision for edits, and who filled it (people, their versions, unsent drafts)."""
     async with _session() as session:
         view = await _config(session, data.page_hash)
         answers = await call(_n().get_page_answers(page_hash=data.page_hash, _=None, session=session,
                                                    settings=get_settings()))
     out = _page_summary(view, questions=data.questions)
-    out["response"] = {key: answers.get(key) for key in ("status", "progress_pct", "step", "respondent_name",
-                                                          "respondent_email", "submitted_at", "updated_at")}
-    out["downloads"] = _downloads(data.page_hash) if answers.get("status") in ("draft", "submitted") else None
+    out["response"] = {key: answers.get(key) for key in ("status", "totals", "people")}
     return out
 
 
@@ -350,21 +341,6 @@ async def needs_form_reset(ctx: ToolContext, data: ResetIn) -> dict[str, Any]:
     return {"revision": new_revision}
 
 
-class ReopenIn(Input):
-    page_hash: str = HASH
-
-
-@tool("pages.needs_reopen", title="Reopen submitted needs answers", scopes=WRITE, risk=Risk.WRITE)
-async def needs_reopen(ctx: ToolContext, data: ReopenIn) -> dict[str, Any]:
-    """Unlock a submitted form so the company can edit and submit again (the rep is notified again on
-    the next submit). Answers are kept."""
-    async with _session() as session:
-        out = await call(_n().reopen_page_answers(page_hash=data.page_hash, _=None, session=session))
-    ctx.record("needs_answers.reopened", "crm.company_page", data.page_hash, {"status": "submitted"},
-               {"status": "draft"})
-    return out
-
-
 # --------------------------------------------------------------------------- brand
 
 
@@ -449,7 +425,7 @@ def _reference() -> str:
             "schema_version": needs_form.SCHEMA_VERSION,
             "shape": '{"schema_version":1,"title":str,"steps":[{"id","section","section_title","title","subtitle"?,'
                      '"hidden"?,"questions":[question,...]}]}',
-            "sections": {"00": "بيانات المستجيب", "01": "الوضع الحالي", "02": "منصة التعلم", "03": "المحتوى",
+            "sections": {"00": "بيانات المرسل", "01": "الوضع الحالي", "02": "منصة التعلم", "03": "المحتوى",
                          "04": "مركز التقييم", "05": "معلومات ختامية"},
             "ids": "step and question ids: a-z, 0-9, _ (start with a letter, ≤ 40). Option values may start with "
                    "a digit. Answers are stored under the question id: never rename one that has answers.",
@@ -460,7 +436,8 @@ def _reference() -> str:
         "question": {
             "common": {"id": "required", "type": "one of question_types", "label": "required (Arabic)",
                        "code": "e.g. 1.4, shown before the label", "hint": "small helper text",
-                       "required": "enforced on submit only", "optional": "shows an «اختياري» badge",
+                       "required": "enforced on submit only; every question of the default form is required, and a "
+                                   "table needs all its rows", "optional": "shows an «اختياري» badge",
                        "hidden": "not shown, not required, not counted",
                        "show_if": '{"q": <question id>, "in": [<option value>, ...]} — shown only for those answers',
                        "placeholder": "text inputs"},
@@ -495,8 +472,10 @@ def _reference() -> str:
             "notes": "null in set removes a field. Each call is applied in order and validated as a whole; "
                      "dry_run=true returns the outline and problems without saving.",
         },
-        "answers": "pages_needs_answers (readable text per question) or b2b://needs/pages/{hash}/answers. The "
-                   "company downloads PDF / Excel from the page; links are in pages_needs_get → downloads.",
+        "answers": "Several employees can fill one page, each with their own numbered versions. "
+                   "pages_needs_answers lists the people and shows one version in full (version_id; response_id for "
+                   "unsent answers; default the latest version). PDF / Excel of a version are in the dashboard. "
+                   "Keep the questions name, email, phone and job_title: they identify the sender.",
     })
 
 
@@ -549,9 +528,7 @@ async def _page_resource(uri: str) -> str:
         from app.core.mcp.resources import ResourceNotFound
 
         raise ResourceNotFound(uri)
-    out = _page_summary(view, questions=True)
-    out["downloads"] = _downloads(page_hash)
-    return _json(out)
+    return _json(_page_summary(view, questions=True))
 
 
 async def _answers_resource(uri: str) -> str:
@@ -580,16 +557,16 @@ if not any(item.uri == "b2b://reference/needs-form" for item in EXTRA):
                  "The default needs-analysis form that new needs pages copy (with its revision).",
                  "application/json", _template_resource, scopes=READ, group=GROUP, title="Needs form template"),
         Resource("b2b://needs/pages", "needs-pages",
-                 "Every needs-analysis page: company, link, status, progress and where a draft stopped.",
+                 "Every needs-analysis page: company, link, status, progress, people and versions.",
                  "application/json", _pages_resource, scopes=READ, group=GROUP, title="Needs pages"),
     ])
     EXTRA_TEMPLATES.extend([
         ResourceTemplate("b2b://needs/pages/{hash}/answers", "needs-page-answers",
-                         "A needs page's answers as readable text, progress per step and where a draft stopped.",
+                         "Who filled a needs page (people and their versions) and the latest version as readable text.",
                          "application/json", _ANSWERS_URI, _answers_resource, scopes=READ, group=GROUP,
                          title="Needs page answers"),
         ResourceTemplate("b2b://needs/pages/{hash}", "needs-page",
-                         "A needs page: copy, rep card, brand, the form outline with every question, downloads.",
+                         "A needs page: copy, rep card, brand, the form outline with every question.",
                          "application/json", _PAGE_URI, _page_resource, scopes=READ, group=GROUP,
                          title="Needs page"),
         ResourceTemplate("b2b://needs/brands/{brand_id}", "company-brand",

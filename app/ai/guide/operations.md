@@ -64,7 +64,7 @@ you, within their permissions; everything you change is recorded in the audit lo
 - WhatsApp templates, forms, company pages, site config: `whatsapp_*`, `forms_*`, `pages_*`, `site_*`.
 - Needs-analysis pages («نموذج تحليل الاحتياج», `/{slug}/{hash}/needs`). Start with `b2b://reference/needs-form` and the `set-up-needs-page` prompt.
   - Create the page with `pages_create kind=needs`.
-  - Read a page with `pages_needs_get`: copy, rep card, brand, form outline, progress, where a draft stopped, and the company's PDF / Excel links. Read the answers with `pages_needs_answers`.
+  - Read a page with `pages_needs_get`: copy, rep card, brand, form outline, and who filled it. Several employees can fill one page; each has their own numbered versions. `pages_needs_answers` lists the people and shows one version in full (`version_id`, or `response_id` for unsent answers).
   - Change the texts, rep card, company, slug or brand with `pages_needs_update`.
   - Edit a form, either one page's or the default template (`template=true`):
     - `pages_needs_form_get`, then `pages_needs_form_edit`. It does small step and question operations; run it with `dry_run` first.
@@ -72,7 +72,6 @@ you, within their permissions; everything you change is recorded in the audit lo
     - `pages_needs_form_reset` is destructive and two steps.
     - Never rename a question id that already has answers.
   - Brand: `pages_brands_list`, `pages_brand_get`, `pages_brand_update` (colours, font), `pages_brand_logo` (PNG/WebP/JPEG ≤ 512 KB, base64). A brand is shared by all pages of the company.
-  - `pages_needs_reopen` unlocks submitted answers.
   - Resources: `b2b://needs/pages`, `b2b://needs/pages/{hash}`, `b2b://needs/pages/{hash}/answers`, `b2b://needs/template`, `b2b://needs/brands/{brand_id}`.
   - Every edit takes `base_revision`. On a conflict, read the page again.
   - Give the user the link; do not send it to the company yourself.

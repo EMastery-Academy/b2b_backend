@@ -7,12 +7,14 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
 from app.modules.sales.domain import needs_form
 from app.modules.sales.domain.company_brand import clean_hex, contrast, on_color, public_brand, sniff_image
 from app.modules.sales.domain.offer_pricing import page_url
+from tests.unit.sales.needs_answers import full_answers
 
 pytestmark = pytest.mark.anyio
 
@@ -30,15 +32,17 @@ def anyio_backend() -> str:
 def test_default_template_is_valid_and_follows_the_pdf() -> None:
     doc = needs_form.default_template()
     assert needs_form.validate_doc(doc) == []
-    assert [s["section"] for s in doc["steps"]] == ["01", "01", "01", "01", "02", "03", "03", "04", "04", "05", "05"]
-    assert doc["steps"][-2]["id"] == "s00" and doc["steps"][-2]["section_title"] == "معلومات ختامية"
+    assert [s["section"] for s in doc["steps"]] == ["00", "01", "01", "01", "01", "02", "03", "03", "04", "04", "05"]
+    assert doc["steps"][0]["id"] == "s00"  # who is filling it comes first
     codes = [q.get("code") for q in needs_form.questions(doc) if q.get("code")]
     assert codes[:4] == ["1.1", "1.2", "1.3", "1.4"] and codes[-1] == "5.5" and len(codes) == len(set(codes))
     matrix = needs_form.question_map(doc)["q2_2"]
     assert matrix["max_essential"] == 5 and matrix["code"] == "2.3" and not any(r.get("star") for r in matrix["rows"])
     qmap = needs_form.question_map(doc)
     assert qmap["q2_go"]["code"] == "2.2" and "q2_5" not in qmap and "q2_6" not in qmap
-    assert qmap["q1_10"]["required"] and qmap["q4_3"]["pick"] == 5 and qmap["q4_4"]["type"] == "multi"
+    assert qmap["q4_3"]["pick"] == 5
+    assert all(q.get("required") and not q.get("optional") for q in qmap.values() if q["type"] != "info")
+    assert not {"q1_5", "q1_16", "q4_4"} & set(qmap)  # repeated 3.5, 1.10 and 4.4
 
 
 def test_shared_vectors_match() -> None:
@@ -69,9 +73,8 @@ def test_doc_validation_catches_editor_mistakes() -> None:
 def test_hidden_question_is_never_required() -> None:
     doc = needs_form.default_template()
     needs_form.question_map(doc)["q1_1"]["hidden"] = True
-    answers = {"company": "x", "sector": "y", "name": "n", "email": "a@b.co", "phone": "0551234567",
-               "q1_10": "lt10", "q1_12": "no", "q2_1": "lt100", "q5_3": "x"}
-    assert needs_form.validate_answers(doc, answers, final=True)[1] == []
+    answers = full_answers(doc)
+    assert "q1_1" not in answers and needs_form.validate_answers(doc, answers, final=True)[1] == []
 
 
 def test_summary_is_readable_arabic() -> None:
@@ -133,7 +136,9 @@ class _Needs:
     def __init__(self, repo: _Repo) -> None:
         self.repo = repo
         self.brands: dict[str, dict] = {}
-        self.responses: dict[str, dict] = {}
+        self.responses: dict[tuple[str, str], dict] = {}
+        self.versions: list[dict] = []
+        self.clock = 0
         self.template_row = None
 
     async def get_template(self, _):
@@ -161,36 +166,56 @@ class _Needs:
         page.update(company=company, slug=slug, config=config, brand_id=brand_id, revision=page["revision"] + 1)
         return page["revision"]
 
-    async def get_response(self, page_hash):
-        row = self.responses.get(page_hash)
+    def _now(self) -> datetime:
+        self.clock += 1
+        return datetime(2026, 12, 16, 10, self.clock, tzinfo=UTC)
+
+    async def get_response(self, page_hash, respondent_key):
+        row = self.responses.get((page_hash, respondent_key))
         return dict(row) if row else None
 
-    async def save_draft(self, page_hash, *, answers, current_step, progress, base_revision, respondent_name,
-                         respondent_email, source_ip):
-        row = self.responses.get(page_hash)
-        if row is None and base_revision == 0:
-            self.responses[page_hash] = {"answers": answers, "current_step": current_step, "status": "draft",
-                                         "revision": 1, "progress_pct": progress, "notified_at": None}
-            return "saved", 1
-        if row is None or row["revision"] != base_revision:
+    async def list_responses(self, page_hash):
+        rows = [dict(r) for (h, _), r in self.responses.items() if h == page_hash]
+        return sorted(rows, key=lambda r: r["updated_at"], reverse=True)
+
+    async def count_responses(self, page_hash):
+        return len(await self.list_responses(page_hash))
+
+    async def save_draft(self, page_hash, respondent_key, *, answers, current_step, progress, base_revision,
+                         respondent_name, respondent_email, source_ip):
+        row = self.responses.get((page_hash, respondent_key))
+        if (row["revision"] if row else 0) != base_revision:
             return "conflict", row["revision"] if row else 0
-        row.update(answers=answers, current_step=current_step, revision=row["revision"] + 1)
+        if row is None:
+            row = {"response_id": str(uuid4()), "page_hash": page_hash, "respondent_key": respondent_key,
+                   "status": "draft", "revision": 0}
+            self.responses[(page_hash, respondent_key)] = row
+        row.update(answers=answers, current_step=current_step, progress_pct=progress, revision=row["revision"] + 1,
+                   respondent_name=respondent_name, respondent_email=respondent_email, updated_at=self._now())
         return "saved", row["revision"]
 
-    async def submit(self, page_hash, *, answers, current_step, progress, respondent_name, respondent_email, source_ip):
-        row = self.responses.setdefault(page_hash, {"status": "draft", "revision": 0, "notified_at": None})
-        if row["status"] == "submitted":
-            row.update(answers=answers, revision=row["revision"] + 1, notified_at=None)
-            return "updated"
-        row.update(answers=answers, status="submitted", revision=row["revision"] + 1, submitted_at="now")
-        return "first"
+    async def add_version(self, page_hash, respondent_key, *, answers, form, progress, respondent_name,
+                          respondent_email, source_ip):
+        row = self.responses[(page_hash, respondent_key)]
+        row["status"] = "submitted"
+        no = 1 + max((v["version_no"] for v in self.versions if v["response_id"] == row["response_id"]
+                      or v["respondent_email"] == respondent_email), default=0)
+        self.versions.append({"version_id": str(uuid4()), "response_id": row["response_id"], "page_hash": page_hash,
+                              "version_no": no, "answers": answers, "form": form, "progress_pct": progress,
+                              "respondent_name": respondent_name, "respondent_email": respondent_email,
+                              "submitted_at": self._now(), "notified_at": None})
+        return {"version_id": self.versions[-1]["version_id"], "version_no": no}
 
-    async def mark_notified(self, page_hash):
-        row = self.responses.get(page_hash)
-        if not row or row["status"] != "submitted" or row["notified_at"]:
-            return False
-        row["notified_at"] = "now"
-        return True
+    async def list_versions(self, page_hash):
+        return [{k: v for k, v in row.items() if k != "form"} for row in reversed(self.versions) if row["page_hash"] == page_hash]
+
+    async def get_version(self, page_hash, version_id):
+        return next((dict(v) for v in self.versions if v["version_id"] == version_id and v["page_hash"] == page_hash), None)
+
+    async def mark_notified(self, version_id):
+        row = next(v for v in self.versions if v["version_id"] == version_id)
+        claimed, row["notified_at"] = row["notified_at"] is None, "now"
+        return claimed
 
 
 class _Bitrix:
@@ -233,6 +258,7 @@ class _Mailer:
 def _settings(**over) -> SimpleNamespace:
     base = dict(
         crm_enabled=True, crm_company_pages_enabled=True, crm_needs_pages_enabled=True,
+        crm_needs_pages_base_url="https://business.emasteryacademy.com",
         crm_company_pages_base_url="https://business.sales.emasteryacademy.com", crm_offer_page_stages="UC_1S3V5Q",
         crm_onboarding_page_stages="WON", crm_offer_rules="", crm_offer_valid_business_days=5,
         crm_offer_users_field="UF_CRM_SA_OFFER_USERS", crm_offer_years_field="UF_CRM_SA_OFFER_YEARS",
@@ -263,15 +289,20 @@ def _service(raw=None, settings=None, events=None, mailer=None):
     return NeedsPageService(repo, needs, crm, settings, publish=publish, mailer=mailer), repo, needs
 
 
-ANSWERS = {"company": "ساسكو", "sector": "محطات", "name": "سارة", "email": "sara@client.co", "phone": "+966551234567",
-           "q1_1": "gt3000", "q1_10": "10_20", "q1_12": "no", "q5_3": "500 ألف – مليون ريال", "q2_1": "1001_5000", "q5_5": "الأحد 10 صباحاً"}
+SARA, OMAR = "a" * 32, "b" * 32  # two browsers
+ANSWERS = full_answers(needs_form.default_template())
+OMARS = {**ANSWERS, "name": "عمر", "email": "omar@client.co"}
+
+
+async def _send(service, h, key=SARA, answers=ANSWERS):
+    return await service.submit(h, key, answers=answers, current_step="review", source_ip=None)
 
 
 async def test_page_without_a_deal_gets_the_template_and_a_brand() -> None:
     service, repo, needs = _service()
     page = await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a")
     assert page["kind"] == "needs" and page["slug"] == "saskw" and page["bitrix_deal_id"] is None
-    assert service.url(page).endswith(f"/saskw/{page['page_hash']}/needs")
+    assert service.url(page) == f"https://business.emasteryacademy.com/saskw/{page['page_hash']}/needs"
     assert page["config"]["needs"]["form"] == needs_form.default_template()
     assert page["brand_id"] == "B1"
     again = await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a")
@@ -279,8 +310,7 @@ async def test_page_without_a_deal_gets_the_template_and_a_brand() -> None:
 
     view = await service.public_view(page["page_hash"])
     assert view["kind"] == "needs" and view["brand"]["primary"] == "#009DA0" and view["valid_until"] is None
-    assert view["needs"]["response"] == {"answers": {}, "current_step": None, "status": "new", "revision": 0,
-                                         "submitted_at": None}
+    assert set(view["needs"]) == {"form", "copy"}  # nobody's answers are public
 
 
 async def test_admin_chosen_slug() -> None:
@@ -308,90 +338,131 @@ async def test_deal_page_is_linked_once_in_the_deal() -> None:
     assert len(crm.comments) == 1 and "نموذج تحليل الاحتياج" in crm.comments[0]
 
 
-async def test_autosave_conflict_and_lock_after_submit() -> None:
-    from app.modules.sales.application.needs_pages import NeedsError
-
-    service, repo, needs = _service()
-    page = await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a")
-    h = page["page_hash"]
-    first = await service.save_draft(h, answers={"company": "ساسكو", "q1_1": "nope"}, current_step="s01a",
-                                     base_revision=0, source_ip="1.2.3.4")
-    assert first["revision"] == 1 and first["issues"] == [{"path": "/answers/q1_1", "message": "اختيار غير موجود"}]
-    assert needs.responses[h]["answers"] == {"company": "ساسكو"}  # the bad answer is dropped, not stored
-    with pytest.raises(NeedsError) as stale:
-        await service.save_draft(h, answers={}, current_step=None, base_revision=0, source_ip=None)
-    assert stale.value.code == "conflict" and stale.value.current_revision == 1
-
-    with pytest.raises(NeedsError) as missing:
-        await service.submit(h, answers={"company": "ساسكو"}, current_step="s05", source_ip=None)
-    assert missing.value.code == "invalid" and {"path": "/answers/email", "message": "هذا الحقل مطلوب"} in missing.value.issues
-
-    assert (await service.submit(h, answers=ANSWERS, current_step="s05", source_ip=None))["first"] is True
-    # the form stays open for colleagues: their saves land and a second submit is an update
-    saved = await service.save_draft(h, answers={**ANSWERS, "q1_2": "one"}, current_step="s01a", base_revision=2,
-                                     source_ip=None)
-    assert saved["revision"] == 3 and needs.responses[h]["status"] == "submitted"
-    again = await service.submit(h, answers={**ANSWERS, "q1_2": "one"}, current_step="review", source_ip=None)
-    assert again == {"status": "updated", "first": False, "updated": True}
-
-
-async def test_people_filling_one_form_never_overwrite_each_other() -> None:
+async def test_each_person_saves_and_reads_only_their_own_answers() -> None:
     from app.modules.sales.application.needs_pages import NeedsError
 
     service, _, needs = _service()
     h = (await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a"))["page_hash"]
-    hr = await service.merge_draft(h, patch={"company": "ساسكو", "q1_1": "gt3000"}, cleared=None,
-                                   current_step="s01a", source_ip=None)
-    assert hr["status"] == "saved" and hr["answers"] == {"company": "ساسكو", "q1_1": "gt3000"}
-    # a colleague in another browser (stale page, never saw HR's answers) only sends what they changed
-    it = await service.merge_draft(h, patch={"q2_1": "100_500", "q1_1": "lt100"}, cleared=["company"],
-                                   current_step="s02a", source_ip=None)
-    assert it["answers"] == {"q1_1": "lt100", "q2_1": "100_500"} and it["current_step"] == "s02a"
-    # a read (no patch): nothing written, everyone's answers back
-    read = await service.merge_draft(h, patch={}, cleared=[], current_step=None, source_ip=None)
-    assert read["status"] == "unchanged" and read["revision"] == it["revision"] == needs.responses[h]["revision"]
-    assert read["answers"] == it["answers"]
-    bad = await service.merge_draft(h, patch={"q1_2": "nope", "q4_4": "development"}, cleared=None,
-                                    current_step=None, source_ip=None)
-    assert bad["issues"] == [{"path": "/answers/q1_2", "message": "اختيار غير موجود"}]
-    assert bad["answers"]["q4_4"] == ["development"] and "q1_2" not in bad["answers"]
-    await service.submit(h, answers={**ANSWERS, **bad["answers"]}, current_step="review", source_ip=None)
-    # one person sending the form does not end it for the others
-    later = await service.merge_draft(h, patch={"q1_2": "one"}, cleared=None, current_step=None, source_ip=None)
-    assert later["answers"]["q1_2"] == "one" and needs.responses[h]["status"] == "submitted"
-    assert later["form_status"] == "submitted" and hr["form_status"] == "draft"
+
+    async def save(key, patch=None, cleared=None, step=None):
+        return await service.save_draft(h, key, patch=patch, cleared=cleared, current_step=step, source_ip=None)
+
+    sara = await save(SARA, {"name": "سارة", "q1_1": "gt3000"}, step="s00")
+    assert sara["status"] == "saved" and sara["answers"] == {"name": "سارة", "q1_1": "gt3000"}
+    omar = await save(OMAR)  # a first visit is a read: nothing stored, nobody else's answers
+    assert omar["status"] == "unchanged" and omar["answers"] == {} and len(needs.responses) == 1
+    await save(OMAR, {"name": "عمر", "q1_1": "lt100"})
+    # two tabs of one person: each sends only its changes
+    assert (await save(SARA, {"q1_2": "one"}, ["q1_1"]))["answers"] == {"name": "سارة", "q1_2": "one"}
+    assert (await save(SARA))["answers"] == {"name": "سارة", "q1_2": "one"}
+    bad = await save(SARA, {"q1_2": "nope"})
+    assert bad["issues"] == [{"path": "/answers/q1_2", "message": "اختيار غير موجود"}] and "q1_2" not in bad["answers"]
+    for key in (None, "", "x" * 32, "A" * 32, 7):
+        with pytest.raises(NeedsError) as refused:
+            await save(key, {"q1_1": "lt100"})
+        assert refused.value.code == "respondent_required"
 
 
-async def test_submit_notifies_rep_customer_and_marketing_once() -> None:
+async def test_the_number_of_people_on_a_page_is_capped(monkeypatch) -> None:
+    from app.modules.sales.application import needs_pages
+
+    monkeypatch.setattr(needs_pages, "MAX_PEOPLE", 1)
+    service, _, _ = _service()
+    h = (await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a"))["page_hash"]
+    await service.save_draft(h, SARA, patch={"q1_1": "lt100"}, cleared=None, current_step=None, source_ip=None)
+    with pytest.raises(needs_pages.NeedsError) as full:
+        await service.save_draft(h, OMAR, patch={"q1_1": "lt100"}, cleared=None, current_step=None, source_ip=None)
+    assert full.value.code == "too_many_people"
+
+
+async def test_every_send_is_a_numbered_version_of_that_person() -> None:
+    from app.modules.sales.application.needs_pages import NeedsError
+
+    service, repo, needs = _service()
+    h = (await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a"))["page_hash"]
+    with pytest.raises(NeedsError) as missing:
+        await _send(service, h, answers={k: v for k, v in ANSWERS.items() if k != "q1_2"})
+    assert missing.value.issues == [{"path": "/answers/q1_2", "message": "هذا الحقل مطلوب"}] and not needs.versions
+
+    first = await _send(service, h)
+    assert first["status"] == "submitted" and first["version"] == 1
+    assert (await _send(service, h)) == {"status": "already_submitted", "version": 1, "version_id": None}
+    assert (await _send(service, h, OMAR, OMARS))["version"] == 1
+    second = await _send(service, h, answers={**ANSWERS, "q1_2": "gt15"})
+    assert second["version"] == 2 and len(needs.versions) == 3
+    # the same email from another browser continues the numbering
+    assert (await _send(service, h, "c" * 32, {**ANSWERS, "q1_2": "2_5"}))["version"] == 3
+    mine = await service.save_draft(h, SARA, patch=None, cleared=None, current_step=None, source_ip=None)
+    assert [v["version"] for v in mine["versions"]] == [2, 1]
+
+    # the form changes later: what was sent still shows the old wording
+    repo.pages[h]["config"]["needs"]["form"]["steps"][1]["questions"][0]["label"] = "سؤال جديد"
+    view = await service.answers_view(h, version_id=first["version_id"])
+    assert view["sections"][1]["items"][0]["label"] == "إجمالي عدد الموظفين"
+
+
+async def test_dashboard_groups_versions_by_sender_and_marks_changes() -> None:
+    from app.modules.sales.application.needs_pages import NeedsError
+
+    service, _, _ = _service()
+    h = (await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a"))["page_hash"]
+    empty = await service.answers_view(h)
+    assert empty["status"] == "new" and empty["people"] == [] and empty["selected"] is None and empty["sections"]
+
+    one = await _send(service, h)
+    await _send(service, h, answers={**ANSWERS, "q1_2": "gt15"})
+    await service.save_draft(h, OMAR, patch={"name": "عمر", "q1_1": "lt100"}, cleared=None, current_step="s01a", source_ip=None)
+    view = await service.answers_view(h)
+    assert view["totals"] == {"people": 2, "versions": 2, "drafts": 1}
+    omar, sara = view["people"]
+    assert omar["name"] == "عمر" and omar["versions"] == [] and omar["drafts"][0]["step"]["id"] == "s01a"
+    assert omar["personal_url"].endswith(f"/needs?r={OMAR}")
+    assert (sara["email"], sara["phone"], sara["job_title"]) == ("sara@client.co", "+966551234567", "مديرة التدريب")
+    assert [v["version"] for v in sara["versions"]] == [2, 1] and sara["drafts"] == []
+    # default: the latest version, with what changed since the one before
+    assert view["selected"]["version"] == 2 and view["selected"]["compared_to"] == 1 and view["progress_pct"] == 100
+    changed = [i for b in view["sections"] for i in b["items"] if i.get("changed")]
+    assert [(i["id"], i["previous"], i["value"]) for i in changed] == [("q1_2", "موقع واحد", "أكثر من 15 موقعاً")]
+    old = await service.answers_view(h, version_id=one["version_id"])
+    assert old["selected"]["version"] == 1 and old["selected"]["compared_to"] is None
+
+    draft = await service.answers_view(h, response_id=omar["drafts"][0]["response_id"])
+    assert draft["status"] == "draft" and draft["respondent_name"] == "عمر"
+    for bad in ({"version_id": "nope"}, {"response_id": str(uuid4())}, {"version_id": str(uuid4())}):
+        with pytest.raises(NeedsError):
+            await service.answers_view(h, **bad)
+
+
+async def test_every_version_reaches_the_team_and_the_first_also_the_sender() -> None:
     crm, events, mailer = _Bitrix(), [], _Mailer()
-    service, repo, _ = _service(crm, events=events, mailer=mailer)
-    page = await service.create(bitrix_deal_id=90, company=None, created_by="admin:a")
-    h = page["page_hash"]
-    await service.submit(h, answers=ANSWERS, current_step="s05", source_ip=None)
-    done = await service.notify(h)
-    assert done == {"status": "sent", "crm": True, "emails": 3, "signal": True}
-    assert "📋 العميل أرسل نموذج تحليل الاحتياج" in crm.comments[-1] and "1.1 إجمالي عدد الموظفين" in crm.comments[-1]
-    assert len(crm.tasks) == 1
+    service, _, _ = _service(crm, events=events, mailer=mailer)
+    h = (await service.create(bitrix_deal_id=90, company=None, created_by="admin:a"))["page_hash"]
+    sent = await _send(service, h)
+    assert await service.notify(h, sent["version_id"]) == {"status": "sent", "crm": True, "emails": 3, "signal": True}
+    assert "📋 سارة أرسل نموذج تحليل الاحتياج — نسخة 1" in crm.comments[-1] and "1.1 إجمالي عدد الموظفين" in crm.comments[-1]
     assert sorted(e.to for e in mailer.sent) == ["rep@x.y", "sara@client.co", "team@x.co"]
+    copy_ = next(e for e in mailer.sent if e.to == "sara@client.co")
+    assert f"?r={SARA}" in copy_.html and f"?r={SARA}" in copy_.text
+    assert not any(SARA in e.html for e in mailer.sent if e.to != "sara@client.co")
     assert events[-1][2]["signal"] == "needs_submitted" and events[-1][2]["email"] == "lead@x.co"
-    assert (await service.notify(h))["status"] == "skipped"
+    assert (await service.notify(h, sent["version_id"]))["status"] == "skipped"
 
-    # a colleague adds answers and sends again: the rep hears about it, without a second task or customer copy
+    # her next version: the team only; a colleague's first one: the team and the colleague. No second task.
     mailer.sent.clear()
-    assert (await service.submit(h, answers={**ANSWERS, "q1_2": "one"}, current_step="review", source_ip=None))["updated"]
-    update = await service.notify(h, update=True)
-    assert update == {"status": "sent", "crm": True, "emails": 2, "signal": False}
-    assert "🔄 العميل حدّث إجابات" in crm.comments[-1] and len(crm.tasks) == 1
-    assert sorted(e.to for e in mailer.sent) == ["rep@x.y", "team@x.co"]
-    assert all(e.subject.startswith("تحديث تحليل الاحتياج") for e in mailer.sent)
+    again = await _send(service, h, answers={**ANSWERS, "q1_2": "gt15"})
+    assert (await service.notify(h, again["version_id"]))["emails"] == 2 and "🔄 سارة" in crm.comments[-1]
+    assert all(e.subject.endswith("سارة (نسخة 2)") for e in mailer.sent)
+    omar = await _send(service, h, OMAR, OMARS)
+    assert await service.notify(h, omar["version_id"]) == {"status": "sent", "crm": True, "emails": 3, "signal": False}
+    assert len(crm.tasks) == 1 and len(events) == 1
 
 
 async def test_customer_copy_respects_test_recipients_outside_production() -> None:
     mailer = _Mailer()
     service, _, _ = _service(settings=_settings(environment="development", crm_test_recipients="qa@x.co"), mailer=mailer)
     page = await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a")
-    await service.submit(page["page_hash"], answers=ANSWERS, current_step="s05", source_ip=None)
-    await service.notify(page["page_hash"])
+    sent = await _send(service, page["page_hash"])
+    await service.notify(page["page_hash"], sent["version_id"])
     assert "sara@client.co" not in [e.to for e in mailer.sent]
 
 
@@ -433,6 +504,9 @@ def test_routes_exist() -> None:
                  "/api/v1/admin/crm/pages/{page_hash}/needs", "/api/v1/admin/crm/brands/{brand_id}/logo",
                  "/api/v1/admin/crm/needs/template"):
         assert path in paths, path
+    # downloads are for the dashboard only
+    assert "/api/v1/crm/pages/{page_hash}/needs/export" not in paths
+    assert "/api/v1/admin/crm/pages/{page_hash}/needs/export" in paths
 
 
 async def test_rep_card_photo_and_heading() -> None:
@@ -449,3 +523,22 @@ async def test_rep_card_photo_and_heading() -> None:
         with pytest.raises(NeedsError):
             await service.update(page["page_hash"], company=None, slug=None, copy=None, form=None, brand_id=None,
                                  rep={"photo_url": bad}, base_revision=2)
+
+
+def test_stored_forms_get_the_same_changes_and_keep_edited_wording() -> None:
+    from scripts.upgrade_needs_forms import upgrade_form
+
+    current = needs_form.default_template()
+    assert upgrade_form(current) == current
+    old = needs_form.default_template()
+    sender = old["steps"].pop(0)
+    old["steps"].insert(-1, {**sender, "section": "05", "title": "بيانات المستفيد"})
+    practices = next(s for s in old["steps"] if s["id"] == "s01b")
+    practices["questions"].insert(0, {"id": "q1_5", "code": "1.5", "type": "text", "label": "لغة التدريب المفضلة"})
+    qmap = needs_form.question_map(old)
+    qmap["q1_2"].pop("required")
+    qmap["q3_9"]["label"] = "صياغة عدّلها الفريق"
+    new = upgrade_form(old)
+    assert needs_form.question_map(new)["q3_9"]["label"] == "صياغة عدّلها الفريق"
+    needs_form.question_map(new)["q3_9"]["label"] = needs_form.question_map(current)["q3_9"]["label"]
+    assert new == current

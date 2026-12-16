@@ -76,6 +76,11 @@ def _stages(raw: str | None) -> set[str]:
     return {part.strip() for part in (raw or "").split(",") if part.strip()}
 
 
+def page_base(settings: Settings, kind: str) -> str:
+    """The site a kind of page lives on: needs pages on the business site, the rest on Sales Academy."""
+    return settings.crm_needs_pages_base_url if kind == NEEDS else settings.crm_company_pages_base_url
+
+
 def kind_for_stage(settings: Settings, stage_id: str | None) -> str | None:
     """Which page a deal in raw CRM stage ``stage_id`` needs (None: no page)."""
     if not stage_id:
@@ -135,7 +140,7 @@ class CompanyPageService:
     # ------------------------------------------------------------------ links
 
     def url(self, page: dict[str, Any]) -> str:
-        return page_url(self._settings.crm_company_pages_base_url, page["kind"], page["slug"], page["page_hash"])
+        return page_url(page_base(self._settings, page["kind"]), page["kind"], page["slug"], page["page_hash"])
 
     # ------------------------------------------------------------------ create / refresh
 
@@ -435,4 +440,4 @@ class CompanyPageService:
         return out
 
 
-__all__ = ["KINDS", "NEEDS", "OFFER", "ONBOARDING", "CompanyPageService", "kind_for_stage", "pages_on"]
+__all__ = ["KINDS", "NEEDS", "OFFER", "ONBOARDING", "CompanyPageService", "kind_for_stage", "page_base", "pages_on"]

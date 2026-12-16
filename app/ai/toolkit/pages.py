@@ -109,15 +109,20 @@ async def revoke(ctx: ToolContext, data: RevokeIn) -> dict[str, Any]:
 
 class NeedsIn(Input):
     page_hash: str = Field(min_length=12, max_length=12)
+    version_id: str | None = Field(default=None, max_length=36, description="One sent version (from people[].versions)")
+    response_id: str | None = Field(default=None, max_length=36, description="Unsent answers (from people[].drafts)")
 
 
 @tool("pages.needs_answers", title="A company's needs-analysis answers", scopes=READ)
 async def needs_answers(ctx: ToolContext, data: NeedsIn) -> dict[str, Any]:
-    """Status, progress and every answer (as readable Arabic text) of a needs page."""
+    """Everyone at the company who filled the form with their numbered versions and unsent drafts, and
+    one of them in full (default the latest version): sender, progress, every question with its answer
+    as readable Arabic text, and what changed since that person's version before."""
     from app.modules.sales.presentation import needs_admin_router as n
 
     async with _session() as session:
-        out = await call(n.get_page_answers(page_hash=data.page_hash, _=ctx.user, session=session,
+        out = await call(n.get_page_answers(page_hash=data.page_hash, version_id=data.version_id,
+                                            response_id=data.response_id, _=ctx.user, session=session,
                                             settings=get_settings()))
     out.pop("answers", None)
     return out

@@ -992,6 +992,7 @@ async def list_company_pages(
 ) -> list[dict]:
     from app.modules.sales.domain.offer_pricing import page_url
 
+    from app.modules.sales.application.company_pages import page_base
     from app.modules.sales.application.needs_pages import NeedsPageService
     from app.modules.sales.domain import needs_form
     from app.modules.sales.infrastructure.needs_repository import NeedsRepository
@@ -1000,7 +1001,7 @@ async def list_company_pages(
     needs = await NeedsRepository(session).responses_for([r["page_hash"] for r in rows if r["kind"] == "needs"])
     repo = CrmRepository(session)
     for row in rows:
-        row["url"] = page_url(settings.crm_company_pages_base_url, row["kind"], row["slug"], row["page_hash"])
+        row["url"] = page_url(page_base(settings, row["kind"]), row["kind"], row["slug"], row["page_hash"])
         if row["kind"] == "needs":
             response = needs.get(row["page_hash"]) or {}
             step = None
@@ -1015,6 +1016,8 @@ async def list_company_pages(
                 "submitted_at": response.get("submitted_at"),
                 "updated_at": response.get("updated_at"),
                 "respondent_name": response.get("respondent_name"),
+                "people": int(response.get("people") or 0),
+                "versions": int(response.get("versions") or 0),
                 "step": step,
             }
     return rows
@@ -1035,6 +1038,7 @@ async def company_page_candidates(
     """Deals that can get this kind of page now, read live from the CRM (newest first, 50 max):
     offer = the offer-page stages plus the hesitant stage, onboarding = the won stages. Each item
     says whether a live page of this kind already exists."""
+    from app.modules.sales.application.company_pages import page_base
     from app.modules.sales.domain.offer_pricing import page_url
 
     repo = CrmRepository(session)
@@ -1096,7 +1100,7 @@ async def company_page_candidates(
             "page": (
                 {
                     "hash": page["page_hash"],
-                    "url": page_url(settings.crm_company_pages_base_url, page["kind"], page["slug"], page["page_hash"]),
+                    "url": page_url(page_base(settings, page["kind"]), page["kind"], page["slug"], page["page_hash"]),
                     "views": page["views"],
                     "created_at": page["created_at"],
                 }

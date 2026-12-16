@@ -1,4 +1,4 @@
-"""Needs-analysis exports for the company and the dashboard.
+"""Needs-analysis exports for the dashboard: one person's version (or unsent answers).
 
 - Excel: a real .xlsx written with the standard library (two right-to-left sheets: answers and
   progress). No spreadsheet dependency.
@@ -30,7 +30,9 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 def filename(report: dict[str, Any], ext: str) -> str:
     slug = re.sub(r"[^a-z0-9-]", "", (report.get("slug") or "").lower()) or report["hash"]
-    return f"needs-analysis-{slug}.{ext}"
+    who = re.sub(r"[^a-z0-9]+", "-", str(report.get("respondent_email") or "").split("@")[0].lower()).strip("-")
+    version = f"v{report['version']}" if report.get("version") else ("draft" if report["status"] == "draft" else "")
+    return "-".join(part for part in ("needs-analysis", slug, who, version) if part) + f".{ext}"
 
 
 def _when(value: Any) -> str:
@@ -101,7 +103,9 @@ def xlsx_bytes(report: dict[str, Any]) -> bytes:
         ([f"نموذج تحليل الاحتياج — {report.get('company') or ''}"], 2),
         ([], 0),
         (["الحالة", STATUS_AR.get(report["status"], report["status"]), "نسبة الإكمال", f"{report['progress_pct']}%"], 3),
-        (["المستجيب", report.get("respondent_name") or "", "البريد", report.get("respondent_email") or ""], 3),
+        (["المرسل", report.get("respondent_name") or "", "البريد", report.get("respondent_email") or ""], 3),
+        (["المسمى الوظيفي", report.get("respondent_job_title") or "", "الجوال", report.get("respondent_phone") or ""], 3),
+        (["النسخة", report.get("version") or "لم تُرسل بعد"], 3),
         (["تاريخ الإرسال" if report.get("submitted_at") else "آخر حفظ",
           _when(report.get("submitted_at") or report.get("updated_at")), "تاريخ التصدير", _when(report["generated_at"])], 3),
         ([], 0),

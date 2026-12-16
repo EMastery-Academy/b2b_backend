@@ -51,7 +51,6 @@ class FakeRouter:
                                                              "copy": needs_form.default_copy()}}
         self.template = {"doc": needs_form.default_template(), "revision": 0, "custom": False}
         self.brand = {"brand_id": BRAND, "company": "ساسكو", "revision": 1, "primary": "#009DA0"}
-        self.reopened = False
         self.logo = None
 
     @staticmethod
@@ -82,13 +81,10 @@ class FakeRouter:
         self.page["revision"] += 1
         return copy.deepcopy(self.page)
 
-    async def get_page_answers(self, *, page_hash, _, session, settings):
+    async def get_page_answers(self, *, page_hash, version_id=None, response_id=None, _, session, settings):
         return {"status": "draft", "progress_pct": 20, "step": {"id": "s01b", "index": 3, "total": 12},
+                "totals": {"people": 1, "versions": 0, "drafts": 1}, "people": [{"name": "سارة"}],
                 "respondent_name": "سارة", "answers": {"name": "سارة"}, "sections": []}
-
-    async def reopen_page_answers(self, *, page_hash, _, session):
-        self.reopened = True
-        return {"hash": page_hash, "status": "draft"}
 
     async def get_needs_template(self, *, _, session, settings):
         return copy.deepcopy(self.template)
@@ -132,7 +128,7 @@ def router(monkeypatch):
 
 def test_tools_have_scopes_risks_and_the_pages_group() -> None:
     names = [n for n in TOOLKIT if n.startswith(("pages.needs_", "pages.brand"))]
-    assert len(names) == 12
+    assert len(names) == 11
     for name in names:
         assert TOOLKIT[name].group == "pages"
         expected = (SALES_READ, SALES_WRITE) if TOOLKIT[name].risk is Risk.READ else (SALES_WRITE,)
@@ -140,12 +136,11 @@ def test_tools_have_scopes_risks_and_the_pages_group() -> None:
     assert TOOLKIT["pages.needs_form_reset"].risk is Risk.DESTRUCTIVE
 
 
-async def test_get_gives_outline_progress_and_downloads(router) -> None:
+async def test_get_gives_outline_and_people(router) -> None:
     out = await run_tool(TOOLKIT, _ctx(), "pages.needs_get", {"page_hash": HASH})
     assert out.ok, out.error
-    assert out.data["revision"] == 3 and out.data["response"]["step"]["index"] == 3
+    assert out.data["revision"] == 3 and out.data["response"]["people"] == [{"name": "سارة"}]
     assert "questions" not in out.data["form"]["steps"][0]
-    assert out.data["downloads"]["pdf"].endswith(f"/api/v1/crm/pages/{HASH}/needs/export?format=pdf")
     full = await run_tool(TOOLKIT, _ctx(), "pages.needs_get", {"page_hash": HASH, "questions": True})
     assert full.data["form"]["steps"][0]["questions"]
 
@@ -232,11 +227,6 @@ async def test_brand_update_and_logo(router, monkeypatch) -> None:
     assert cleared.ok and router.logo is None
 
 
-async def test_reopen(router) -> None:
-    out = await run_tool(TOOLKIT, _ctx(), "pages.needs_reopen", {"page_hash": HASH})
-    assert out.ok and router.reopened
-
-
 async def test_resources_and_templates(router) -> None:
     from app.ai.mcp.resources import resources
     from app.core.mcp.resources import ResourceNotFound
@@ -251,7 +241,7 @@ async def test_resources_and_templates(router) -> None:
     template = json.loads((await registry.read(caller, "b2b://needs/template"))[0])
     assert template["revision"] == 0
     page = json.loads((await registry.read(caller, f"b2b://needs/pages/{HASH}"))[0])
-    assert page["form"]["steps"][0]["questions"] and page["downloads"]["xlsx"].endswith("format=xlsx")
+    assert page["form"]["steps"][0]["questions"]
     answers = json.loads((await registry.read(caller, f"b2b://needs/pages/{HASH}/answers"))[0])
     assert answers["step"]["index"] == 3 and "answers" not in answers
     brand = json.loads((await registry.read(caller, f"b2b://needs/brands/{BRAND}"))[0])

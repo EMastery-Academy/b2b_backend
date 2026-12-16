@@ -59,8 +59,10 @@
     <div class="meta">
       <span>الحالة: <b>{{ status }}</b></span>
       <span>نسبة الإكمال: <b>{{ report.progress_pct }}٪</b></span>
-      {% if report.respondent_name %}<span>المستجيب: <b>{{ report.respondent_name }}</b></span>{% endif %}
+      {% if report.version %}<span>النسخة: <b>{{ report.version }}</b></span>{% endif %}
+      {% if report.respondent_name %}<span>المرسل: <b>{{ report.respondent_name }}{% if report.respondent_job_title %} ({{ report.respondent_job_title }}){% endif %}</b></span>{% endif %}
       {% if report.respondent_email %}<span class="ltr">{{ report.respondent_email }}</span>{% endif %}
+      {% if report.respondent_phone %}<span class="ltr">{{ report.respondent_phone }}</span>{% endif %}
       {% if report.submitted_at %}<span>أُرسل: <b>{{ when(report.submitted_at) }}</b></span>
       {% elif report.updated_at %}<span>آخر حفظ: <b>{{ when(report.updated_at) }}</b></span>{% endif %}
       {% if report.step and report.status == "draft" %}<span>توقّف عند: <b>{{ report.step.title }} ({{ report.step.index }}/{{ report.step.total }})</b></span>{% endif %}

@@ -1,4 +1,4 @@
-"""Emails sent when a company submits its needs-analysis form (application/needs_pages.py).
+"""Emails sent when someone at a company sends a version of its needs-analysis form (application/needs_pages.py).
 
 Same classic B2B layout as the form notifications (b2b_sales_email.html.j2): the team gets every
 answer as a table; the respondent gets a short thank-you with the next step.
@@ -31,21 +31,19 @@ def _context(settings: Settings, **values: Any) -> dict[str, Any]:
 
 
 def team_email(settings: Settings, page: dict[str, Any], answers: dict[str, Any], doc: dict[str, Any], to: str, url: str,
-               *, update: bool = False):
+               *, version: int = 1):
     from app.modules.messaging.domain.models import OutboundEmail
     from app.modules.messaging.infrastructure.templates import render_email
 
     who = answers.get("name") or answers.get("email") or "العميل"
-    subject = (f"تحديث تحليل الاحتياج من {page['company']}: {who}" if update
-               else f"تحليل الاحتياج من {page['company']}: {who}")
+    subject = f"تحليل الاحتياج من {page['company']}: {who} (نسخة {version})"
     details: list[tuple[str, str]] = []
     for block in needs_form.summary_sections(doc, answers):
         details.append((f"— {block['section']} {block['title']}", ""))
         details.extend(block["items"])
     lines = [
-        (f"حدّثت «{page['company']}» إجابات نموذج تحليل الاحتياج بعد إرساله (أضاف زميل إجابات وأعاد الإرسال)."
-         if update else f"أرسلت «{page['company']}» نموذج تحليل الاحتياج."),
-        "الإجابات بالأسفل كما أدخلها العميل، وهي محفوظة أيضاً في لوحة التحكم (صفحات العملاء).",
+        f"أرسل {who} من «{page['company']}» النسخة {version} من نموذج تحليل الاحتياج.",
+        "الإجابات بالأسفل كما أدخلها العميل. كل النسخ وكل من عبّأ النموذج في لوحة التحكم (صفحات الشركات ← الإجابات).",
     ]
     if answers.get("q5_5"):
         lines.append(f"الوقت المقترح لجلسة المناقشة: {answers['q5_5']}")
@@ -68,7 +66,8 @@ def team_email(settings: Settings, page: dict[str, Any], answers: dict[str, Any]
     )
 
 
-def customer_email(settings: Settings, page: dict[str, Any], answers: dict[str, Any], doc: dict[str, Any]):
+def customer_email(settings: Settings, page: dict[str, Any], answers: dict[str, Any], doc: dict[str, Any],
+                   personal_url: str | None = None):
     from app.modules.messaging.domain.models import OutboundEmail
     from app.modules.messaging.infrastructure.templates import render_email
 
@@ -82,20 +81,22 @@ def customer_email(settings: Settings, page: dict[str, Any], answers: dict[str, 
     ]
     if answers.get("q5_5"):
         lines.append(f"الوقت الذي اقترحتموه لجلسة المناقشة: {answers['q5_5']}. سنؤكده معكم قريباً.")
+    if personal_url:
+        lines.append("يمكنكم فتح إجاباتكم من أي جهاز، وتعديلها وإرسال نسخة جديدة. هذا الرابط خاص بكم، فلا تشاركوه.")
     details = [(label, value) for label, value in (
         ("مسؤول حسابكم", rep.get("name")), ("البريد", rep.get("email")), ("الجوال", rep.get("phone")),
     ) if value]
     html = render_email(
         "b2b_sales_email.html.j2",
         _context(settings, subject=subject, eyebrow="ماستري أكاديمي", heading=copy.get("thanks_title") or "شكراً لوقتكم",
-                 recipient_name=name, lines=[line for line in lines if line], details=details,
-                 signature=rep.get("name")),
+                 recipient_name=name, lines=[line for line in lines if line], details=details, action_url=personal_url,
+                 action_label="فتح إجاباتي" if personal_url else None, signature=rep.get("name")),
     )
     return OutboundEmail(
         to=answers["email"],
         subject=subject,
         html=html,
-        text="\n".join(f"‏{line}" for line in lines if line),
+        text="\n".join([f"‏{line}" for line in lines if line] + ([personal_url] if personal_url else [])),
         from_email=settings.crm_email_from or settings.notifications_from_email,
         from_name=settings.crm_email_from_name,
         reply_to=rep.get("email") or None,

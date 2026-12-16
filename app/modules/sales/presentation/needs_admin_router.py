@@ -39,7 +39,7 @@ def _service(session: AsyncSession, settings: Settings) -> NeedsPageService:
 
 
 def _http(exc: NeedsError) -> HTTPException:
-    code = {"not_found": 404, "conflict": 409, "locked": 409, "invalid": 422}.get(exc.code, 400)
+    code = {"not_found": 404, "conflict": 409, "invalid": 422}.get(exc.code, 400)
     detail: dict[str, Any] = {"code": exc.code}
     if exc.issues:
         detail["errors"] = exc.issues
@@ -142,13 +142,18 @@ async def reset_page_form(
 @router.get("/pages/{page_hash}/needs")
 async def get_page_answers(
     page_hash: str,
+    version_id: str | None = None,
+    response_id: str | None = None,
     _: AdminUser = Depends(_read),
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """The company's answers: status, progress per step and every answer as readable text."""
+    """``people``: everyone who filled the form, with the versions they sent and what they have not sent
+    yet. The rest is one of those in full (``version_id``, or ``response_id`` for unsent answers;
+    default the latest version): the sender, progress per step, every question with its answer as
+    readable text, and what changed since that person's version before."""
     try:
-        return await _service(session, settings).answers_view(page_hash)
+        return await _service(session, settings).answers_view(page_hash, version_id=version_id, response_id=response_id)
     except NeedsError as exc:
         raise _http(exc) from exc
 
@@ -157,15 +162,18 @@ async def get_page_answers(
 async def export_page_answers(
     page_hash: str,
     format: Literal["xlsx", "pdf", "csv"] = "xlsx",  # noqa: A002 - the query parameter's name
+    version_id: str | None = None,
+    response_id: str | None = None,
     _: AdminUser = Depends(_read),
     session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
     """Excel (.xlsx: answers + progress sheets), PDF (company-branded report) or CSV (UTF-8 + BOM).
+    One version (``version_id``) or someone's unsent answers (``response_id``); default the latest version.
     Every visible question is listed, unanswered ones too, so a draft shows what is missing."""
     service = _service(session, settings)
     try:
-        report = await service.export_report(page_hash, public=False)
+        report = await service.export_report(page_hash, version_id=version_id, response_id=response_id)
     except NeedsError as exc:
         raise _http(exc) from exc
     if format == "csv":
@@ -181,18 +189,6 @@ async def export_page_answers(
         body, media, name = await needs_export.render(report, format)
     return Response(content=body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"',
                                                               "Cache-Control": "no-store"})
-
-
-@router.post("/pages/{page_hash}/needs/reopen")
-async def reopen_page_answers(
-    page_hash: str,
-    _: AdminUser = Depends(_write),
-    session: AsyncSession = Depends(get_crm_session),
-) -> dict:
-    """Unlock submitted answers so the company can edit and submit again (notifies again)."""
-    if not await NeedsRepository(session).reopen(page_hash):
-        raise HTTPException(status_code=404, detail={"code": "not_submitted"})
-    return {"hash": page_hash, "status": "draft"}
 
 
 # --------------------------------------------------------------------------- brands
