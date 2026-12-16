@@ -97,7 +97,10 @@ def test_team_training_mapping_matches_the_support_team_lead_php() -> None:
     assert "LAST_NAME" not in fields and fields["ASSIGNED_BY_ID"] == 16
     assert fields["PHONE"] == [{"VALUE": "0501234567", "VALUE_TYPE": "WORK"}]
     assert fields["UF_CRM_1763654826992"] == "22" and fields["ORIGINATOR_ID"] == FORMS_ORIGINATOR
-    assert form.public and form.allowed_origins == ("https://business.emasteryacademy.com",)
+    assert form.public and form.allowed_origins == (
+        "https://business.emasteryacademy.com",
+        "https://mastery-business.pages.dev",  # the Astro site's Pages preview
+    )
 
 
 class FakeCrm:

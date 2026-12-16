@@ -359,7 +359,7 @@ that still works. It has two parts:
 **Browser endpoint** `POST /api/v1/crm/forms/{form_key}/submit` is for forms with `public: true` in
 `CRM_FORMS`/`DEFAULT_FORMS`:
 
-- It accepts only the form's `allowed_origins` (for `team-training-48h`: `https://business.emasteryacademy.com`), and answers with CORS for that origin.
+- It accepts only the form's `allowed_origins` (for `team-training-48h`: `https://business.emasteryacademy.com`, and `https://mastery-business.pages.dev` for the Astro site preview; source in `b2b_sites/business`), and answers with CORS for that origin.
 - **Honeypot:** a filled `website` field is answered `{"ok": true}` and nothing is stored.
 - Email or phone is required. Rate limit: 5/min and 30/h per IP (fails open if Redis is down).
 - It answers `{"ok": true}` like `lead.php`.

@@ -35,7 +35,7 @@ DEFAULT_FORMS: dict[str, dict[str, Any]] = {
         "notify": ["ebrahim@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
         "public": True,
-        "allowed_origins": ["https://business.emasteryacademy.com"],
+        "allowed_origins": ["https://business.emasteryacademy.com", "https://mastery-business.pages.dev"],
         "bitrix": {
             "enabled": True,
             "assigned_by_id": 16,
