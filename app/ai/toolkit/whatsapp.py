@@ -1,7 +1,8 @@
 """WhatsApp (SendPulse bot) for the Sales Academy journeys (`/admin/crm/whatsapp/*`).
 
 Reads: bot status (key works, balance, kill switch, test filter) and the journey templates with their
-Meta approval status and variable check. Writes: submit missing catalog drafts to Meta for approval
+Meta approval status and variable check, and every message's text with its versions. Writes: change or
+restore a message's text, write a custom template, submit missing catalog drafts to Meta for approval
 (dry run by default; names already on the bot are never resubmitted) and send one test message, only to
 phones listed in CRM_TEST_RECIPIENTS.
 """
@@ -242,7 +243,8 @@ def _register() -> None:
             "whatsapp": whatsapp,
             "emails": emails,
             "approval": "Live Meta status per template: whatsapp_templates. Only APPROVED templates are sent.",
-            "edit": "whatsapp_template_save (custom WhatsApp), emails_save_draft / emails_publish (emails)",
+            "edit": "whatsapp_message_edit (text of any WhatsApp message; whatsapp_messages shows the text sent now), "
+                    "whatsapp_template_save (new custom WhatsApp), emails_save_draft / emails_publish (emails)",
         }, ensure_ascii=False, indent=2, default=str)
 
     if not any(item.uri == "b2b://reference/messages" for item in EXTRA):
