@@ -7,12 +7,14 @@ The journeys keep CRM ids as integers in their tables and workflow inputs (``bit
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from app.core.config import Settings
 from app.modules.integrations.application.ports import CrmProvider
 from app.modules.integrations.domain.models import CrmRecord, CustomField, EntityKind, EntityRef
 from app.modules.sales.domain.models import LeadFieldCodes
+from app.platform.calendar import BusinessCalendar
 
 
 def ref(entity: str, entity_id: int | str) -> EntityRef:
@@ -52,6 +54,31 @@ def custom_list(record: CrmRecord | None, key: CustomField) -> list[str]:
     if isinstance(value, (list, tuple)):
         return [str(item) for item in value if item not in (None, "")]
     return [item for item in str(value or "").split(",") if item]
+
+
+def parse_crm_datetime(value: Any) -> datetime | None:
+    """A CRM date-time (ISO, or the portal's dd.mm.yyyy) in UTC; naive values are Riyadh time."""
+    if isinstance(value, datetime):
+        parsed = value if value.tzinfo else value.replace(tzinfo=BusinessCalendar().tz)
+        return parsed.astimezone(timezone.utc)
+    if isinstance(value, (list, tuple)):
+        value = next((item for item in value if item), None)
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d/%m/%Y %H:%M"):
+            try:
+                parsed = datetime.strptime(value.strip(), fmt).replace(tzinfo=BusinessCalendar().tz)
+                break
+            except ValueError:
+                continue
+        else:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=BusinessCalendar().tz)
+    return parsed.astimezone(timezone.utc)
 
 
 def is_truthy(value: Any) -> bool:

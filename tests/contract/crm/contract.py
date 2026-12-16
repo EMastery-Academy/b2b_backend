@@ -78,7 +78,7 @@ def _draft(ids: _Ids, **overrides: Any) -> LeadDraft:
         origin_id=ids.origin,
         originator="mastery-backend",
         utm={"utm_source": "google", "utm_campaign": "contract"},
-        custom={CustomField.BOOKING_LINK.value: "https://book.example.test/sara"},
+        custom={CustomField.MEETING_LINK.value: "https://book.example.test/sara"},
     )
     values.update(overrides)
     return LeadDraft(**values)
@@ -136,7 +136,7 @@ class CrmProviderContract:
         assert record.origin_id == ids.origin and record.originator == "mastery-backend"
         assert record.source_description == "Sales Academy booking form"
         assert record.utm.get("utm_source") == "google" and record.utm.get("utm_campaign") == "contract"
-        assert record.custom.get(CustomField.BOOKING_LINK.value) == "https://book.example.test/sara"
+        assert record.custom.get(CustomField.MEETING_LINK.value) == "https://book.example.test/sara"
         assert record.stage_group == StageGroup.OPEN
         assert record.status
         assert record.created_at is not None and record.modified_at is not None

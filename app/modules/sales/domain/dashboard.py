@@ -96,6 +96,8 @@ def workflow_kind(workflow_id: str | None) -> str:
         return "marketing"
     if wid.startswith("crm-seq-"):
         return "sequence"
+    if wid.startswith("crm-journey-"):
+        return "journey"
     if wid.startswith("crm-nurture-"):
         return "nurture"
     if wid.startswith("crm-deal-"):

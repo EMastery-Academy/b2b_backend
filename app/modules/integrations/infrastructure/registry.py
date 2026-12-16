@@ -6,6 +6,7 @@ never import a vendor package.
   ``CRM_BITRIX_MODE=simulate`` still selects the simulator.
 - ``MARKETING_PROVIDER``: ``activecampaign`` | ``none``.
 - ``WHATSAPP_PROVIDER``: ``sendpulse`` | ``none``.
+- ``MEETING_PROVIDER``: ``google`` | ``simulator`` (refused in production).
 - ``EMAIL_PROVIDERS``: ordered failover list, e.g. ``sendpulse,resend``.
 """
 
@@ -13,7 +14,13 @@ from __future__ import annotations
 
 from app.core.config import Settings, get_settings
 from app.core.errors import IntegrationUnavailableError
-from app.modules.integrations.application.ports import CrmProvider, EmailSender, MarketingPlatform, WhatsAppSender
+from app.modules.integrations.application.ports import (
+    CrmProvider,
+    EmailSender,
+    MarketingPlatform,
+    MeetingCalendar,
+    WhatsAppSender,
+)
 
 CRM_PROVIDERS = ("bitrix", "simulator", "frappe")
 
@@ -101,6 +108,39 @@ def get_marketing_platform(settings: Settings | None = None) -> MarketingPlatfor
             webhook_token=resolved.activecampaign_b2b_webhook_token,
         )
     raise IntegrationUnavailableError(f"unknown MARKETING_PROVIDER {name!r}")
+
+
+def get_meeting_calendar(settings: Settings | None = None) -> MeetingCalendar:
+    """Raises ``IntegrationUnavailableError`` when it is switched off or not configured."""
+    resolved = settings or get_settings()
+    if not resolved.google_meet_enabled:
+        raise IntegrationUnavailableError("Google Meet scheduling is switched off (GOOGLE_MEET_ENABLED)")
+    name = (resolved.meeting_provider or "google").strip().lower()
+    if name == "simulator":
+        if resolved.environment.lower() in {"production", "prod"}:
+            raise IntegrationUnavailableError("the meeting simulator is not allowed in production")
+        from app.modules.integrations.infrastructure.bitrix.simulator import SqlSimStore
+        from app.modules.integrations.infrastructure.google.simulator import StoredMeetingCalendar
+
+        return StoredMeetingCalendar(SqlSimStore(), redirect_uri=google_redirect_uri(resolved))
+    if name == "google":
+        if not (resolved.google_client_id and resolved.google_client_secret):
+            raise IntegrationUnavailableError("Google Meet is not configured (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)")
+        from app.modules.integrations.infrastructure.google.calendar import GoogleMeetCalendar
+
+        return GoogleMeetCalendar(
+            client_id=resolved.google_client_id,
+            client_secret=resolved.google_client_secret,
+            redirect_uri=google_redirect_uri(resolved),
+            workspace_domain=resolved.google_workspace_domain,
+            timeout=resolved.google_timeout_seconds,
+        )
+    raise IntegrationUnavailableError(f"unknown MEETING_PROVIDER {name!r}")
+
+
+def google_redirect_uri(settings: Settings) -> str:
+    """Must be listed under "Authorized redirect URIs" of the Google OAuth client."""
+    return f"{settings.api_public_base_url.rstrip('/')}/api/v1/integrations/google/oauth/callback"
 
 
 def get_whatsapp_sender(settings: Settings | None = None) -> WhatsAppSender | None:

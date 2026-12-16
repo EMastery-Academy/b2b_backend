@@ -2,15 +2,22 @@
 
 Each test drives a lead or deal like the sales rep would and checks *which* matrix rows ran
 and *when*, against the timings in ``domain/automation_matrix.py``.
+
+Every scenario runs twice: on the fixed sequences (customers who started before the editable
+journeys) and on the built-in graphs of ``domain/journey_flows.py``. Same assertions, so releasing the
+visual builder changes nothing a customer sees. ``_fixed_key`` translates a graph step to the key the
+fixed path uses.
 """
 
 import asyncio
+import contextlib
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from temporalio import activity
 from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -23,11 +30,13 @@ from app.modules.sales.domain.automation_matrix import (
     Tag,
     sequence_ref,
 )
+from app.modules.sales.domain.journey_flows import default_graph, journey_workflow_id
 from app.modules.sales.domain.no_answer import NoAnswerRules
 from app.modules.sales.domain.policies import BusinessCalendar
 from app.modules.sales.domain.whatsapp_catalog import CATALOG
 from app.modules.messaging.infrastructure.b2b_emails import MESSAGES
 from app.modules.sales.workflows.deal_workflow import DealJourneyWorkflow
+from app.modules.sales.workflows.journey_flow_workflow import JourneyFlowWorkflow
 from app.modules.sales.workflows.lead_workflow import LeadJourneyWorkflow
 from app.modules.sales.workflows.nurture_workflow import NurtureWorkflow, nurture_workflow_id
 from app.modules.sales.workflows.sequence_workflow import HesitantSequenceWorkflow, sequence_workflow_id
@@ -35,6 +44,49 @@ from app.modules.sales.workflows.sequence_workflow import HesitantSequenceWorkfl
 pytestmark = pytest.mark.anyio
 TOL = timedelta(minutes=1)
 LADDER = NoAnswerRules(statuses=("UC_NOANS1", "UC_NOANS2", "UC_NOANS3"), nurture_status="UC_NURTURE")
+
+
+FLOWS = False
+
+
+@pytest.fixture(autouse=True, params=["fixed", "graphs"])
+def mode(request):
+    """Run the scenario on the fixed sequences, then on the built-in graphs."""
+    global FLOWS
+    FLOWS = request.param == "graphs"
+    yield request.param
+    FLOWS = False
+
+
+RUNGS = {"no_answer_2": "UC_NOANS2", "no_answer_3": "UC_NOANS3", "nurture": "UC_NURTURE"}
+_KEYS = {"r01-email-tag": "r01:tag", "r01-email": "welcome_email", "r02-whatsapp": "welcome_whatsapp",
+         "nurture-note": "nurture:comment", "nurture-start": "nurture:start", "n1": "r13:nurture_1",
+         "n2": "r13:nurture_2", "n3": "r13:nurture_3", "journey:registered": "seq:nobooking"}
+
+
+def _fixed_key(cmd: dict) -> str:
+    """The step key the fixed path uses for what this graph step does."""
+    key, wid, params = cmd["step_key"], cmd["workflow_id"], cmd.get("params") or {}
+    if key.startswith("journey:noshow"):
+        return key.replace("journey:", "seq:")
+    if key.startswith("enter:") and key.endswith(":journey"):
+        return key.removesuffix("journey") + "seq"
+    if wid.startswith("crm-journey-meeting"):
+        m = params.get("meeting_at")
+        return {"r03-email-tag": "r03:tag", "r03-email": f"meeting_confirmed:{m}", "note": f"meeting_comment:{m}",
+                "r04-moved": f"meeting_confirmed_wa:{m}", "r04-whatsapp": f"meeting_confirmed_wa:{m}"}.get(
+                    key, f"{key.replace('-', ':')}:{m}")
+    if wid.startswith("crm-journey-attended") and key in ("once:tag", "r08-email", "r09-whatsapp"):
+        if cmd["entity"] == "deal":
+            return f"enter:meeting_held#1:{'tag' if key == 'once:tag' else key.replace('-', ':')}"
+        return f"{key.replace('-', ':')}:{params.get('meeting_at')}"
+    if wid.startswith("crm-journey-quote") and key.startswith("r14"):
+        return "enter:proposal#1:tag" if key.endswith("tag") else "enter:proposal#1:email"
+    if wid.startswith("crm-journey-won"):
+        return "enter:won#1:tag" if key == "once:tag" else f"enter:won#1:{key}"
+    if wid.startswith("crm-journey-no_answer"):
+        return "no_answer:tag" if key == "tag" else f"no_answer:{key}"
+    return _KEYS.get(key, key.replace("-tag", ":tag"))
 
 
 class Portal:
@@ -56,6 +108,7 @@ class Portal:
         self.sequences: dict[str, object] = {}  # workflow id -> handle of a HesitantSequenceWorkflow
         self.replied = False  # the gate sees a customer reply (WhatsApp poller / replied field)
         self.unsubscribed = False
+        self.runs: dict[str, tuple[str, str | None]] = {}  # journey run -> (status, why it stopped)
         self.throttle_rows: set[str] = set()  # rows whose first gate answers "one WhatsApp a day"
         self.gates: list[tuple[str, str, str | None]] = []  # (sequence, row, stop)
         self.status_id: str | None = None  # raw CRM status (the no-answer ladder keys off it)
@@ -86,7 +139,31 @@ class Portal:
 
     def activities(self) -> list:
         portal = self
-        config = {"matrix_only": True, "time_scale": portal.scale, "meeting_minutes": 30}
+        config = {"matrix_only": True, "time_scale": portal.scale, "meeting_minutes": 30, "journey_flows": FLOWS}
+
+        async def start_journey(cmd: dict, params: dict) -> str:
+            """activities._start_journey with the built-in graphs."""
+            if params.get("replaces"):
+                with contextlib.suppress(RPCError):  # already finished
+                    await portal.client.get_workflow_handle(params["replaces"]).signal("cancel")
+            deal = cmd["entity"] == "deal"
+            spec = {"journey": params["journey"], "version": 0, "graph": default_graph(params["journey"]),
+                    "lead_id": cmd.get("lead_id") or "lead-1", "bitrix_lead_id": None if deal else cmd["bitrix_id"],
+                    "deal_id": cmd["bitrix_id"] if deal else None, "entity": cmd["entity"],
+                    "anchor": params.get("anchor") or datetime.now(UTC).isoformat(), "time_scale": portal.scale,
+                    "meeting_minutes": 30, **{k: v for k, v in params.items() if k != "anchor"}}
+            if "anchor" not in params:
+                spec["anchor"] = activity.info().current_attempt_scheduled_time.isoformat()
+            wid = journey_workflow_id(spec["journey"], lead_id=spec["lead_id"], deal_id=spec["deal_id"], ref=spec.get("ref"))
+            try:
+                handle = await portal.client.start_workflow(JourneyFlowWorkflow.run, spec, id=wid, task_queue=portal.queue)
+            except WorkflowAlreadyStartedError:
+                return wid
+            if spec["journey"] == "nurture":
+                portal.nurture = handle
+            else:
+                portal.sequences[wid] = handle
+            return wid
 
         @activity.defn(name="crm_load_lead")
         async def crm_load_lead(lead_id: str) -> dict:
@@ -128,7 +205,12 @@ class Portal:
             portal.done.add(marker)
             params = cmd.get("params") or {}
             when = activity.info().current_attempt_scheduled_time
-            portal.steps.append((cmd["step_key"], cmd["action"], params, when))
+            key = cmd["step_key"]
+            if FLOWS:
+                key = _fixed_key(cmd)
+                if cmd["action"] == "move_lead_status":
+                    params = {**params, "to": RUNGS[params["rung"]]}
+            portal.steps.append((key, cmd["action"], params, when))
             result = {"status": "succeeded", "ref": "ref"}
             if cmd["action"] == "tag":
                 if params["tag"] in portal.tags:
@@ -141,6 +223,8 @@ class Portal:
                 else:
                     portal.status_id = params["to"]
                     portal.lead_stage = "nurture" if params["to"] == LADDER.nurture_status else "no_answer"
+                    if FLOWS:
+                        await portal.wake()  # as activities._move_lead_status does
             if cmd["action"] == "start_sequence":
                 deal = cmd["entity"] == "deal"
                 spec = {
@@ -158,7 +242,11 @@ class Portal:
                     portal.sequences[wid] = await portal.client.start_workflow(
                         HesitantSequenceWorkflow.run, spec, id=wid, task_queue=portal.queue
                     )
-            hook = portal.on_step.get(cmd["step_key"])
+            if cmd["action"] == "start_journey":
+                if params["journey"] == "nurture":
+                    portal.nurture_args.append((cmd.get("lead_id"), params["first_delay_seconds"]))
+                result["ref"] = await start_journey(cmd, params)
+            hook = portal.on_step.get(key)
             if hook:
                 outcome = hook(portal)
                 if asyncio.iscoroutine(outcome):
@@ -169,6 +257,9 @@ class Portal:
         async def crm_start_nurture(lead_id: str, bitrix_lead_id: int, time_scale: float,
                                     first_delay_seconds: float = 0.0) -> str:
             portal.nurture_args.append((lead_id, first_delay_seconds))
+            if FLOWS:
+                return await start_journey({"entity": "lead", "bitrix_id": bitrix_lead_id, "lead_id": lead_id},
+                                           {"journey": "nurture", "first_delay_seconds": first_delay_seconds})
             try:
                 portal.nurture = await portal.client.start_workflow(
                     NurtureWorkflow.run, args=[lead_id, bitrix_lead_id, time_scale, first_delay_seconds],
@@ -177,6 +268,23 @@ class Portal:
             except WorkflowAlreadyStartedError:
                 pass
             return nurture_workflow_id(lead_id)
+
+        @activity.defn(name="crm_journey_gate")
+        async def crm_journey_gate(cmd: dict) -> dict:
+            if cmd["journey"] == "meeting":
+                return {} if portal.meeting_at == cmd["meeting_at"] else {"stop": "meeting_changed"}
+            if not cmd["followup"]:
+                return {"stop": "missed"} if portal.missed else {}
+            if cmd["journey"] == "no_answer" and (portal.status_id != cmd["status"] or portal.replied):
+                return {"stop": "status_changed"}
+            now = activity.info().current_attempt_scheduled_time
+            if cmd["journey"] == "nurture" and portal.meeting_at and datetime.fromisoformat(portal.meeting_at) > now:
+                return {"stop": "meeting_booked"}
+            return await crm_sequence_gate(cmd)
+
+        @activity.defn(name="crm_journey_run")
+        async def crm_journey_run(cmd: dict) -> None:
+            portal.runs[cmd["workflow_id"]] = (cmd["status"], cmd.get("detail"))
 
         @activity.defn(name="crm_sequence_gate")
         async def crm_sequence_gate(cmd: dict) -> dict:
@@ -209,7 +317,7 @@ class Portal:
             return {}
 
         return [crm_load_lead, crm_sync_lead, crm_lead_converted, crm_finish_execution, crm_mark_execution,
-                crm_sync_deal, crm_step, crm_start_nurture, crm_sequence_gate]
+                crm_sync_deal, crm_step, crm_start_nurture, crm_sequence_gate, crm_journey_gate, crm_journey_run]
 
 
 async def _run(portal: Portal, workflow_cls, args: list, drive=None):
@@ -219,7 +327,8 @@ async def _run(portal: Portal, workflow_cls, args: list, drive=None):
         async with Worker(
             env.client,
             task_queue=queue,
-            workflows=[LeadJourneyWorkflow, DealJourneyWorkflow, NurtureWorkflow, HesitantSequenceWorkflow],
+            workflows=[LeadJourneyWorkflow, DealJourneyWorkflow, NurtureWorkflow, HesitantSequenceWorkflow,
+                       JourneyFlowWorkflow],
             activities=portal.activities(),
         ):
             portal.main_id = f"crm-{uuid.uuid4()}"
@@ -447,7 +556,7 @@ async def test_rebooking_during_no_show_cancels_the_rest_and_confirms_the_new_me
     portal = Portal()
     portal.on_step["first_contact_task"] = lambda p: p.book(meeting)
     portal.on_step[f"attendance_check:{m}"] = _missed
-    portal.on_step[f"r07:whatsapp:{n}"] = lambda p: setattr(p, "lead_stage", "junk")
+    portal.on_step[f"r07:whatsapp:{n}"] = portal.then_wake(lead_stage="junk")
     # The rep sets a new date; the status still says "Meeting Missed".
     portal.on_step["ns2"] = portal.then_wake(meeting_at=n)
 
@@ -522,7 +631,8 @@ async def test_quote_sequence_on_calendar_days_then_won() -> None:
 
     assert await _run(portal, DealJourneyWorkflow, [9000002, None]) == "won"
     entered = portal.at("enter:proposal#1:email")
-    assert portal.keys()[:3] == ["enter:proposal#1:tag", "enter:proposal#1:email", "enter:proposal#1:seq"]
+    first = ["enter:proposal#1:tag", "enter:proposal#1:email"]
+    assert [k for k in portal.keys() if k != "enter:proposal#1:seq"][:2] == first
     assert abs(portal.at("qq0") - _due(entered, timedelta(hours=1))) < TOL
     assert abs(portal.at("qq1") - _due(entered, timedelta(days=2))) < TOL
     assert abs(portal.at("qq2") - _due(entered, timedelta(days=5))) < TOL
@@ -568,7 +678,10 @@ async def test_deal_meeting_held_thanks_only_when_the_lead_journey_did_not() -> 
 
     await _run(portal, DealJourneyWorkflow, [9000005, None])
     assert "attended_thanks" not in portal.sent("email")
-    assert "enter:meeting_held#1:seq" not in portal.keys()  # the lead journey owns sequence C then
+    if FLOWS:  # the run stops at the once-per-customer tag
+        assert [detail for _, detail in portal.runs.values()] == ["already_sent"]
+    else:
+        assert "enter:meeting_held#1:seq" not in portal.keys()  # the lead journey owns sequence C then
 
 
 # ------------------------------------------------------------------ pre-existing deals (reconciler pick-up)

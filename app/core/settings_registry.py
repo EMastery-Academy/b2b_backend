@@ -129,8 +129,7 @@ _PLAIN: dict[str, tuple[str, ...]] = {
         "CRM_EMAIL_FROM_NAME",
         "CRM_EMAIL_REPLY_TO",
         "CRM_TEST_RECIPIENTS",
-        "CRM_BOOKING_LINK_FIELD",
-        "CRM_BOOKING_URL",
+        "CRM_LANDING_FORM_URL",
         "CRM_CONTENT_LINKS",
         "CRM_MEETING_FIELD",
         "CRM_LEAD_MEETING_FIELD",
@@ -144,7 +143,6 @@ _PLAIN: dict[str, tuple[str, ...]] = {
         "CRM_WHATSAPP_ENABLED",
         "CRM_WHATSAPP_TEMPLATES",
         "CRM_WHATSAPP_CUSTOM_TEMPLATES",
-        "CRM_WHATSAPP_BOOKING_PATH",
         "CRM_WHATSAPP_POLL_SECONDS",
         "CRM_WHATSAPP_WATCH_DAYS",
         "CRM_SENDPULSE_NURTURE_BOOK_ID",
@@ -152,6 +150,11 @@ _PLAIN: dict[str, tuple[str, ...]] = {
         "CRM_MEETING_LINK_FIELD",
         "CRM_REP_MEETING_LINKS",
         "CRM_DEFAULT_MEETING_LINK",
+        "GOOGLE_MEET_ENABLED",
+        "GOOGLE_WORKSPACE_DOMAIN",
+        "CRM_MEETING_FALLBACK_HOST_ID",
+        "CRM_MEETING_DURATION_MINUTES",
+        "CRM_JOURNEY_FLOWS_ENABLED",
     ),
     "crm.activecampaign": (
         "ACTIVECAMPAIGN_B2B_ENABLED",
@@ -184,7 +187,8 @@ _PLAIN: dict[str, tuple[str, ...]] = {
 
 # Secret keys, by group: listed read-only (is_set + source), never stored or returned.
 _SECRET: dict[str, tuple[str, ...]] = {
-    "crm.bitrix": ("BITRIX24_WEBHOOK_URL", "BITRIX24_OUTBOUND_TOKEN", "CRM_INTAKE_KEY"),
+    "crm.bitrix": ("BITRIX24_WEBHOOK_URL", "BITRIX24_OUTBOUND_TOKEN", "CRM_INTAKE_KEY",
+                   "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_TOKEN_KEY"),
     "crm.sendpulse": ("SEND_PULSE_API_KEY",),
     "crm.activecampaign": ("ACTIVECAMPAIGN_B2B_KEY", "ACTIVECAMPAIGN_B2B_EVENT_KEY", "ACTIVECAMPAIGN_B2B_WEBHOOK_TOKEN"),
 }

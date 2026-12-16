@@ -83,7 +83,7 @@ automations (welcome, nurture, onboarding sequences) can start from AC. Our `crm
 ## 0e. ActiveCampaign marketing automations (2026-12-06)
 
 Who sends what (decided 2026-12-06): the journeys keep every **sales** message tied to a meeting
-or a deal (welcome + booking link, confirmations, reminders, proposal chasers, won welcome,
+or a deal (welcome, confirmations, reminders, proposal chasers, won welcome,
 WhatsApp, rep tasks). ActiveCampaign owns **marketing** (solution overview, case studies, long
 nurture, lost-deal reactivation, engagement, win-back). Build guide for the AC side:
 `b2b_sales_academy/activecampaign-automations.md`. Code: `domain/events.py`.

@@ -111,7 +111,6 @@ FIELD_SETTINGS = {
     CustomField.MEETING_AT: "crm_lead_meeting_field",
     CustomField.DEAL_MEETING_AT: "crm_meeting_field",
     CustomField.MEETING_LINK: "crm_meeting_link_field",
-    CustomField.BOOKING_LINK: "crm_booking_link_field",
     CustomField.TAGS: "crm_tags_field",
     CustomField.REPLIED: "crm_replied_field",
     CustomField.PROPOSAL_URL: "crm_proposal_url_field",

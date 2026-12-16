@@ -17,7 +17,7 @@ automation runs once per contact, like AC's "run once" setting.
     A08 onboarding  deal won            hand-over task + emails d2, d7, d21
     A09 expansion   deal won            d60: referral (plan:lead) or upgrade offer
     A11 hygiene     not a workflow: flag:duplicate / unsubscribe stop every automation at its gate
-    known_visitor   evt:visitor_known   2 short emails with the booking link
+    known_visitor   evt:visitor_known   2 short emails with our request form
 
 Messages are template keys (``mkt_*``) whose copy the marketing team writes in
 ``crm.marketing_templates``; a row whose template is not ready is skipped, never sent half-written.

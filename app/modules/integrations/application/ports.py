@@ -11,6 +11,9 @@ from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 from app.modules.integrations.domain.models import (
+    BusyTime,
+    CalendarAccount,
+    CalendarEvent,
     CrmCapabilities,
     CrmEvent,
     CrmRecord,
@@ -24,6 +27,7 @@ from app.modules.integrations.domain.models import (
     LeadDraft,
     MarketingContact,
     MarketingSyncResult,
+    MeetingDraft,
     Pipeline,
     RecordChange,
     RecordChanges,
@@ -133,6 +137,25 @@ class MarketingPlatform(Protocol):
     async def add_tags(self, email: str, tags: Sequence[str]) -> int: ...
     async def track_event(self, email: str, event: str, data: str = "") -> bool: ...
     def verify_webhook(self, token: str | None) -> bool: ...
+
+
+@runtime_checkable
+class MeetingCalendar(Protocol):
+    """Calendar + video-call provider for staff-scheduled meetings (Google Calendar / Meet today).
+
+    Hosts connect their own account once (OAuth); every call acts as that host. Raises
+    ``CalendarAccessRevoked`` when the host must connect again and ``CalendarError`` otherwise."""
+
+    name: str
+
+    def authorize_url(self, *, state: str, code_challenge: str, login_hint: str | None = None) -> str: ...
+    async def exchange_code(self, code: str, *, code_verifier: str) -> CalendarAccount: ...
+    async def revoke(self, account: CalendarAccount) -> None: ...
+    async def busy(self, account: CalendarAccount, start: datetime, end: datetime) -> list[BusyTime]: ...
+    async def create(self, account: CalendarAccount, draft: MeetingDraft) -> CalendarEvent: ...
+    async def update(self, account: CalendarAccount, draft: MeetingDraft) -> CalendarEvent: ...
+    async def cancel(self, account: CalendarAccount, event_id: str) -> None: ...
+    async def get(self, account: CalendarAccount, event_id: str) -> CalendarEvent | None: ...
 
 
 class EmailSender(Protocol):

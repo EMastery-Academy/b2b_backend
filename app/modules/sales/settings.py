@@ -51,9 +51,6 @@ class SalesSettings(BaseSettings):
     crm_rep_meeting_links: str = ""
     crm_default_meeting_link: str | None = None
     # Deal custom fields (UF_CRM_*): meeting date-time, proposal link, loss reason.
-    # Booking link in messages: the lead's own link field when filled, else CRM_BOOKING_URL.
-    crm_booking_link_field: str | None = "UF_CRM_1775660373352"  # lead "Personalized_link"
-    crm_booking_url: str | None = None
     crm_meeting_field: str | None = None
     # Lead custom field holding the booked discovery meeting (UF_CRM_*, datetime).
     crm_lead_meeting_field: str | None = None
@@ -74,7 +71,12 @@ class SalesSettings(BaseSettings):
     # Customer messages exactly per the Sales Academy automation matrix (automations.txt);
     # false = also the older extras (follow-ups, warm-up, hesitant funnel, review request…).
     crm_matrix_only: bool = True
+    # The journeys staff edit in the visual builder (domain/journey_flows.py). Kill switch: false = the
+    # fixed sequences, for customers who start after the change.
+    crm_journey_flows_enabled: bool = True
     crm_meeting_duration_minutes: int = Field(default=30, ge=5)
+    # CRM user who hosts a meeting when the lead's rep has no connected Google account (14 = Ebrahim).
+    crm_meeting_fallback_host_id: int | None = 14
     # Non-production only: divide every journey delay by this (60 => 1 hour becomes 1 minute).
     crm_time_scale: float = Field(default=1.0, ge=1.0)
     # Bitrix field (lead and deal, string/multiple) that receives the SA-* tags; empty = skip.

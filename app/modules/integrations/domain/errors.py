@@ -27,3 +27,15 @@ class CrmCapabilityUnavailable(CrmError):
     def __init__(self, message: str, *, code: str = "CAPABILITY_UNAVAILABLE") -> None:
         super().__init__(message)
         self.code = code
+
+
+class CalendarError(Exception):
+    """The calendar provider refused or could not be reached. ``str`` is safe to show and log."""
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class CalendarAccessRevoked(CalendarError):
+    """The host removed our access (or the token expired): they must connect again."""

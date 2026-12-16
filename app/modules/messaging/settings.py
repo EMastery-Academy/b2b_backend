@@ -16,9 +16,6 @@ class MessagingSettings(BaseSettings):
     # {"category": "MARKETING", "body": "هلا {{1}} …", "params": ["first_name"]}. Submitted to Meta
     # like the catalog drafts; usable in flows once approved (domain/whatsapp_catalog.py).
     crm_whatsapp_custom_templates: str = "{}"
-    # Path after the booking site for template URL buttons (https://emastryacademy.bitrix24.site/{{1}})
-    # when the lead has no personal booking link on that site.
-    crm_whatsapp_booking_path: str | None = None
     # Reply polling: contacts we messaged are watched this long; checked every N seconds.
     crm_whatsapp_poll_seconds: int = Field(default=300, ge=60)
     crm_whatsapp_watch_days: int = Field(default=14, ge=1)

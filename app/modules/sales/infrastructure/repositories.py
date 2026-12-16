@@ -466,6 +466,36 @@ class CrmRepository:
         )
         return [dict(row) for row in result.mappings().all()]
 
+    async def journey_steps(self, lead_id: str, bitrix_deal_id: int | None) -> list[dict[str, Any]]:
+        """Messages sent by the customer's editable journeys (``crm.journey_runs``)."""
+        result = await self._execute(
+            """
+            SELECT s.workflow_id, s.step_key, s.action, s.status, s.attempts, s.provider_reference, s.detail, s.error,
+                   s.created_at, s.executed_at
+            FROM crm.journey_runs r JOIN crm.workflow_steps s ON s.workflow_id = r.workflow_id
+            WHERE r.lead_id = :lead_id OR (r.lead_id IS NULL AND r.bitrix_deal_id = :deal_id)
+            ORDER BY s.created_at
+            """,
+            {"lead_id": lead_id, "deal_id": bitrix_deal_id},
+        )
+        return [dict(row) for row in result.mappings().all()]
+
+    async def meeting_notice_steps(self, lead_id: str) -> list[dict[str, Any]]:
+        """Messages about a cancelled or re-linked meeting: they run outside the journey
+        (workflows/meeting_notice_workflow.py) and would be missing from the lead's history."""
+        result = await self._execute(
+            """
+            SELECT s.workflow_id, s.step_key, s.action, s.status, s.attempts, s.provider_reference, s.detail, s.error,
+                   s.created_at, s.executed_at
+            FROM crm.meetings m
+            JOIN crm.workflow_steps s ON s.workflow_id LIKE N'crm-meeting-' + m.meeting_id + N'-%'
+            WHERE m.lead_id = :lead_id
+            ORDER BY s.created_at
+            """,
+            {"lead_id": lead_id},
+        )
+        return [dict(row) for row in result.mappings().all()]
+
     # ------------------------------------------------------------------ stage map + cursor
 
     async def stage_map(self, entity_type: str) -> dict[str, str]:
@@ -696,6 +726,11 @@ class CrmRepository:
         )
         await self._session.commit()
         return bool(result.rowcount)
+
+    async def subject_has_tag(self, subject_key: str, tag: str) -> bool:
+        result = await self._execute(
+            "SELECT TOP (1) 1 FROM crm.lead_tags WHERE subject_key = :s AND tag = :t", {"s": subject_key, "t": tag})
+        return result.first() is not None
 
     async def email_has_tag(self, email: str, tag: str) -> bool:
         """Any customer record with this email carries ``tag`` (e.g. SA-Unsubscribed)."""

@@ -252,6 +252,10 @@ class SalesAcademyCrm:
 
     # ------------------------------------------------------------------ reads
 
+    async def record(self, entity: str, entity_id: str | int) -> CrmRecord:
+        """The Sales Academy record itself, for the other use cases of this module."""
+        return await self._scoped(entity, entity_id)
+
     async def get(self, entity: str, entity_id: str | int) -> dict[str, Any]:
         record = await self._scoped(entity, entity_id)
         return record_view(record, self._crm.record_url(record.ref))

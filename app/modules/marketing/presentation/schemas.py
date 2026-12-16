@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.booking_links import BLOCKED_MESSAGE, contains_booking_link
 from app.core.email_address import clean_email
 
 
@@ -77,6 +78,12 @@ class MarketingTemplateIn(BaseModel):
     button_label: str | None = Field(default=None, max_length=80)
     button_url: str | None = Field(default=None, max_length=500, pattern=r"^https://")
     ready: bool = False
+
+    @model_validator(mode="after")
+    def _no_booking_page(self) -> "MarketingTemplateIn":
+        if contains_booking_link([self.subject, self.heading, self.lines, self.button_label, self.button_url]):
+            raise ValueError(BLOCKED_MESSAGE)
+        return self
 
     @field_validator("lines")
     @classmethod

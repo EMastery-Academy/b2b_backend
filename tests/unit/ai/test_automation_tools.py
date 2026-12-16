@@ -33,7 +33,7 @@ from app.modules.marketing.domain import flows
 
 pytestmark = pytest.mark.anyio
 
-GROUPS = ("automations.", "flows.", "whatsapp.", "forms.", "pages.", "site.", "settings.", "catalog.", "team.")
+GROUPS = ("automations.", "flows.", "whatsapp.", "forms.", "pages.", "site.", "settings.", "catalog.", "team.", "journeys.")
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def _ctx(scopes=frozenset({"*"}), capabilities=frozenset({"publish", "destructiv
 
 def test_tools_registered_with_scopes_and_risks() -> None:
     ours = {name: item for name, item in TOOLKIT.items() if name.startswith(GROUPS)}
-    assert len(ours) == 67  # 56 + 11 needs-analysis page tools (app/ai/toolkit/needs.py)
+    assert len(ours) == 74  # incl. 11 needs-analysis page tools, 3 WhatsApp text tools and 4 journey tools
     for name, item in ours.items():
         assert item.scopes, name
         assert item.description, name

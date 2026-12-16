@@ -152,17 +152,17 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
     fields = contact.get("fields") or {}
     name = contact.get("full_name") or ""
     secret = settings.crm_unsubscribe_secret
-    booking = with_utm(settings.crm_booking_url, source="crm_automation", medium="email", campaign=key)
-    button = template.get("button_url") or booking
+    landing = with_utm(settings.crm_landing_form_url, source="crm_automation", medium="email", campaign=key)
+    button = template.get("button_url") or landing
     # The contact's own company page (sales.company_page_linked), for {offer_url} / {onboarding_url}.
     page_links = {k: str(fields[k]) for k in ("offer_url", "onboarding_url") if fields.get(k)}
     if button and "{" in str(button):
         filled = _fill_link(str(button), page_links)
-        button = filled if filled.startswith("https://") else booking
+        button = filled if filled.startswith("https://") else landing
     ctx = SalesEmailContext(
         recipient_name=str(name).split()[0] if str(name).split() else "عميلنا العزيز",
         company=contact.get("company"),
-        booking_url=click_url(settings.api_public_base_url, secret, params["email_key"], booking, key),
+        reply_url=click_url(settings.api_public_base_url, secret, params["email_key"], landing, key),
         extra={
             "content": {
                 "subject": template["subject"],

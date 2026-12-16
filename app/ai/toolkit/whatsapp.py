@@ -27,6 +27,12 @@ def _r():  # type: ignore[no-untyped-def]
     return admin_router
 
 
+def _session():  # type: ignore[no-untyped-def]
+    from app.modules.sales.infrastructure.database import crm_session
+
+    return crm_session()
+
+
 class NoInput(Input):
     pass
 
@@ -81,10 +87,73 @@ async def test(ctx: ToolContext, data: TestIn) -> dict[str, Any]:
     environment)."""
     from app.modules.sales.presentation.schemas import WhatsAppTestIn
 
-    out = await call(_r().send_whatsapp_test(body=WhatsAppTestIn(**data.model_dump()), admin=ctx.user,
-                                             settings=get_settings()))
+    async with _session() as session:
+        out = await call(_r().send_whatsapp_test(body=WhatsAppTestIn(**data.model_dump()), admin=ctx.user,
+                                                 session=session, settings=get_settings()))
     ctx.record("whatsapp.test_sent", "whatsapp_template", data.message, None, {"template": out.get("template")})
     return {key: out.get(key) for key in ("sent", "template", "message_id")}
+
+
+class MessagesIn(Input):
+    key: str | None = Field(default=None, max_length=60, description="Only this message")
+    refresh: bool = False
+
+
+@tool("whatsapp.messages", title="WhatsApp message texts", scopes=READ)
+async def messages(ctx: ToolContext, data: MessagesIn) -> dict[str, Any]:
+    """The text of every WhatsApp message with its saved versions, Meta's status of each, the variables it
+    may use, and `sending_version`: the text customers get now (0 = built in, null = skipped)."""
+    from app.modules.sales.presentation import whatsapp_router as routes
+
+    async with _session() as session:
+        out = await call(routes.list_messages(refresh=data.refresh, _=ctx.user, session=session, settings=get_settings()))
+    if data.key:
+        out["messages"] = [item for item in out["messages"] if item["key"] == data.key]
+    return out
+
+
+class MessageEditIn(Input):
+    key: str = Field(max_length=60, description="Message key from whatsapp_messages")
+    text: str = Field(min_length=1, max_length=1100,
+                      description="Full new text; variables by name, e.g. {first_name}. No variable first or last.")
+    dry_run: bool = Field(default=True, description="true only checks the text")
+
+
+@tool("whatsapp.message_edit", title="Edit a WhatsApp message", scopes=WRITE, risk=Risk.WRITE)
+async def message_edit(ctx: ToolContext, data: MessageEditIn) -> dict[str, Any]:
+    """Change the text of any WhatsApp message. It is submitted to Meta as a new template; customers keep
+    getting the current text until the new one is approved, then it switches by itself."""
+    from app.modules.sales.presentation import whatsapp_router as routes
+
+    async with _session() as session:
+        if data.dry_run:
+            editor = routes.editor(session, get_settings(), client=None)
+
+            async def check() -> dict[str, Any]:
+                return {"dry_run": True, "problems": editor.check(data.key, data.text)[2]}
+
+            return await call(routes.run(check))
+        out = await call(routes.save_message(body=routes.TextIn(text=data.text), key=data.key, admin=ctx.user,
+                                             session=session, settings=get_settings()))
+    ctx.record("whatsapp.message_edited", "whatsapp_message", data.key, None, {"text": data.text})
+    return out
+
+
+class MessageRestoreIn(Input):
+    key: str = Field(max_length=60)
+    version: int = Field(ge=0, description="0 = the built-in text")
+
+
+@tool("whatsapp.message_restore", title="Restore a WhatsApp text", scopes=WRITE, risk=Risk.WRITE)
+async def message_restore(ctx: ToolContext, data: MessageRestoreIn) -> dict[str, Any]:
+    """Use an older text of a WhatsApp message again. It needs no new approval."""
+    from app.modules.sales.presentation import whatsapp_router as routes
+
+    async with _session() as session:
+        out = await call(routes.restore_message(key=data.key, version=data.version, admin=ctx.user, session=session,
+                                                settings=get_settings()))
+    ctx.record("whatsapp.message_restored", "whatsapp_message", data.key, None, {"version": data.version})
+    return out
 
 
 class TemplateSaveIn(Input):
@@ -95,7 +164,7 @@ class TemplateSaveIn(Input):
     body: str = Field(default="", max_length=1024,
                       description="Arabic text with {{1}}, {{2}} … in order; must not start or end with a variable")
     params: list[str] = Field(default_factory=list, max_length=10,
-                              description="What fills each {{n}}: first_name, rep_name, company, booking_url, "
+                              description="What fills each {{n}}: first_name, rep_name, company, meeting_date, "
                                           "meeting_at, meeting_when, meeting_link, meeting_time, link:<content key>")
     delete: bool = Field(default=False, description="Remove this custom template (built-ins cannot be removed)")
 

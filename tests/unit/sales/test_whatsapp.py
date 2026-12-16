@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from app.core.booking_links import contains_booking_link
 from tests.unit.sales.crm_fakes import bitrix, crm_record
 from app.modules.sales.application.services import ensure_deal_stages
 from app.modules.sales.application.whatsapp import (
@@ -24,7 +25,6 @@ from app.modules.sales.domain.whatsapp_catalog import (
     parse_overrides,
     placeholder_count,
     resolve,
-    url_suffix,
 )
 from app.modules.integrations.infrastructure.sendpulse.client import (
     SendPulseClient,
@@ -128,38 +128,54 @@ def test_phone_normalization(raw: str, expected: str | None) -> None:
 # ------------------------------------------------------------------ catalog
 
 
-def test_components_fill_body_and_dynamic_button_from_the_booking_link() -> None:
-    entry = CATALOG["lead_welcome"]
-    values = {"first_name": "أحمد", "rep_name": "سارة\nالعلي", "booking_url": "https://emastryacademy.bitrix24.site/acme-xyz"}
-    components = build_components(entry, WELCOMEE, values)
-    assert components[0] == {
+FOLLOWUP = {"name": "followup", "language": "ar", "status": "APPROVED",
+            "components": [{"type": "BODY", "text": "مرحبًا {{1}}\nأنا {{2}} من أكاديمية ماستري"}]}
+
+
+def test_components_fill_the_body() -> None:
+    values = {"first_name": "أحمد", "rep_name": "سارة\nالعلي"}
+    assert build_components(CATALOG["proposal_followup"], FOLLOWUP, values) == [{
         "type": "body",
         "parameters": [{"type": "text", "text": "أحمد"}, {"type": "text", "text": "سارة العلي"}],
-    }
-    assert components[1] == {
-        "type": "button",
-        "sub_type": "url",
-        "index": 0,
-        "parameters": [{"type": "text", "text": "acme-xyz"}],
-    }
-    # No personal link on that site: the configured path is used; neither: not sendable.
-    other = build_components(entry, WELCOMEE, {**values, "booking_url": "https://elsewhere.com/x", "booking_path": "book"})
-    assert other[1]["parameters"][0]["text"] == "book"
-    with pytest.raises(TemplateNotUsable, match="button_url"):
-        build_components(entry, WELCOMEE, {**values, "booking_url": None})
+    }]
 
 
 def test_unusable_templates_are_skipped_with_a_reason() -> None:
-    entry = CATALOG["lead_welcome"]
-    values = {"first_name": "a", "rep_name": "b", "booking_path": "x"}
+    entry = CATALOG["proposal_followup"]
+    values = {"first_name": "a", "rep_name": "b"}
     with pytest.raises(TemplateNotUsable, match="template_missing"):
         build_components(entry, None, values)
     with pytest.raises(TemplateNotUsable, match="template_pending"):
-        build_components(entry, {**WELCOMEE, "status": "PENDING"}, values)
+        build_components(entry, {**FOLLOWUP, "status": "PENDING"}, values)
     with pytest.raises(TemplateNotUsable, match="params_mismatch"):
-        build_components(CATALOG["meeting_missed"], WELCOMEE, values)
+        build_components(CATALOG["sa_welcome"], FOLLOWUP, values)
     with pytest.raises(TemplateNotUsable, match="missing_value:rep_name"):
-        build_components(entry, WELCOMEE, {"first_name": "a", "booking_path": "x"})
+        build_components(entry, FOLLOWUP, {"first_name": "a"})
+
+
+def test_no_message_can_link_the_retired_booking_page() -> None:
+    values = {"first_name": "a", "rep_name": "b"}
+    entry = CATALOG["proposal_followup"]
+    with pytest.raises(TemplateNotUsable, match="booking_link_blocked"):
+        build_components(entry, WELCOMEE, values)  # the button of an approved template
+    with pytest.raises(TemplateNotUsable, match="booking_link_blocked"):
+        build_components(entry, FOLLOWUP, {**values, "rep_name": "https://emastryacademy.bitrix24.site/a/?b24form_user=1"})
+    other = {**FOLLOWUP, "components": [*FOLLOWUP["components"], {"type": "BUTTONS", "buttons": [
+        {"type": "URL", "url": "https://example.com/{{1}}"}]}]}
+    with pytest.raises(TemplateNotUsable, match="dynamic_button"):
+        build_components(entry, other, values)
+    for entry in CATALOG.values():
+        assert not contains_booking_link(entry.draft), entry.key
+        assert not {p for p in entry.body_params if p.startswith("booking")}, entry.key
+        assert entry.name not in {"welcomee", "appointmentmissed"}
+
+
+def test_the_booked_card_carries_every_meeting_detail_and_the_old_keys_have_a_safe_template() -> None:
+    card = CATALOG["sa_booked_card"]
+    assert card.body_params == ("first_name", "rep_name", "meeting_date", "meeting_time", "meeting_link")
+    assert draft_payload(card)["name"] == "sa_booked_card_v2" and card.fallback == "meeting_confirmed"
+    assert CATALOG["meeting_moved"].fallback == "meeting_moved_basic"
+    assert resolve("lead_welcome").name == "sa_welcome_v2" and resolve("meeting_missed").name == "sa_noshow_30m_v2"
 
 
 def test_every_draft_is_a_valid_meta_template() -> None:
@@ -187,13 +203,12 @@ def test_every_draft_is_a_valid_meta_template() -> None:
 
 
 def test_resolve_aliases_and_overrides() -> None:
-    assert resolve("meeting_reschedule").name == "mb_meeting_postponed"
+    assert resolve("meeting_reschedule").name == "mb_meeting_postponed_v2"
     assert resolve("lead_welcome", {"lead_welcome": {"name": "welcome_v2"}}).name == "welcome_v2"
     assert resolve("unknown") is None
     assert parse_overrides('{"a": {"name": "x"}, "b": 3}') == {"a": {"name": "x"}}
     assert parse_overrides("not json") == {}
     assert parse_links('{"articles": "https://x", "bad": "ftp://y"}') == {"articles": "https://x"}
-    assert url_suffix("http://www.emastryacademy.bitrix24.site/abc", "https://emastryacademy.bitrix24.site/") == "abc"
 
 
 def test_meeting_reschedule_picks_missed_or_postponed_by_lead_status() -> None:
@@ -205,7 +220,7 @@ def test_meeting_reschedule_picks_missed_or_postponed_by_lead_status() -> None:
     assert _whatsapp_key({"template": "meeting_reschedule"}, missed, settings) == "meeting_missed"
     assert _whatsapp_key({"template": "meeting_reschedule"}, postponed, settings) == "meeting_postponed"
     assert _whatsapp_key({"template": "meeting_confirmed", "moved": True}, postponed, settings) == "meeting_moved"
-    assert _whatsapp_key({"template": "meeting_confirmed"}, postponed, settings) == "meeting_confirmed"
+    assert _whatsapp_key({"template": "meeting_confirmed"}, postponed, settings) == "sa_booked_card"
 
 
 # ------------------------------------------------------------------ reply poller

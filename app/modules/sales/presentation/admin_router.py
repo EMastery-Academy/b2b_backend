@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core.booking_links import BLOCKED_MESSAGE, contains_booking_link
 from app.core.config import Settings, get_settings
 from app.modules.identity import AdminUser, require_permissions
 from app.modules.identity.domain.scopes import SALES_READ as ADMIN_MARKETING_READ, SALES_WRITE as ADMIN_MARKETING_WRITE
@@ -164,6 +165,8 @@ async def get_lead(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
     executions = await repo.executions_for_lead(str(lead_id), row["bitrix_deal_id"])
     steps = await repo.list_steps([item["workflow_id"] for item in executions] or [lead_workflow_id(str(lead_id))])
+    steps = sorted([*steps, *await repo.meeting_notice_steps(str(lead_id)),
+                    *await repo.journey_steps(str(lead_id), row["bitrix_deal_id"])], key=lambda item: item["created_at"])
     return CrmLeadDetail(
         lead=CrmLeadOut(**row),
         executions=[CrmExecutionOut(**item) for item in executions],
@@ -320,8 +323,10 @@ def _template_row(entry: WhatsAppTemplate, live: dict | None) -> dict:
             problems.append(f"status {state}" + (f": {live.get('rejected_reason')}" if live.get("rejected_reason") else ""))
         if live_params != len(entry.body_params):
             problems.append(f"template has {live_params} variables, catalog fills {len(entry.body_params)}")
-        if dynamic_url_button(live) and not entry.button_param:
-            problems.append("template has a dynamic URL button the catalog does not fill")
+        if dynamic_url_button(live):
+            problems.append("template has a dynamic URL button, which no message fills")
+        if contains_booking_link(live.get("components")):
+            problems.append(BLOCKED_MESSAGE)
     return {
         "message": entry.key,
         "template": entry.name,
@@ -329,7 +334,6 @@ def _template_row(entry: WhatsAppTemplate, live: dict | None) -> dict:
         "category": entry.category,
         "status": (live or {}).get("status"),
         "variables": list(entry.body_params),
-        "button": entry.button_param,
         "has_draft": bool(entry.draft),
         "ready": not problems,
         "problems": problems,
@@ -448,6 +452,7 @@ async def submit_whatsapp_templates(
 async def send_whatsapp_test(
     body: WhatsAppTestIn,
     admin: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """Send one catalog message with sample values. Only to phones listed in
@@ -462,7 +467,7 @@ async def send_whatsapp_test(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown message or invalid phone")
     client = _sendpulse(settings)
     try:
-        live = (await client.templates_by_key(refresh=True)).get((entry.name, entry.language))
+        live = await client.templates_by_key(refresh=True)
     except SendPulseError as exc:
         raise _bad_gateway(exc) from exc
     links = parse_links(settings.crm_content_links)
@@ -470,8 +475,8 @@ async def send_whatsapp_test(
         "first_name": "تجربة",
         "rep_name": "فريق أكاديمية ماستري",
         "company": "شركة تجريبية",
-        "booking_url": settings.crm_booking_url or "https://emasteryacademy.com",
-        "booking_path": settings.crm_whatsapp_booking_path or "test",
+        "meeting_date": "الخميس 10 ديسمبر 2026",
+        "meeting_time": "11:00",
         "meeting_at": "2026-12-10 11:00",
         "meeting_when": "غدًا",
         "meeting_link": "يرسله المستشار قبل الموعد",
@@ -479,10 +484,18 @@ async def send_whatsapp_test(
         **{f"link:{name}": "https://emasteryacademy.com" for name in ("articles", "free_product", "case_study", "offer", "review") if name not in links},
         **body.values,
     }
-    try:
-        components = build_components(entry, live, sample)
-    except TemplateNotUsable as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    from app.modules.sales.application.whatsapp_editor import candidates
+    from app.modules.sales.infrastructure.whatsapp_versions import WhatsAppVersionRepository
+
+    components, reasons = None, []
+    for candidate in candidates(entry, await WhatsAppVersionRepository(session).list(entry.key)):
+        try:
+            components, entry = build_components(candidate, live.get((candidate.name, candidate.language)), sample), candidate
+            break
+        except TemplateNotUsable as exc:
+            reasons.append(str(exc))
+    if components is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=" | ".join(reasons))
     try:
         message = await client.send_template(phone=phone, name=entry.name, language=entry.language, components=components)
     except SendPulseError as exc:

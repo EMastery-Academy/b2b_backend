@@ -47,7 +47,7 @@ def _settings():
 
 
 def _ctx(unsubscribe: str | None) -> SalesEmailContext:
-    return SalesEmailContext(recipient_name="سارة", company="النخبة", booking_url="https://example.sa/book",
+    return SalesEmailContext(recipient_name="سارة", company="النخبة", reply_url="mailto:rep@example.sa",
                              unsubscribe_url=unsubscribe)
 
 
