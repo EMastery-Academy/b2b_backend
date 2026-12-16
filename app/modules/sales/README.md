@@ -264,7 +264,7 @@ Staff edit **what** a customer gets and **when** in the dashboard (**Automations
 - **Old runs**: customers who were mid-journey when this was released finish on the fixed sequences.
 - **Kill switch**: `CRM_JOURNEY_FLOWS_ENABLED=false` runs the fixed sequences for new customers. A missing table or an unreadable graph falls back to the original journey, so confirmations still go out.
 
-API `/admin/crm/journeys`, MCP tools `journeys.list/get/edit/switch`, tables `crm.journey_flows`, `crm.journey_flow_versions`, `crm.journey_runs` (migration `20270223_crm_journeys.sql`).
+API `/admin/crm/journeys`, MCP tools `journeys_*` (§9.6), tables `crm.journey_flows`, `crm.journey_flow_versions`, `crm.journey_runs` (migration `20270223_crm_journeys.sql`).
 
 ### Bitrix simulator (`CRM_BITRIX_MODE=simulate`)
 
@@ -890,8 +890,9 @@ them would break those flows. Instead, make each conflicting robot skip Sales Ac
 2. Find **Condition** (shown as *Condition* / *Run condition* under the robot's main settings)
    and add a field condition:
    - Leads: **Source description** — *does not contain* — `B2B Sales Academy`
-   - Deals: **Pipeline/Category** is not *Closing pipeline*, or (if Closing is Sales Academy
-     only) delete the robot instead.
+   - Deals: the same condition, **Source description** — *does not contain* — `B2B Sales Academy`.
+     Never switch a robot off for the whole *Closing pipeline*: other campaigns use it.
+     Check on a converted test deal that the deal kept the lead's source description.
 3. Click **Save** on the robot, then **Save** at the bottom of the automation editor
    (changes are lost if you leave the editor without saving).
 
@@ -994,6 +995,28 @@ cannot start a flow.
 
 MCP resources: `b2b://reference/bitrix-permissions`, `b2b://reference/stages`,
 `b2b://reference/stage-automations`, `b2b://reference/messages`.
+
+### 9.6 Meetings, journeys and message texts from the MCP (2026-12-16)
+
+"Two steps" = `dry_run: true` returns a `confirm_token`, the second call sends it back within five minutes.
+
+| What | MCP tool | REST (`/admin`) | Scope · capability |
+|---|---|---|---|
+| Hosts and their Google state | `meetings_hosts` | `GET /integrations/google/accounts` | sales:read |
+| Meetings; free times | `meetings_list`, `meetings_availability` | `GET /crm/meetings`, `…/availability` | sales:read |
+| Schedule or change (two steps) | `meetings_schedule`, `meetings_reschedule` | `POST /crm/meetings`, `PATCH …/{id}` | sales:write |
+| Cancel (two steps) | `meetings_cancel` | `POST /crm/meetings/{id}/cancel` | sales:write · destructive |
+| One-time Google sign-in link for a host | `meetings_host_connect` | `POST /integrations/google/connect` | sales:write |
+| Disconnect a host (two steps) | `meetings_host_disconnect` | `DELETE /integrations/google/accounts/{id}` | sales:write · destructive |
+| Journeys: list, steps, history, customers, dry run | `journeys_list`, `_get`, `_versions`, `_runs`, `_simulate` | `GET /crm/journeys…`, `POST …/simulate` | sales:read |
+| Edit the draft (small `ops` or a whole graph) | `journeys_edit` | `PUT /crm/journeys/{key}/draft` | sales:write |
+| Older version into the draft | `journeys_restore` | `POST …/restore/{version}` | sales:write |
+| Publish; on, off, reset (two steps) | `journeys_publish`, `journeys_switch` | `POST …/publish`, `…/enabled`, `…/reset` | sales:write · publish |
+| WhatsApp texts | `whatsapp_messages`, `whatsapp_message_edit`, `whatsapp_message_restore` | `/crm/whatsapp/messages…` | sales:read / sales:write |
+
+The edit operations (`set`, `insert_after`, `remove`, `link`) are in `domain/journey_edit.py`. Resource
+`b2b://reference/journeys` lists step settings, operations, emails, WhatsApp keys and tags. Prompts:
+`schedule-meeting`, `edit-sales-journey`.
 
 ---
 

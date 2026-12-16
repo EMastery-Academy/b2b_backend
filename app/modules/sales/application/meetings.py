@@ -214,7 +214,8 @@ class MeetingService:
 
     # ------------------------------------------------------------------ schedule, move, cancel
 
-    async def schedule(self, entity: str, bitrix_id: int, data: MeetingInput, *, source: str, actor: str | None) -> dict:
+    async def _check_new(self, entity: str, bitrix_id: int, data: MeetingInput) -> tuple[CrmRecord, int]:
+        """The record and the host of a new meeting, or why it cannot be scheduled."""
         self._check_time(data.start, data.duration_minutes)
         record = await self._record(entity, bitrix_id)
         if await self._active(entity, bitrix_id, await self._lead_row(entity, bitrix_id)):
@@ -222,10 +223,9 @@ class MeetingService:
         host = await self._host(data.host_user_id, int_id(record.assignee_id))
         if not data.force and await self._busy_at(host, data.start, data.duration_minutes):
             raise MeetingError("host_busy", "The host is busy at this time")
-        row = await self._create(record, host, data, source=source, actor=actor)
-        return view(await self._publish(row, record, notice=await self._already_told(row)))
+        return record, host
 
-    async def reschedule(self, meeting_id: str, data: MeetingInput, *, revision: int) -> dict:
+    async def _check_move(self, meeting_id: str, data: MeetingInput) -> tuple[dict[str, Any], CrmRecord, int]:
         row = await self._scheduled(meeting_id)
         self._check_time(data.start, data.duration_minutes)
         record = await self._record(row["entity"], row["bitrix_id"])
@@ -234,6 +234,35 @@ class MeetingService:
             data.duration_minutes != row["duration_minutes"])
         if moved and not data.force and await self._busy_at(host, data.start, data.duration_minutes, ignore=row):
             raise MeetingError("host_busy", "The host is busy at this time")
+        return row, record, host
+
+    async def preview(self, entity: str, bitrix_id: int, data: MeetingInput) -> dict[str, Any]:
+        """Every check of ``schedule`` without creating anything: who would host it and who would be told."""
+        record, host = await self._check_new(entity, bitrix_id, data)
+        return await self._preview(record, host, data)
+
+    async def preview_move(self, meeting_id: str, data: MeetingInput) -> dict[str, Any]:
+        row, record, host = await self._check_move(meeting_id, data)
+        return {**await self._preview(record, host, data), "revision": row["revision"], "now": view(row)}
+
+    async def scheduled(self, meeting_id: str) -> dict[str, Any]:
+        return view(await self._scheduled(meeting_id))
+
+    async def _preview(self, record: CrmRecord, host: int, data: MeetingInput) -> dict[str, Any]:
+        entity, bitrix_id = record.ref.kind.value, int(record.ref.id)
+        name, email, company = await self._customer(record, await self._lead_row(entity, bitrix_id))
+        return {"entity": entity, "bitrix_id": bitrix_id, "customer_name": name, "company": company,
+                "customer_has_email": bool(email), "host_user_id": host, "start_at": data.start.isoformat(),
+                "duration_minutes": data.duration_minutes, "title": data.title, "agenda": data.agenda,
+                "guests": list(data.guests)}
+
+    async def schedule(self, entity: str, bitrix_id: int, data: MeetingInput, *, source: str, actor: str | None) -> dict:
+        record, host = await self._check_new(entity, bitrix_id, data)
+        row = await self._create(record, host, data, source=source, actor=actor)
+        return view(await self._publish(row, record, notice=await self._already_told(row)))
+
+    async def reschedule(self, meeting_id: str, data: MeetingInput, *, revision: int) -> dict:
+        row, record, host = await self._check_move(meeting_id, data)
         old = row
         row = await self._move(row, record, host, data, revision=revision)
         # A new time reaches the customer through the journey; it stays silent on a time it confirmed before.
