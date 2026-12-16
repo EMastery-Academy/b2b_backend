@@ -50,6 +50,7 @@ def get_crm_provider(settings: Settings | None = None, *, dialect=None) -> CrmPr
     name = crm_provider_name(resolved)
     if name in {"bitrix", "simulator"}:
         from app.modules.integrations.infrastructure.bitrix.provider import (
+            DEAL_FIELD_SETTINGS,
             BitrixCrmProvider,
             field_map_from_settings,
             known_users_from_settings,
@@ -69,6 +70,7 @@ def get_crm_provider(settings: Settings | None = None, *, dialect=None) -> CrmPr
         return BitrixCrmProvider(
             dialect,
             field_map=field_map_from_settings(resolved),
+            deal_field_map=field_map_from_settings(resolved, DEAL_FIELD_SETTINGS),
             outbound_token=resolved.bitrix24_outbound_token,
             domain=resolved.bitrix24_domain,
             known_users=known_users_from_settings(resolved),

@@ -83,6 +83,11 @@ class MeetingRepository:
             f"SELECT TOP 1 {COLUMNS} FROM crm.meetings WHERE entity = :e AND bitrix_id = :id AND status = N'scheduled' "
             "AND DATEADD(minute, duration_minutes, start_at) >= SYSUTCDATETIME()", {"e": entity, "id": int(bitrix_id)})
 
+    async def made_link(self, link: str) -> bool:
+        """True when one of our meetings created this Meet link (not one a rep typed)."""
+        row = (await self._execute("SELECT TOP 1 1 AS x FROM crm.meetings WHERE meet_link = :link", {"link": link})).first()
+        return row is not None
+
     async def update(self, meeting_id: str, *, revision: int | None = None, **values: Any) -> bool:
         """False when ``revision`` (the one the caller loaded) is no longer current."""
         unknown = set(values) - WRITABLE

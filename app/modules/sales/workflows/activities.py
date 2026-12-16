@@ -1005,7 +1005,8 @@ async def _send_whatsapp(crm: CrmProvider, target: "_Target", settings: Settings
 
 async def _ask_for_meeting_link(crm: CrmProvider, target: "_Target", settings: Settings, key: str) -> None:
     """A meeting WhatsApp could not go out because the lead/deal has no Meet link: tell the rep."""
-    field = settings.crm_meeting_link_field or "(CRM_MEETING_LINK_FIELD غير مضبوط)"
+    field = settings.crm_deal_meeting_link_field if target.entity == "deal" else None
+    field = field or settings.crm_meeting_link_field or "(CRM_MEETING_LINK_FIELD غير مضبوط)"
     try:
         await crm.add_note(
             ref(target.entity, target.bitrix_id),
