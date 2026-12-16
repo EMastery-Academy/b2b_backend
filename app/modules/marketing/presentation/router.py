@@ -201,6 +201,6 @@ async def tracked_click(
     secret = settings.crm_unsubscribe_secret
     data = read_click_token(secret, t) if secret else None
     if data is None:
-        return RedirectResponse(settings.crm_booking_url or "https://business.sales.emasteryacademy.com/", status_code=302)
+        return RedirectResponse(settings.crm_landing_form_url, status_code=302)
     background.add_task(_record_click, settings, data)
     return RedirectResponse(str(data["u"]), status_code=302, headers={"Cache-Control": "no-store"})

@@ -28,6 +28,9 @@ from app.modules.sales.presentation.admin_router import router as sales_admin_ro
 from app.modules.sales.presentation.bitrix_router import router as sales_bitrix_router
 from app.modules.sales.presentation.dashboard_router import router as sales_dashboard_router
 from app.modules.sales.presentation.inbound_router import router as sales_inbound_router
+from app.modules.sales.presentation.journeys_router import router as sales_journeys_router
+from app.modules.sales.presentation.meetings_router import router as sales_meetings_router
+from app.modules.sales.presentation.whatsapp_router import router as whatsapp_editor_router
 from app.modules.sales.presentation.needs_admin_router import router as sales_needs_admin_router
 from app.modules.sales.presentation.outreach_router import router as sales_outreach_router
 from app.modules.sales.presentation.router import router as sales_router
@@ -50,6 +53,9 @@ api_router.include_router(sales_admin_router)
 api_router.include_router(sales_bitrix_router)
 api_router.include_router(sales_dashboard_router)
 api_router.include_router(sales_inbound_router)
+api_router.include_router(sales_meetings_router)
+api_router.include_router(sales_journeys_router)
+api_router.include_router(whatsapp_editor_router)
 api_router.include_router(sales_needs_admin_router)
 api_router.include_router(sales_outreach_router)
 api_router.include_router(sales_sim_router)

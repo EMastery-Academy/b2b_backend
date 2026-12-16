@@ -35,6 +35,7 @@ from app.modules.sales.domain.models import (
     resolve_lead_stage,
 )
 from app.modules.sales.domain.automation_matrix import MARKETING_EMAIL_KEYS, Sequence, Tag, ref_to_datetime
+from app.modules.sales.domain.journey_flows import fill_text
 from app.modules.sales.domain.no_answer import rules_from as no_answer_rules
 from app.modules.sales.domain.policies import BusinessCalendar
 from app.modules.sales.application.lead_sync import DELETED, publish_stage_changed, sync_lead_row
@@ -50,14 +51,19 @@ from app.modules.sales.domain.whatsapp_catalog import (
 from app.modules.marketing.public import (
     MARKETING_EMAILS,
     LeadSegment,
+    last_marketing_email_at,
     lead_segment,
+    mark_marketing_email,
     marketing_owned_by_activecampaign,
     with_utm,
 )
 from app.modules.marketing.public import unsubscribe_url as build_unsubscribe_url
 from app.modules.messaging.application import b2b_email
 from app.platform import events as platform_events
+from app.modules.sales.application.journey_flows import live_journey
+from app.modules.sales.application.whatsapp_editor import candidates as whatsapp_candidates
 from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
+from app.modules.sales.infrastructure.whatsapp_versions import WhatsAppVersionRepository
 from app.core.errors import IntegrationUnavailableError
 from app.modules.integrations.application.ports import CrmProvider
 from app.modules.integrations.domain.errors import (
@@ -78,6 +84,7 @@ from app.modules.integrations.domain.models import (
 )
 from app.modules.integrations.infrastructure.registry import get_crm_provider
 from app.modules.sales.application.crm import (
+    parse_crm_datetime as _parse_crm_datetime,
     custom_list,
     custom_text,
     custom_value,
@@ -93,6 +100,7 @@ from app.modules.sales.infrastructure.database import crm_session
 from app.modules.messaging.infrastructure.b2b_emails import (
     SalesEmailContext,
     arabic_date,
+    reply_mailto,
     arabic_time,
 )
 from app.modules.sales.infrastructure.repositories import CrmRepository
@@ -141,6 +149,16 @@ def _whatsapp_custom(settings: Settings) -> dict[str, WhatsAppTemplate]:
     return parse_custom(getattr(settings, "crm_whatsapp_custom_templates", "{}"))
 
 
+async def _whatsapp_versions(key: str) -> list[dict[str, Any]]:
+    """Staff's saved texts. Unreadable = the built-in text: a message is better than none."""
+    try:
+        async with crm_session() as session:
+            return await WhatsAppVersionRepository(session).list(key)
+    except Exception:  # noqa: BLE001
+        logger.exception("crm_whatsapp_versions_unreadable", extra={"message_key": key})
+        return []
+
+
 _is_production = b2b_email.is_production
 _digits = b2b_email.digits
 _test_recipient_allowed = b2b_email.recipient_allowed  # outside production: CRM_TEST_RECIPIENTS only
@@ -148,31 +166,6 @@ _test_recipient_allowed = b2b_email.recipient_allowed  # outside production: CRM
 
 def _crm_url(entity: str, entity_id: int | str) -> str:
     return record_link(_crm(), ref(entity, entity_id))
-
-
-def _parse_crm_datetime(value: Any) -> datetime | None:
-    """A CRM date-time (ISO, or the portal's dd.mm.yyyy) in UTC; naive values are Riyadh time."""
-    if isinstance(value, datetime):
-        parsed = value if value.tzinfo else value.replace(tzinfo=BusinessCalendar().tz)
-        return parsed.astimezone(timezone.utc)
-    if isinstance(value, (list, tuple)):
-        value = next((item for item in value if item), None)
-    if not value or not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.strip())
-    except ValueError:
-        for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d/%m/%Y %H:%M"):
-            try:
-                parsed = datetime.strptime(value.strip(), fmt).replace(tzinfo=BusinessCalendar().tz)
-                break
-            except ValueError:
-                continue
-        else:
-            return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=BusinessCalendar().tz)
-    return parsed.astimezone(timezone.utc)
 
 
 def _iso_or_none(value: datetime | None) -> str | None:
@@ -334,6 +327,8 @@ def _journey_config(settings: Settings) -> dict[str, Any]:
         "matrix_only": bool(settings.crm_matrix_only),
         "time_scale": scale,
         "meeting_minutes": int(settings.crm_meeting_duration_minutes),
+        # Read once per run: journeys started before this key existed keep their old path.
+        "journey_flows": bool(settings.crm_matrix_only and settings.crm_journey_flows_enabled),
     }
 
 
@@ -496,6 +491,7 @@ class _Target:
     company: str | None
     assigned_user_id: int | None
     email_issue: str | None = None  # no_customer_email | invalid_customer_email
+    scheduled_link: str | None = None  # Meet link of the meeting staff scheduled (crm.meetings)
 
     def no_email(self) -> "_Skip":
         return _Skip(self.email_issue or "no_customer_email")
@@ -525,6 +521,7 @@ async def _load_target(entity: str, bitrix_id: int, lead_id: str | None) -> _Tar
             phone = (contact.phone if contact else None) or (lead_row or {}).get("phone")
             name = (contact.first_name if contact else None) or (lead_row or {}).get("full_name") or ""
             company = (lead_row or {}).get("company") or (record.title if record else None)
+    scheduled_link = await _scheduled_link(entity, bitrix_id, lead_row)
     first_name = str(name).split()[0] if str(name).split() else "بك"
     issue = email_issue(email)
     if issue == "invalid_customer_email":
@@ -540,7 +537,56 @@ async def _load_target(entity: str, bitrix_id: int, lead_id: str | None) -> _Tar
         customer_name=first_name,
         company=company,
         assigned_user_id=int_id(record.assignee_id) if record else None,
+        scheduled_link=scheduled_link,
     )
+
+
+async def _scheduled_link(entity: str, bitrix_id: int, lead_row: dict[str, Any] | None) -> str | None:
+    from app.modules.sales.infrastructure.meeting_repository import MeetingRepository
+
+    try:
+        async with crm_session() as session:
+            meetings = MeetingRepository(session)
+            row = await meetings.active(entity, bitrix_id)
+            if row is None and entity == "deal" and (lead_row or {}).get("bitrix_lead_id"):
+                row = await meetings.active("lead", int(lead_row["bitrix_lead_id"]))
+    except Exception:  # noqa: BLE001 - the CRM field stays the main source; a lookup never stops a message
+        logger.warning("crm_scheduled_link_lookup_failed", extra={"entity": entity, "id": bitrix_id})
+        return None
+    return row["meet_link"] if row else None
+
+
+async def _ensure_meeting(crm: CrmProvider, target: "_Target", settings: Settings, params: dict[str, Any]) -> str:
+    """Before a confirmation: the host's calendar holds the meeting and the CRM holds its link. Without
+    a connected host the journey goes on with the CRM_REP_MEETING_LINKS / default room, as before."""
+    from app.modules.integrations.infrastructure.registry import get_meeting_calendar
+    from app.modules.sales.application.meetings import MeetingError, MeetingService
+    from app.modules.sales.infrastructure.meeting_repository import MeetingRepository
+    from app.modules.sales.infrastructure.temporal import LazyCrmStarter
+
+    if target.record is None:
+        raise _Skip("record_deleted")
+    try:
+        calendar = get_meeting_calendar(settings)
+    except IntegrationUnavailableError as exc:
+        raise _Skip(f"google_meet_unavailable: {exc}") from None
+    async with crm_session() as session:
+        service = MeetingService(MeetingRepository(session), CrmRepository(session), crm, calendar,
+                                 LazyCrmStarter(settings), settings)
+        try:
+            outcome, meeting_id = await service.ensure_for_record(
+                target.record, datetime.fromisoformat(params["meeting_at"]), entity=target.entity,
+                lead_row=target.lead_row)
+        except MeetingError as exc:
+            if exc.code == "calendar_error":
+                raise  # a hiccup: the activity retries
+            if exc.code in ("host_not_connected", "reconnect_needed") and _meeting_link(target, settings) is None:
+                await crm.add_note(
+                    ref(target.entity, target.bitrix_id),
+                    "📌 لم يُنشأ رابط Google Meet لهذا الموعد لأن حساب Google للمضيف غير مربوط. اربط الحساب من "
+                    "لوحة المبيعات (الربط مع الأنظمة) أو أضف رابط الاجتماع يدويًا في حقل الرابط.")
+            raise _Skip(f"{exc.code}: {exc}") from None
+    return f"{outcome}:{meeting_id}" if meeting_id else outcome
 
 
 async def _user(user_id: int | None) -> CrmUser | None:
@@ -584,7 +630,7 @@ async def _email_context(target: _Target, settings: Settings, extra: dict[str, A
         meeting_link=_meeting_link(target, settings),
         calendar_url=_calendar_url(meeting, settings, _meeting_link(target, settings)),
         proposal_url=extra.get("proposal_url"),
-        booking_url=_tracked(_booking_url(target, settings), "email", extra.get("template")),
+        reply_url=_reply_url(settings, _user_email(rep)),
         links={k: _tracked(v, "email", extra.get("template"), k) or v for k, v in _content_links(settings).items()},
         crm_url=_crm_url(target.entity, target.bitrix_id),
         source=row.get("source"),
@@ -661,6 +707,8 @@ def _meeting_link(target: "_Target", settings: Settings) -> str | None:
     link = custom_text(target.record, CustomField.MEETING_LINK)
     if link and link.startswith(("http://", "https://")):
         return link
+    if target.scheduled_link:  # the portal may have no link field on deals
+        return target.scheduled_link
     rooms = rep_meeting_links(settings.crm_rep_meeting_links)
     fallback = rooms.get(str(target.assigned_user_id)) if target.assigned_user_id else None
     fallback = fallback or (settings.crm_default_meeting_link or "").strip()
@@ -699,13 +747,9 @@ def _calendar_url(meeting: str | None, settings: Settings, link: str | None) -> 
     return "https://calendar.google.com/calendar/render?" + urlencode(query)
 
 
-def _booking_url(target: "_Target", settings: Settings) -> str | None:
-    """The lead's own booking link (e.g. "Personalized_link") when filled, else CRM_BOOKING_URL."""
-    if target.entity == "lead":
-        link = custom_text(target.record, CustomField.BOOKING_LINK)
-        if link and link.startswith(("http://", "https://")):
-            return link
-    return settings.crm_booking_url or None
+def _reply_url(settings: Settings, rep_email: str | None = None) -> str | None:
+    """"Send us a suitable time": a reply to whoever receives this email's replies."""
+    return reply_mailto(settings.crm_email_reply_to or clean_email(rep_email) or settings.crm_email_contact)
 
 
 def _content_links(settings: Settings) -> dict[str, str]:
@@ -794,8 +838,8 @@ def _whatsapp_key(params: dict[str, Any], target: "_Target", settings: Settings)
     if key == "meeting_reschedule":
         missed = str((target.record.status if target.record else None) or "") in _missed_status_ids(settings)
         return "meeting_missed" if missed else "meeting_postponed"
-    if key == "meeting_confirmed" and params.get("moved"):
-        return "meeting_moved"
+    if key == "meeting_confirmed":  # deals and moved meetings: the same full details as the lead card
+        return "meeting_moved" if params.get("moved") else "sa_booked_card"
     return key
 
 
@@ -813,9 +857,8 @@ async def _whatsapp_values(target: "_Target", settings: Settings, params: dict[s
         "first_name": target.customer_name,
         "rep_name": _user_name(rep) or "فريق ماستري أكاديمي للأعمال",
         "company": target.company or "شركتكم",
-        "booking_url": _booking_url(target, settings),
-        "booking_path": settings.crm_whatsapp_booking_path,
         "meeting_at": _riyadh(meeting),
+        "meeting_date": arabic_date(meeting.astimezone(BusinessCalendar().tz)) if meeting else None,
         "meeting_when": params.get("when") or "قريبًا",
         # No link = the template is skipped (never a placeholder in place of a link); see _send_whatsapp.
         "meeting_link": _meeting_link(target, settings),
@@ -898,19 +941,20 @@ async def _send_whatsapp(crm: CrmProvider, target: "_Target", settings: Settings
     except SendPulseError as exc:
         # Reading templates failed (nothing was sent): the activity retries.
         raise ApplicationError(f"SendPulse templates unavailable: {exc}", type="CrmWhatsAppUnavailable") from None
-    # A matrix template (sa_*) not approved yet falls back to the approved template it replaces.
+    # The newest text Meta approved: staff's versions, then the built-in one, then the template it replaces.
     reasons: list[str] = []
     components = None
-    candidate: WhatsAppTemplate | None = entry
-    while candidate is not None:
-        try:
-            components = build_components(candidate, templates.get((candidate.name, candidate.language)), values)
-            entry = candidate
-            break
-        except TemplateNotUsable as exc:
-            reasons.append(str(exc))
-            candidate = (resolve_whatsapp(candidate.fallback, _whatsapp_overrides(settings), _whatsapp_custom(settings))
-                         if candidate.fallback else None)
+    current: WhatsAppTemplate | None = entry
+    while current is not None and components is None:
+        for candidate in whatsapp_candidates(current, await _whatsapp_versions(current.key)):
+            try:
+                components = build_components(candidate, templates.get((candidate.name, candidate.language)), values)
+                entry = candidate
+                break
+            except TemplateNotUsable as exc:
+                reasons.append(str(exc))
+        current = (resolve_whatsapp(current.fallback, _whatsapp_overrides(settings), _whatsapp_custom(settings))
+                   if current.fallback else None)
     if components is None:
         if any("missing_value:meeting_link" in reason for reason in reasons):
             await _ask_for_meeting_link(crm, target, settings, key)
@@ -1193,7 +1237,7 @@ async def _campaign_email(settings: Settings, params: dict[str, Any]) -> str:
     ctx = SalesEmailContext(
         recipient_name=str(params.get("name") or "").split()[0] if params.get("name") else "عميلنا العزيز",
         company=params.get("company"),
-        booking_url=_tracked(settings.crm_booking_url, "email", params.get("template") or "webinar_invite"),
+        reply_url=_reply_url(settings),
         extra={**(params.get("extra") or {}), "webinar": params.get("webinar") or {}},
         videos=video_links(settings),
         unsubscribe_url=unsubscribe,
@@ -1217,13 +1261,14 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         action == "email"
         and params.get("template") in MARKETING_EMAILS
         and marketing_owned_by_activecampaign(settings.crm_marketing_emails)
+        and not params.get("journey")  # an editable journey says itself what it sends
     ):
         # ActiveCampaign sends its own version of this marketing email (domain/marketing.py).
         raise _Skip("activecampaign_owns_marketing")
     crm = _crm()
 
     subject = ref(entity, bitrix_id)
-    if action == "comment":
+    if action == "comment" and not params.get("journey"):
         return str(await crm.add_note(subject, params["text"]))
 
     if action == "set_lead_stage":
@@ -1244,9 +1289,15 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         return status_id
 
     if action == "move_lead_status":
-        return await _move_lead_status(crm, subject, settings, params)
+        return await _move_lead_status(crm, subject, settings, params, cmd.get("lead_id"))
 
     target = await _load_target(entity, bitrix_id, cmd.get("lead_id"))
+
+    if action == "comment":
+        return str(await crm.add_note(subject, _journey_text(target, settings, params, "text")))
+
+    if action == "start_journey":
+        return await _start_journey(target, settings, params, cmd.get("lead_id"))
 
     if action == "duplicate_check":
         if not crm.capabilities.duplicate_search:
@@ -1276,6 +1327,9 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
 
     if action == "tag":
         return await _apply_tag(crm, cmd, target, settings, params)
+
+    if action == "ensure_meeting":
+        return await _ensure_meeting(crm, target, settings, params)
 
     if action == "start_sequence":
         return await _start_sequence(target, settings, params, cmd.get("lead_id"))
@@ -1359,8 +1413,12 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
         responsible = responsible or (_assignees(settings) or [None])[0]
         if not responsible:
             raise _Skip("no_responsible_user")
-        title = params["title"].format(company=target.company or "—")
-        description = (params.get("description") or "").format(company=target.company or "—")
+        if params.get("journey"):
+            title = _journey_text(target, settings, params, "title")
+            description = _journey_text(target, settings, params, "description")
+        else:
+            title = params["title"].format(company=target.company or "—")
+            description = (params.get("description") or "").format(company=target.company or "—")
         if crm.capabilities.tasks:
             try:
                 task_id = await crm.add_task(
@@ -1385,11 +1443,23 @@ async def _perform(cmd: dict[str, Any], settings: Settings) -> str | None:
     raise ApplicationError(f"Unknown CRM action: {action}", type="CrmUnknownAction", non_retryable=True)
 
 
-async def _move_lead_status(crm: CrmProvider, subject: EntityRef, settings: Settings, params: dict[str, Any]) -> str:
+async def _move_lead_status(crm: CrmProvider, subject: EntityRef, settings: Settings, params: dict[str, Any],
+                            lead_id: str | None = None) -> str:
     """No-answer ladder: move the lead to ``params["to"]``, but only while it still sits in
     ``params["expect"]`` and nobody reached the customer meanwhile (domain/no_answer.py)."""
-    if not no_answer_rules(settings).enabled:
+    rules = no_answer_rules(settings)
+    if not rules.enabled:
         raise _Skip("no_answer_disabled")
+    if params.get("rung"):  # a journey step names the rung; its CRM status is configuration
+        rung = str(params["rung"])
+        level = {"no_answer_2": 2, "no_answer_3": 3}.get(rung)
+        to = rules.nurture_status if rung == "nurture" else rules.statuses[level - 1] if level and len(rules.statuses) >= level else None
+        if not to:
+            raise _Skip(f"status_not_configured:{rung}")
+        label = "متردد / Nurturing" if rung == "nurture" else f"No Answer {level}"
+        params = {**params, "to": to, "note": f"📵 لم يرد العميل في المهلة المحددة: نُقل تلقائيًا إلى «{label}»."}
+    if str(params["to"]) == str(params["expect"]):
+        raise _Skip("already_there")
     current = await crm.get(subject)
     if current is None:
         raise _Skip("lead_deleted")
@@ -1406,6 +1476,9 @@ async def _move_lead_status(crm: CrmProvider, subject: EntityRef, settings: Sett
             await crm.add_note(subject, str(params["note"]))  # the adapter adds the "from mastery backend" footer
         except CrmError:
             logger.warning("crm_no_answer_comment_failed", extra={"id": subject.id})
+    if params.get("rung") and lead_id:
+        # The lead journey acts on the new status now; the CRM's own webhook may come late.
+        await (await get_crm_starter(settings)).wake_lead_journey(lead_id)
     return str(params["to"])
 
 
@@ -1436,13 +1509,30 @@ async def crm_step(cmd: dict) -> dict:
         raise
     async with crm_session() as session:
         await CrmRepository(session).finish_step(workflow_id, step_key, status="succeeded", provider_reference=ref)
+    params = cmd.get("params") or {}
+    if action == "email" and params.get("journey") == "nurture":
+        try:  # one marketing email a day, shared with marketing; the email is out, so never fail here
+            async with crm_session() as session:
+                row = await CrmRepository(session).get_lead(cmd["lead_id"]) if cmd.get("lead_id") else None
+            await mark_marketing_email((row or {}).get("email"))
+        except Exception:  # noqa: BLE001
+            logger.warning("crm_marketing_email_mark_failed", extra={"workflow_id": workflow_id})
     return {"status": "succeeded", "ref": ref}
 
 
 @activity.defn
 async def crm_start_nurture(lead_id: str, bitrix_lead_id: int, time_scale: float, first_delay_seconds: float = 0.0) -> str:
-    """Start the lead's NurtureWorkflow (idempotent: one series per lead)."""
-    starter = await get_crm_starter(_settings())
+    """Start the lead's nurture series (idempotent: one per lead): the editable journey, or the fixed
+    ``NurtureWorkflow`` when the editable journeys are switched off."""
+    settings = _settings()
+    if settings.crm_journey_flows_enabled:
+        target = await _load_target("lead", int(bitrix_lead_id), lead_id)
+        try:
+            return await _start_journey(
+                target, settings, {"journey": "nurture", "first_delay_seconds": first_delay_seconds}, lead_id)
+        except _Skip as skip:
+            return f"skipped:{skip}"
+    starter = await get_crm_starter(settings)
     return await starter.start_nurture(lead_id, bitrix_lead_id, time_scale, first_delay_seconds)
 
 
@@ -1469,6 +1559,48 @@ async def _start_sequence(target: "_Target", settings: Settings, params: dict[st
     }
     starter = await get_crm_starter(settings)
     return await starter.start_sequence(spec)
+
+
+def _journey_text(target: "_Target", settings: Settings, params: dict[str, Any], name: str) -> str:
+    meeting = _meeting_from(target, settings, params)
+    return fill_text(str(params.get(name) or ""), company=target.company, meeting=_riyadh(meeting))
+
+
+async def _start_journey(target: "_Target", settings: Settings, params: dict[str, Any], lead_id: str | None) -> str:
+    """Start one editable journey with a pinned copy of its live graph; idempotent per workflow id.
+
+    ``params``: journey, anchor?, ref?, meeting_at?, moved?, level?, status?, links?, origin?,
+    first_delay_seconds?, replaces? (the run for the previous meeting time, cancelled here).
+    """
+    key = str(params["journey"])
+    starter = await get_crm_starter(settings)
+    if params.get("replaces"):
+        await starter.cancel_workflow(str(params["replaces"]))
+    live = await live_journey(key, settings)
+    if not live["enabled"]:
+        raise _Skip("journey_off")
+    lead_row = target.lead_row or {}
+    # The caller's spelling of the lead id first: workflow ids are case-sensitive.
+    lead_id = str(lead_id or lead_row.get("lead_id") or "") or None
+    bitrix_lead_id = target.bitrix_id if target.entity == "lead" else lead_row.get("bitrix_lead_id")
+    deal_id = target.bitrix_id if target.entity == "deal" else lead_row.get("bitrix_deal_id")
+    if not lead_id and not deal_id:
+        raise _Skip("no_subject")
+    config = _journey_config(settings)
+    return await starter.start_journey({
+        "journey": key,
+        "version": live["version"],
+        "graph": live["graph"],
+        "lead_id": lead_id,
+        "bitrix_lead_id": int(bitrix_lead_id) if bitrix_lead_id else None,
+        "deal_id": int(deal_id) if deal_id else None,
+        "entity": target.entity,
+        "anchor": params.get("anchor") or datetime.now(timezone.utc).isoformat(),
+        "time_scale": config["time_scale"],
+        "meeting_minutes": config["meeting_minutes"],
+        **{name: params.get(name) for name in ("ref", "meeting_at", "moved", "level", "status", "links", "origin",
+                                               "first_delay_seconds")},
+    })
 
 
 def _ksa_day(value: datetime) -> Any:
@@ -1512,7 +1644,9 @@ async def _gate_reason(cmd: dict[str, Any], settings: Settings, crm: CrmProvider
     if normalized:
         async with crm_session() as session:
             contact_row = await CrmRepository(session).get_whatsapp_contact(normalized)
-        inbound = (contact_row or {}).get("last_inbound_seen_at")
+        # Until a customer writes, last_inbound_seen_at is the time of our own first send (the poller's
+        # starting point), so only a counted reply is a reply.
+        inbound = (contact_row or {}).get("last_inbound_seen_at") if (contact_row or {}).get("replies") else None
         if inbound is not None:
             inbound = inbound if inbound.tzinfo else inbound.replace(tzinfo=timezone.utc)
             if inbound >= started:
@@ -1549,6 +1683,27 @@ async def _gate_reason(cmd: dict[str, Any], settings: Settings, crm: CrmProvider
             return "deal_deleted", phone
         if deal_stage != DealStage.PROPOSAL:
             return f"deal:{deal_stage.value if deal_stage else deal.status}", phone
+    elif sequence == "won":
+        # Moving on to the Customer Success pipeline (no mapped stage) is expected after a win.
+        if deal is None or deal_stage == DealStage.LOST:
+            return "deal:lost" if deal else "deal_deleted", phone
+    elif sequence == "no_answer":
+        if lead is None or str(lead.status or "") != str(cmd.get("status") or ""):
+            return "status_changed", phone  # the rep moved it: the rep decides
+        if meeting is not None and meeting > now:
+            return "booked", phone
+    elif sequence == "nurture" and cmd.get("journey"):
+        missed = str((lead.status if lead else None) or "") in _missed_status_ids(settings)
+        if meeting is not None and meeting > now and not missed:
+            return "meeting_booked", phone
+        if cmd.get("origin") in ("attended", "quote"):
+            # They were met or quoted already: "back in sales" is the deal moving on, not the lead's stage.
+            if deal_stage in QUOTE_DONE or (cmd["origin"] == "attended" and deal_stage == DealStage.PROPOSAL):
+                return f"deal:{deal_stage.value}", phone
+            if deal is None and lead_stage == LeadStage.JUNK:
+                return "stage:junk", phone
+        elif lead_stage in (LeadStage.CONVERTED, LeadStage.ATTENDED, LeadStage.JUNK):
+            return f"stage:{lead_stage.value}", phone
     return None, phone
 
 
@@ -1581,10 +1736,95 @@ async def crm_sequence_gate(cmd: dict) -> dict:
             if last is not None:
                 last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
                 if _ksa_day(last) == _ksa_day(now):
-                    calendar = BusinessCalendar()
-                    tomorrow = (now.astimezone(calendar.tz) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-                    return {"wait_until": calendar.next_open(tomorrow).isoformat()}
+                    return {"wait_until": _next_window(now)}
     return {}
+
+
+async def _moment_reason(cmd: dict[str, Any], settings: Settings, crm: CrmProvider) -> str | None:
+    """Stop reason of the steps tied to a moment (reminders of one meeting, the thank-you): is it still true?
+    A reply does not stop these: a customer who wrote "see you there" still gets the link."""
+    entity = "deal" if cmd.get("entity") == "deal" else "lead"
+    record_id = cmd.get("deal_id") if entity == "deal" else cmd.get("bitrix_lead_id")
+    record = await crm.get(ref(entity, int(record_id))) if record_id else None
+    if record is None:
+        return f"{entity}_deleted"
+    async with crm_session() as session:
+        mapping = await CrmRepository(session).stage_map(entity)
+    missed = entity == "lead" and str(record.status or "") in _missed_status_ids(settings)
+    stage = (resolve_lead_stage if entity == "lead" else resolve_deal_stage)(record.status, mapping, record.stage_group)
+    if cmd["journey"] == "meeting":
+        current = _parse_crm_datetime(
+            custom_value(record, CustomField.MEETING_AT if entity == "lead" else CustomField.DEAL_MEETING_AT))
+        wanted = datetime.fromisoformat(str(cmd["meeting_at"]))
+        if current is None or current.replace(second=0, microsecond=0) != wanted.replace(second=0, microsecond=0):
+            return "meeting_changed"
+        # A new date set while the status still says "missed" or "postponed" is a new booking: only a
+        # status entered after this meeting was confirmed retires it.
+        if (missed or stage == LeadStage.MEETING_RESCHEDULE) and str(record.status or "") != str(cmd.get("status") or ""):
+            return "missed" if missed else "postponed"
+        over = (*LEAD_TERMINAL, LeadStage.ATTENDED) if entity == "lead" else None
+        if (over and stage in over) or (entity == "deal" and stage != DealStage.MEETING):
+            return f"stage:{stage.value if stage else record.status}"
+        return None
+    if missed or stage in (LeadStage.JUNK, LeadStage.MEETING_RESCHEDULE, DealStage.LOST):
+        return "missed" if missed else f"stage:{stage.value}"
+    return None
+
+
+def _next_window(now: datetime) -> str:
+    calendar = BusinessCalendar()
+    tomorrow = (now.astimezone(calendar.tz) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return calendar.next_open(tomorrow).isoformat()
+
+
+@activity.defn
+async def crm_journey_gate(cmd: dict) -> dict:
+    """May an editable journey run its next step? Same answers as ``crm_sequence_gate``.
+
+    ``cmd``: that activity's fields plus journey, followup (a timed wait has passed), entity, meeting_at,
+    status, origin, capped (a nurture email: at most one marketing email a day)."""
+    settings = _settings()
+    if not settings.crm_enabled:
+        return {"stop": "crm_disabled"}
+    if not (await live_journey(str(cmd["journey"]), settings))["enabled"]:
+        return {"stop": "journey_off"}
+    if cmd["journey"] == "meeting" or not cmd.get("followup"):
+        reason = await _moment_reason(cmd, settings, _crm())
+        return {"stop": reason} if reason else {}
+    gate = await crm_sequence_gate(cmd)
+    if gate or not cmd.get("capped"):
+        return gate
+    async with crm_session() as session:
+        row = await CrmRepository(session).get_lead(cmd["lead_id"]) if cmd.get("lead_id") else None
+    last = await last_marketing_email_at((row or {}).get("email"))
+    now = datetime.now(timezone.utc)
+    return {"wait_until": _next_window(now)} if last is not None and _ksa_day(last) == _ksa_day(now) else {}
+
+
+@activity.defn
+async def crm_journey_has_tag(cmd: dict) -> bool:
+    """Does this customer (lead, else deal) carry the SA-* tag?"""
+    subject = f"lead:{cmd['lead_id']}" if cmd.get("lead_id") else f"deal:{cmd.get('deal_id')}"
+    async with crm_session() as session:
+        return await CrmRepository(session).subject_has_tag(subject, str(cmd["tag"]))
+
+
+@activity.defn
+async def crm_journey_run(cmd: dict) -> None:
+    """The run's row for the dashboard (``crm.journey_runs``). Never holds up a customer message."""
+    from sqlalchemy.exc import ProgrammingError
+
+    from app.modules.sales.infrastructure.journey_repository import JourneyRepository
+
+    next_run_at = cmd.get("next_run_at")
+    try:
+        async with crm_session() as session:
+            await JourneyRepository(session).record_run(
+                cmd["workflow_id"], key=cmd["journey"], version=int(cmd["version"]), lead_id=cmd.get("lead_id"),
+                deal_id=cmd.get("deal_id"), status=cmd["status"], node=cmd.get("node"),
+                next_run_at=datetime.fromisoformat(next_run_at) if next_run_at else None, detail=cmd.get("detail"))
+    except ProgrammingError:  # migration 20270223 not applied yet
+        logger.warning("crm_journeys_table_missing")
 
 
 @activity.defn
@@ -1620,6 +1860,9 @@ ACTIVITIES = [
     crm_campaign_audience,
     crm_email_campaign_audience,
     crm_sequence_gate,
+    crm_journey_gate,
+    crm_journey_has_tag,
+    crm_journey_run,
     crm_start_nurture,
     crm_load_lead,
     crm_sync_lead,

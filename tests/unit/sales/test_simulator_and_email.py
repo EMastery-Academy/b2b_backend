@@ -153,7 +153,8 @@ async def test_sendpulse_refusal_falls_back_to_resend(monkeypatch) -> None:
 
     monkeypatch.setattr(activities, "_send_email", resend)
     monkeypatch.setattr(activities, "_unsubscribed", subscribed)
-    settings = SimpleNamespace(crm_email_provider="sendpulse", crm_booking_url=None, environment="production",
+    settings = SimpleNamespace(crm_email_provider="sendpulse", crm_email_reply_to=None, crm_email_contact="business@x.y",
+                               environment="production",
                                crm_test_recipients="", crm_video_links="{}",
                                api_public_base_url="https://api.example.sa", crm_unsubscribe_secret="s" * 40)
     ref = await activities._campaign_email(settings, {"email": "sara@elite.sa", "name": "سارة", "webinar": {}})
@@ -225,7 +226,7 @@ def test_matrix_emails_use_the_academy_design_with_logo_only_and_dark_mode() -> 
     from app.modules.messaging.infrastructure.b2b_emails import SalesEmailContext, build_sales_email
 
     ctx = SalesEmailContext(recipient_name="سارة", company="النخبة", rep_name="إبراهيم", meeting_date="الخميس 10 ديسمبر 2026",
-                            meeting_time="11:00 ص", meeting_link="https://meet.google.com/x", booking_url="https://b.k/x")
+                            meeting_time="11:00 ص", meeting_link="https://meet.google.com/x", reply_url="mailto:rep@x.y?subject=x")
     email = build_sales_email(_academy_settings("https://cdn.example/email/"), "meeting_confirmed", to_email="a@b.c", ctx=ctx)
     assert "expert-card.png" not in email.html  # no photos in emails, only the logo
     assert "prefers-color-scheme: dark" in email.html and "ma-logo-coral-white.png" in email.html
@@ -254,7 +255,7 @@ def test_no_email_carries_an_image_but_the_logo() -> None:
     from app.modules.messaging.infrastructure.b2b_emails import MESSAGES, SalesEmailContext, build_sales_email
 
     ctx = SalesEmailContext(recipient_name="سارة", company="النخبة", rep_name="إبراهيم", meeting_date="الخميس 10 ديسمبر 2026",
-                            meeting_time="11:00 ص", meeting_link="https://meet.google.com/x", booking_url="https://b.k/x",
+                            meeting_time="11:00 ص", meeting_link="https://meet.google.com/x", reply_url="mailto:rep@x.y?subject=x",
                             proposal_url="https://x.y/p")
     for key in MESSAGES:
         try:

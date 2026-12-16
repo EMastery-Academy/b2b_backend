@@ -10,6 +10,12 @@ hand the hesitant-customer follow-ups to ``HesitantSequenceWorkflow``:
 
 Journeys started before v2 replay the v1 behaviour below unchanged.
 
+Editable journeys (``journey_flows`` in ``crm_load_lead``, 2026-12): the messages below are drawn as
+graphs staff edit (domain/journey_flows.py). This workflow still decides *when* something happened
+(registered, meeting set, missed, attended, no answer) and starts that moment's graph as its own
+``JourneyFlowWorkflow``; rep tasks and escalations stay here. A journey loaded before the flag existed
+keeps sending its messages itself.
+
 Matrix mode (``CRM_MATRIX_ONLY``, default) — rows 1–12 of b2b_sales_academy/automations.txt:
 
     form            -> tag SA-Registered, welcome email (1) + WhatsApp (2)
@@ -125,6 +131,9 @@ class LeadJourneyWorkflow:
         self._prev_stage: str | None = None
         self._prev_missed = False
         self._v2 = False  # hesitant-customer sequences (patch crm-sequences-v2)
+        self._flows = False  # messages run as editable journeys (recorded in crm_load_lead)
+        self._meeting_run: str | None = None  # workflow id of the current meeting's journey
+        self._meeting_runs = 0
         # no-answer ladder (patch crm-no-answer-v1, decided the first time a No Answer status is seen)
         self._na: bool | None = None
         self._status_id: str | None = None
@@ -157,6 +166,7 @@ class LeadJourneyWorkflow:
             "cancelled": self._cancelled,
             "replied": self._replied,
             "v2": self._v2,
+            "flows": self._flows,
             "status_id": self._status_id,
             "no_answer": self._ladder if self._na else None,
         }
@@ -170,6 +180,7 @@ class LeadJourneyWorkflow:
             crm_load_lead, lead_id, start_to_close_timeout=timedelta(minutes=2), retry_policy=STATE_RETRY
         )
         self._matrix = bool(self._lead.get("matrix_only"))
+        self._flows = self._v2 and self._matrix and bool(self._lead.get("journey_flows"))
         self._scale = float(self._lead.get("time_scale") or 1.0)
         self._meeting_minutes = int(self._lead.get("meeting_minutes") or 30)
         self._stage = self._lead["stage"]
@@ -220,7 +231,9 @@ class LeadJourneyWorkflow:
         self._step = "onboarding"
         now = workflow.now()
         await self._do(lead_id, "duplicate_check", "duplicate_check")
-        if self._matrix:
+        if self._flows:
+            await self._start_journey(lead_id, "registered", now)
+        elif self._matrix:
             await self._do(lead_id, "r01:tag", "tag", {"tag": Tag.REGISTERED.value, "row": 1})
             await self._do(lead_id, "welcome_email", "email", {"template": "lead_welcome"})
             await self._do(lead_id, "welcome_whatsapp", "whatsapp", {"template": "sa_welcome"})
@@ -333,7 +346,10 @@ class LeadJourneyWorkflow:
         entered_missed = self._missed and not self._prev_missed
         if (entered_reschedule or entered_missed) and meeting and meeting not in self._dead_meetings:
             self._dead_meetings.append(meeting)
-        if entered_missed and (meeting is None or self._attended_meeting != meeting):
+        thanked = self._attended_meeting == meeting
+        if thanked and self._flows and meeting and workflow.now() < self._meeting_end(meeting) + self._d(timedelta(hours=1)):
+            thanked = False  # corrected before the thank-you went out: its journey stops, the no-show one starts
+        if entered_missed and (meeting is None or not thanked):
             anchor = workflow.now()
             if meeting:
                 if self._v2:  # sequence B: WhatsApp 30 minutes after the meeting time, at the earliest
@@ -354,10 +370,17 @@ class LeadJourneyWorkflow:
         meeting = self._last_meeting
         if not meeting or self._attended_meeting == meeting or meeting in self._dead_meetings:
             return None
+        if self._flows:
+            return workflow.now()  # the journey itself waits for its moment after the meeting
         return max(workflow.now(), self._meeting_end(meeting) + self._d(timedelta(hours=1)))
 
     async def _send_attended(self, lead_id: str, meeting: str) -> None:
         self._attended_meeting = meeting
+        if self._flows:
+            await self._start_journey(
+                lead_id, "attended", self._meeting_end(meeting) if meeting else workflow.now(),
+                ref=sequence_ref(meeting or None), meeting_at=meeting or None)
+            return
         guard = await self._do(lead_id, f"r08:tag:{meeting}", "tag", {"tag": Tag.ATTENDED.value, "row": 8})
         if guard.get("detail") == "already_tagged":
             return  # the deal journey already thanked the customer (deal moved to "تم الاجتماع")
@@ -374,6 +397,14 @@ class LeadJourneyWorkflow:
         if ref:
             params["ref"] = ref
         await self._do(lead_id, key or f"seq:{sequence.value}", "start_sequence", params)
+
+    async def _start_journey(self, lead_id: str, journey: str, anchor: datetime, *, ref: str | None = None, **extra) -> str | None:
+        """Start an editable journey once per ``ref``; returns its workflow id (None = switched off)."""
+        params = {"journey": journey, "anchor": iso(anchor), **{k: v for k, v in extra.items() if v is not None}}
+        if ref:
+            params["ref"] = ref
+        result = await self._do(lead_id, f"journey:{journey}" + (f":{ref}" if ref else ""), "start_journey", params)
+        return result.get("ref")
 
     async def _attended_after_conversion(self, lead_id: str) -> None:
         """Converted = attended: thanks one hour after the meeting ends (rows 8–9)."""
@@ -457,7 +488,7 @@ class LeadJourneyWorkflow:
         if self._meeting_live() and meeting:
             start = datetime.fromisoformat(meeting)
             known = datetime.fromisoformat(self._meeting_known_since.get(meeting, meeting))
-            for row in phase("reminders"):
+            for row in () if self._flows else phase("reminders"):
                 due = start - self._d(row.offset)
                 if due > known:  # only reminders still ahead when the meeting was booked
                     timers.append((due, f"{row.step}:{meeting}", ("reminder", row)))
@@ -540,6 +571,9 @@ class LeadJourneyWorkflow:
             await self._send_attended(lead_id, self._last_meeting or "")
         elif kind == "noshow_sequence":  # v2: sequence B owns the no-show follow-ups
             anchor = datetime.fromisoformat(self._noshow["anchor"]) if self._noshow else workflow.now()
+            if self._flows:
+                await self._start_journey(lead_id, "noshow", anchor, ref=str(row))
+                return
             await self._start_sequence(lead_id, Sequence.NOSHOW, anchor, key=key, ref=str(row))
         elif kind == "noshow":  # rows 10–12
             if row.tag is not None and row.channel != "action":
@@ -560,11 +594,11 @@ class LeadJourneyWorkflow:
             return  # matrix messages hang off the meeting / attendance, not status entry
         tag = f"enter:{stage}#{count}"
         if stage == LeadStage.CONTACT_ATTEMPT:
-            # "Call attempts": we tried to reach you + booking link.
+            # "Call attempts": we tried to reach you, send us a time.
             await self._do(lead_id, f"{tag}:email", "email", {"template": "lead_call_attempt"})
             await self._do(lead_id, f"{tag}:whatsapp", "whatsapp", {"template": "lead_call_attempt"})
         elif stage == LeadStage.MEETING_RESCHEDULE:
-            # "Meeting Postponed / Missed": reschedule + booking link; reminders already stopped.
+            # "Meeting Postponed / Missed": ask for another time; reminders already stopped.
             await self._do(lead_id, f"{tag}:email", "email", {"template": "meeting_reschedule"})
             await self._do(lead_id, f"{tag}:whatsapp", "whatsapp", {"template": "meeting_reschedule"})
 
@@ -580,12 +614,17 @@ class LeadJourneyWorkflow:
             return
         self._na_entries.append(self._no_answer_key())
         self._step = f"no_answer_{ladder['level']}"
+        if self._flows:
+            await self._start_journey(
+                lead_id, "no_answer", workflow.now(), ref=f"{ladder['level']}-{sequence_ref(self._status_since)}",
+                level=int(ladder["level"]), status=ladder["status"])
+            return
         await self._do(lead_id, "no_answer:tag", "tag", {"tag": Tag.NO_ANSWER.value})
         await self._do(lead_id, f"no_answer:{self._no_answer_key()}", "whatsapp", {"template": "sa_no_answer"})
 
     def _no_answer_timers(self) -> list[tuple[datetime, str, object]]:
         ladder = self._ladder
-        if not self._na or not ladder or not ladder.get("move_to") or not self._status_since:
+        if self._flows or not self._na or not ladder or not ladder.get("move_to") or not self._status_since:
             return []
         due = datetime.fromisoformat(self._status_since) + self._d(timedelta(seconds=float(ladder["move_after_seconds"])))
         return [(due, f"no_answer_move:{self._no_answer_key()}", ("no_answer_move", dict(ladder)))]
@@ -620,6 +659,16 @@ class LeadJourneyWorkflow:
             self._step = "meeting_confirmed"
             moved = bool(self._confirmed_meeting)
             params = {"template": "meeting_confirmed", "meeting_at": meeting}
+            if workflow.patched("crm-google-meet-v1"):
+                # A date typed in the CRM gets its calendar event and Meet link before we confirm it.
+                await self._do(lead_id, f"meeting_event:{meeting}", "ensure_meeting", {"meeting_at": meeting})
+            if self._flows:
+                self._meeting_runs += 1
+                self._meeting_run = await self._start_journey(
+                    lead_id, "meeting", workflow.now(), ref=f"{sequence_ref(meeting)}-{self._meeting_runs}",
+                    meeting_at=meeting, moved=moved, status=self._status_id, replaces=self._meeting_run)
+                self._confirmed_meeting = meeting
+                return
             if self._matrix:
                 await self._do(lead_id, f"r03:tag:{meeting}", "tag", {"tag": Tag.BOOKED.value, "row": 3})
                 await self._do(lead_id, f"meeting_confirmed:{meeting}", "email", params)

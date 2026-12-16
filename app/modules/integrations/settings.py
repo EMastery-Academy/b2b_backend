@@ -33,6 +33,19 @@ class IntegrationsSettings(BaseSettings):
     # Account API URL (Settings -> Developer), e.g. https://<account>.api-us1.com
     activecampaign_b2b_url: str | None = Field(default=None, validation_alias="ACTIVECAMPAIGN_B2B_URL")
     activecampaign_b2b_key: str | None = Field(default=None, validation_alias="ACTIVECAMPAIGN_B2B_KEY")
+    # Google Meet: staff-scheduled meetings on the host's own Google Calendar
+    # (sales/application/meetings.py). On by default; false is a kill switch. Without the OAuth client
+    # below nothing is connected and the journeys use the meeting link typed in the CRM, as before.
+    # provider: google | simulator (local only, refused in production).
+    google_meet_enabled: bool = True
+    meeting_provider: str = "google"
+    google_client_id: str | None = Field(default=None, validation_alias="GOOGLE_CLIENT_ID")
+    google_client_secret: str | None = Field(default=None, validation_alias="GOOGLE_CLIENT_SECRET")
+    # Fernet key that encrypts the hosts' refresh tokens; several keys, comma separated, to rotate.
+    google_token_key: str | None = Field(default=None, validation_alias="GOOGLE_TOKEN_KEY")
+    # Only accounts of this Google Workspace domain may be connected as hosts. Empty = any.
+    google_workspace_domain: str = "emasteryacademy.com"
+    google_timeout_seconds: float = Field(default=15.0, gt=0)
     # Frappe CRM (adapter not implemented yet; selecting it answers 503).
     frappe_crm_url: str | None = None
     frappe_crm_api_key: str | None = None

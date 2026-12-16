@@ -15,6 +15,7 @@ import json
 import logging
 import re
 
+from app.core.booking_links import BLOCKED_REASON, contains_booking_link
 from app.core.config import Settings
 from app.modules.integrations.domain.conventions import same_phone
 from app.modules.messaging.infrastructure.b2b_emails import SalesEmailContext, build_sales_email
@@ -93,7 +94,11 @@ async def published_documents(keys: list[str]) -> dict[str, dict]:
 async def build(settings: Settings, key: str, *, to_email: str, ctx: SalesEmailContext):
     """The key's published email-studio document when there is one, else its code builder."""
     document = (await published_documents([key])).get(key)
-    return build_sales_email(settings, key, to_email=to_email, ctx=ctx, document=document)
+    email = build_sales_email(settings, key, to_email=to_email, ctx=ctx, document=document)
+    if contains_booking_link(email.html) or contains_booking_link(email.text):
+        logger.error("crm_email_booking_link_blocked", extra={"template": key})
+        raise EmailSkipped(BLOCKED_REASON)
+    return email
 
 
 async def send_via_resend(settings: Settings, to_email: str, key: str, ctx: SalesEmailContext) -> str:

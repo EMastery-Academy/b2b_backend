@@ -8,7 +8,7 @@ template (``b2b_sales_academy_email.html.j2``)::
      "theme": {"accent"?: "#rrggbb", "header"?: "logo" | "none"},
      "blocks": [{"type": "text", "lines": [...], "tone": "body"}, ...]}
 
-Text may carry merge tags (``{name}``, ``{company}``, ``{booking_url}``, ``{links.articles}``,
+Text may carry merge tags (``{name}``, ``{company}``, ``{reply_url}``, ``{links.articles}``,
 ``{webinar.title}``…), filled from the send context. Blocks may say ``"when": "<tag>"`` (kept only
 when the tag has a value) or ``"unless": "<tag>"``. Pure: no I/O, no infrastructure imports.
 
@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 from typing import Any
+
+from app.core.booking_links import BLOCKED_MESSAGE, contains_booking_link
 
 SCHEMA_VERSION = 1
 MAX_BLOCKS = 60
@@ -54,7 +56,7 @@ VARIABLES: dict[str, dict[str, str]] = {
     "meeting_when": {"label": "التاريخ والوقت", "sample": "الخميس 10 ديسمبر 2026 الساعة 11:00 ص"},
     "meeting_link": {"label": "رابط الاجتماع", "sample": "https://meet.google.com/abc-defg-hij"},
     "calendar_url": {"label": "رابط التقويم", "sample": "https://calendar.google.com/calendar/render"},
-    "booking_url": {"label": "رابط الحجز", "sample": "https://business.sales.emasteryacademy.com/book"},
+    "reply_url": {"label": "الرد بالوقت المناسب", "sample": "mailto:sara@example.com?subject=meeting"},
     "proposal_url": {"label": "رابط العرض", "sample": "https://business.sales.emasteryacademy.com/offer/x"},
     "offer_url": {"label": "صفحة العرض", "sample": "https://business.sales.emasteryacademy.com/offer/x"},
     "onboarding_url": {"label": "صفحة الانضمام", "sample": "https://business.sales.emasteryacademy.com/start/x"},
@@ -173,6 +175,8 @@ class _Checker:
         value = str(value)
         if len(value) > limit:
             self.fail(path, f"longer than {limit} characters")
+        if contains_booking_link(value):
+            self.fail(path, BLOCKED_MESSAGE)
         for tag in tags_in(value):
             if not known_tag(tag):
                 self.fail(path, f"unknown merge tag {{{tag}}}")
@@ -186,7 +190,7 @@ class _Checker:
             return value
         if TAG_RE.match(value) and value.startswith("{"):
             return value  # a link tag, maybe followed by a path or query
-        self.fail(path, "must start with https:// or a link tag such as {booking_url}")
+        self.fail(path, "must start with https:// or a link tag such as {reply_url}")
         return value
 
     def lines(self, path: str, value: Any, *, required: bool = True) -> list[str]:

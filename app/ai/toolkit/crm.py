@@ -218,7 +218,7 @@ FIELDS_HELP = ('Neutral names: title, first_name, last_name, company, position, 
                'phones [list], website, assignee_id, source_id, source_description, amount, currency, '
                'country_code (lead); title, comments, assignee_id, amount, currency, source_id, '
                'source_description, contact_id (deal). Also custom fields by their key (meeting_at, '
-               'booking_link …) or a writable UF_CRM_* code from crm_fields. emails/phones replace the list.')
+               'meeting_link …) or a writable UF_CRM_* code from crm_fields. emails/phones replace the list.')
 
 
 class UpdateRecordIn(RecordIn):

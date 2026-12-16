@@ -84,11 +84,20 @@ def test_validation_whitelists_fields_and_normalizes() -> None:
     doc = docs.validate_document({
         "meta": {"subject": "س", "script": "<x>"},
         "theme": {"accent": "#FF0000", "header": "none"},
-        "blocks": [{"type": "text", "lines": ["أ"], "onclick": "x"}, {"type": "button", "label": "ب", "url": "{booking_url}?a=1"}],
+        "blocks": [{"type": "text", "lines": ["أ"], "onclick": "x"}, {"type": "button", "label": "ب", "url": "{proposal_url}?a=1"}],
     })
     assert "script" not in doc["meta"] and "onclick" not in doc["blocks"][0]
     assert doc["theme"] == {"accent": "#ff0000", "header": "none"}
     assert doc["blocks"][1]["style"] == "coral"
+
+
+def test_the_retired_booking_page_is_refused_and_old_documents_still_render() -> None:
+    for url in ("https://emastryacademy.bitrix24.site/a/?b24form_user=1.x", "{booking_url}"):
+        with pytest.raises(docs.DocumentError):
+            docs.validate_document(_doc({"type": "button", "label": "احجز", "url": url}))
+    stored = _doc({"type": "button", "label": "احجز", "url": "{booking_url}"})  # published before the change
+    ctx = SalesEmailContext(recipient_name="س", reply_url="mailto:rep@x.y")
+    assert studio.document_message(stored, ctx).blocks[0]["url"] == "mailto:rep@x.y"
 
 
 def test_bad_accent_and_empty_document_are_refused() -> None:
@@ -104,7 +113,7 @@ def test_bad_accent_and_empty_document_are_refused() -> None:
 def test_merge_tags_fallbacks_and_dropped_links() -> None:
     doc = docs.validate_document(_doc(
         {"type": "salutation"},
-        {"type": "text", "lines": ["أهلًا بـ{company}", "احجزوا من هنا: {booking_url}", "مع {rep_name}"]},
+        {"type": "text", "lines": ["أهلًا بـ{company}", "احجزوا من هنا: {reply_url}", "مع {rep_name}"]},
         {"type": "button", "label": "العرض", "url": "{proposal_url}"},
         {"type": "links", "items": [["التقويم", "{calendar_url}"], ["الموقع", "https://x.y"]]},
         {"type": "text", "lines": ["للعملاء الذين حجزوا"], "when": "meeting_date"},
@@ -126,8 +135,8 @@ def test_a_tag_holding_a_list_becomes_one_line_per_item() -> None:
 
 
 def test_marketing_links_go_through_the_click_tracker() -> None:
-    doc = docs.validate_document(_doc({"type": "button", "label": "احجز", "url": "{booking_url}"}))
-    ctx = SalesEmailContext(recipient_name="س", booking_url="https://b.k/x", link_wrap=lambda url: "https://t.k/r?u=" + url)
+    doc = docs.validate_document(_doc({"type": "button", "label": "احجز", "url": "{reply_url}"}))
+    ctx = SalesEmailContext(recipient_name="س", reply_url="https://b.k/x", link_wrap=lambda url: "https://t.k/r?u=" + url)
     assert studio.document_message(doc, ctx).blocks[0]["url"] == "https://t.k/r?u=https://b.k/x"
 
 
@@ -138,9 +147,9 @@ def test_theme_reaches_the_template() -> None:
 
 
 def test_image_block_renders_and_links() -> None:
-    doc = docs.validate_document(_doc({"type": "image", "src": "https://cdn.example/a.png", "alt": "صورة", "href": "{booking_url}", "width": 300}))
+    doc = docs.validate_document(_doc({"type": "image", "src": "https://cdn.example/a.png", "alt": "صورة", "href": "{reply_url}", "width": 300}))
     email = build_sales_email(_settings(), "nurture_1", to_email="a@b.c",
-                              ctx=SalesEmailContext(recipient_name="س", booking_url="https://b.k/x"), document=doc)
+                              ctx=SalesEmailContext(recipient_name="س", reply_url="https://b.k/x"), document=doc)
     assert 'src="https://cdn.example/a.png"' in email.html and "https://b.k/x" in email.html
 
 
@@ -148,4 +157,4 @@ def test_marketing_seed_uses_the_copy_or_a_brief() -> None:
     doc = studio.marketing_seed({"subject": "س", "heading": "ع", "lines": ["سطر"], "button_label": "زر", "button_url": None}, "mkt_x")
     assert doc["meta"]["subject"] == "س" and doc["blocks"][1]["lines"] == ["سطر"]
     blank = studio.marketing_seed(None, "mkt_y")
-    assert blank["meta"]["subject"] == "mkt_y" and blank["blocks"][2]["url"] == "{booking_url}"
+    assert blank["meta"]["subject"] == "mkt_y" and blank["blocks"][2]["url"] == "{reply_url}"

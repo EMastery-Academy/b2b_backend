@@ -15,6 +15,11 @@
 v2 (patch ``crm-sequences-v2``): deals first seen after the v2 deploy hand the quote follow-ups
 (old rows 15–17) to sequence D and start sequence C on "تم الاجتماع" (HesitantSequenceWorkflow).
 
+Editable journeys (``journey_flows`` in the first ``crm_sync_deal``, 2026-12): the customer messages of
+the meeting, meeting-held, proposal and won stages are graphs staff edit (domain/journey_flows.py),
+each run by its own ``JourneyFlowWorkflow``; rep tasks stay here. A deal first read before the flag
+existed keeps sending them itself.
+
 ``customer_replied`` (WhatsApp reply poller) stops the automated customer chasers of the
 stage the deal is in when the customer answers (meeting held, proposal, hesitant, lost);
 stage-entry messages, rep tasks and meeting reminders still go out. A later stage starts
@@ -33,7 +38,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from app.modules.sales.domain.automation_matrix import Sequence, Tag, phase, scaled
+    from app.modules.sales.domain.automation_matrix import Sequence, Tag, phase, scaled, sequence_ref
     from app.modules.sales.domain.models import DEAL_TERMINAL, DealStage
     from app.modules.sales.domain.policies import (
         DEAL_BASELINE_AFTER,
@@ -100,6 +105,9 @@ class DealJourneyWorkflow:
         self._scale = 1.0
         self._baseline: str | None = None  # stage the deal was already in when first seen: no messages
         self._v2 = False  # hesitant-customer sequences (patch crm-sequences-v2)
+        self._flows = False  # messages run as editable journeys
+        self._meeting_run: str | None = None
+        self._meeting_runs = 0
 
     @workflow.signal
     async def bitrix_changed(self) -> None:
@@ -143,6 +151,12 @@ class DealJourneyWorkflow:
         self._snapshot = await self._sync()
         self._matrix = bool(self._snapshot.get("matrix_only"))
         self._scale = float(self._snapshot.get("time_scale") or 1.0)
+        if carried:
+            self._flows = bool(carried.get("flows"))
+            self._meeting_run = carried.get("meeting_run")
+            self._meeting_runs = int(carried.get("meeting_runs") or 0)
+        else:
+            self._flows = self._v2 and self._matrix and bool(self._snapshot.get("journey_flows"))
         if not self._snapshot.get("exists"):
             return "missing"
         if not self._snapshot.get("tracked"):
@@ -292,6 +306,11 @@ class DealJourneyWorkflow:
     async def _enter_matrix(self, stage: str, tag: str, calendar: BusinessCalendar) -> None:
         """Automation matrix rows 8–9 (meeting held), 14 (quote) and 18–19 (won)."""
         now = workflow.now()
+        if self._flows and stage in (DealStage.MEETING_HELD, DealStage.PROPOSAL, DealStage.WON):
+            journey = {DealStage.MEETING_HELD: "attended", DealStage.PROPOSAL: "quote", DealStage.WON: "won"}[stage]
+            await self._start_journey(f"{tag}:journey", journey, now, ref=f"deal{self._deal_id}-{self._entries[stage]}",
+                                      links=self._links() or None)
+            return
         if stage == DealStage.MEETING_HELD:
             # The lead journey normally thanks the customer; the SA-Attended tag makes it once.
             guard = await self._step(f"{tag}:tag", "tag", {"tag": Tag.ATTENDED.value, "row": 8})
@@ -333,6 +352,11 @@ class DealJourneyWorkflow:
             params["ref"] = ref
         await self._step(step_key, "start_sequence", params)
 
+    async def _start_journey(self, step_key: str, journey: str, anchor: datetime, *, ref: str, **extra) -> str | None:
+        params = {"journey": journey, "anchor": iso(anchor), "ref": ref,
+                  **{k: v for k, v in extra.items() if v is not None}}
+        return (await self._step(step_key, "start_journey", params)).get("ref")
+
     async def _lost_event(self, tag: str) -> None:
         """deal_lost -> ActiveCampaign (B2B-05 reactivation). Patched: journeys that handled a
         loss before this step existed replay without it."""
@@ -355,6 +379,16 @@ class DealJourneyWorkflow:
         if not meeting or meeting == self._confirmed_meeting:
             return
         if datetime.fromisoformat(meeting) <= workflow.now():
+            self._confirmed_meeting = meeting
+            return
+        if workflow.patched("crm-google-meet-v1"):
+            await self._step(f"meeting_event:{meeting}", "ensure_meeting", {"meeting_at": meeting})
+        if self._flows:
+            self._meeting_runs += 1
+            ref = f"deal{self._deal_id}-{sequence_ref(meeting)}-{self._meeting_runs}"
+            self._meeting_run = await self._start_journey(
+                f"journey:meeting:{ref}", "meeting", workflow.now(), ref=ref, meeting_at=meeting,
+                moved=bool(self._confirmed_meeting), replaces=self._meeting_run)
             self._confirmed_meeting = meeting
             return
         await self._step(f"meeting_confirmed:{meeting}", "email", {"template": "meeting_confirmed", "meeting_at": meeting})
@@ -389,7 +423,7 @@ class DealJourneyWorkflow:
                 for i in range(1, NEGOTIATION_TASK_MAX + 1):
                     due = self._bdays(calendar, entered, NEGOTIATION_TASK_EVERY_DAYS * i)
                     timers.append((due, f"negotiation_task_{i}#{n}", ("rep_task:negotiation",)))
-            elif stage == DealStage.MEETING and self._snapshot.get("meeting_at"):
+            elif stage == DealStage.MEETING and self._snapshot.get("meeting_at") and not self._flows:
                 meeting = datetime.fromisoformat(self._snapshot["meeting_at"])
                 for row in phase("reminders"):
                     due = meeting - scaled(row.offset, self._scale)
@@ -476,6 +510,9 @@ class DealJourneyWorkflow:
             "replied_at": self._replied_at,
             "baseline": self._baseline,
             "v2": self._v2,
+            "flows": self._flows,
+            "meeting_run": self._meeting_run,
+            "meeting_runs": self._meeting_runs,
         }
 
     async def _sync(self) -> dict:

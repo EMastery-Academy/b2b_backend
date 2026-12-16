@@ -356,7 +356,7 @@ async def list_steps(
     offset: Annotated[int, Query(ge=0)] = 0,
     step_status: Annotated[str | None, Query(alias="status", max_length=20)] = None,
     action: Annotated[str | None, Query(max_length=40)] = None,
-    kind: Literal["lead", "deal", "marketing", "sequence", "nurture", "campaign"]
+    kind: Literal["lead", "deal", "marketing", "sequence", "journey", "nurture", "campaign"]
     | None = None,
     since: datetime | None = None,
     _: AdminUser = Depends(_read),
@@ -367,6 +367,7 @@ async def list_steps(
         "deal": "crm-deal-",
         "marketing": "crm-mkt-",
         "sequence": "crm-seq-",
+        "journey": "crm-journey-",
         "nurture": "crm-nurture-",
         "campaign": "crm-webinar-",
     }.get(kind or "")

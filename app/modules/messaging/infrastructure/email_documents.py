@@ -55,7 +55,9 @@ def context_values(ctx: SalesEmailContext) -> dict[str, Any]:
         "meeting_when": em._when(ctx) or None,
         "meeting_link": ctx.meeting_link,
         "calendar_url": ctx.calendar_url,
-        "booking_url": ctx.booking_url,
+        "reply_url": ctx.reply_url,
+        # Documents published before the booking page was retired: their button becomes the reply.
+        "booking_url": ctx.reply_url,
         "proposal_url": ctx.proposal_url,
         "offer_url": extra.get("offer_url"),
         "onboarding_url": extra.get("onboarding_url"),
@@ -180,7 +182,7 @@ def _seed_context() -> SalesEmailContext:
         meeting_link="{meeting_link}",
         calendar_url="{calendar_url}",
         proposal_url="{proposal_url}",
-        booking_url="{booking_url}",
+        reply_url="{reply_url}",
         links=_Tags("links"),
         crm_url="{crm_url}",
         source="{source}",
@@ -223,7 +225,7 @@ def _classic_blocks(message: Message) -> list[dict[str, Any]]:
     if message.steps:
         out.append({"type": "numbered", "title": message.steps_title, "items": list(message.steps)})
     if message.action_url:
-        out.append({"type": "button", "label": message.action_label or em.BOOK_LABEL, "url": message.action_url})
+        out.append({"type": "button", "label": message.action_label or em.REPLY_LABEL, "url": message.action_url})
     if message.buttons:
         out.append({"type": "links", "items": [list(pair) for pair in message.buttons]})
     if message.closing_lines:
@@ -295,7 +297,7 @@ def marketing_seed(row: dict[str, Any] | None, key: str) -> dict[str, Any]:
     """A ``mkt_*`` key as a draft: its crm.marketing_templates copy, else an empty brief."""
     row = row or {}
     lines = [str(line) for line in row.get("lines") or []] or ["اكتبوا نص الرسالة هنا."]
-    button_url = str(row.get("button_url") or "{booking_url}")
+    button_url = str(row.get("button_url") or "{reply_url}")
     return docs.validate_document({
         "schema_version": docs.SCHEMA_VERSION,
         "meta": {"subject": row.get("subject") or key, "eyebrow": em.ACADEMY, "heading": row.get("heading") or row.get("subject") or key},
@@ -303,8 +305,8 @@ def marketing_seed(row: dict[str, Any] | None, key: str) -> dict[str, Any]:
         "blocks": [
             {"type": "salutation"},
             {"type": "text", "lines": lines},
-            {"type": "button", "label": row.get("button_label") or "احجزوا جلسة تعريفية",
-             "url": button_url if button_url.startswith(("https://", "{")) else "{booking_url}"},
+            {"type": "button", "label": row.get("button_label") or "اطلبوا جلسة تعريفية",
+             "url": button_url if button_url.startswith(("https://", "{")) else "{reply_url}"},
             {"type": "signature", "lines": [em.TEAM]},
         ],
     })
@@ -330,7 +332,7 @@ def preview_context(sample: str = "lead") -> SalesEmailContext:
         meeting_link=v["meeting_link"],
         calendar_url=v["calendar_url"],
         proposal_url=v["proposal_url"] if sample == "deal" else None,
-        booking_url=v["booking_url"],
+        reply_url=v["reply_url"],
         links={name: "https://business.sales.emasteryacademy.com/" + name
                for name in ("articles", "free_product", "case_study", "offer", "review")},
         crm_url=v["crm_url"],

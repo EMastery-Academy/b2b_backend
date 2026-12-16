@@ -131,7 +131,6 @@ async def catalog(_: AdminUser = Depends(_read), settings: Settings = Depends(ge
             "deal_meeting": settings.crm_meeting_field,
             "meeting_link": settings.crm_meeting_link_field,
             "tags": settings.crm_tags_field,
-            "booking_link": settings.crm_booking_link_field,
         },
         "next": "POST /admin/crm/stages/sync once, so the stage map knows the simulated statuses",
     }

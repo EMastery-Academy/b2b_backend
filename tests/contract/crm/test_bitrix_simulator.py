@@ -22,7 +22,7 @@ EVENTS = {
     (EntityKind.DEAL, "deleted"): "ONCRMDEALDELETE",
 }
 FIELD_MAP = {
-    CustomField.BOOKING_LINK: "UF_CRM_1775660373352",
+    CustomField.MEETING_LINK: "UF_CRM_1775669550210",
     CustomField.TAGS: "UF_CRM_SA_TAGS",
     CustomField.REPLIED: "UF_CRM_SA_REPLIED",
 }

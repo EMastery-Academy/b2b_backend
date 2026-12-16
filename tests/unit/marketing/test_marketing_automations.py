@@ -114,7 +114,7 @@ def test_marketing_copy_fills_placeholders():
     ctx = SalesEmailContext(
         recipient_name="سارة",
         company="شركة النخبة",
-        booking_url="https://book.example/",
+        reply_url="https://book.example/",
         extra={"content": {"subject": "{name}، خطوة لـ {company}", "lines": ["دعاك {invited_by} {unknown}", "{"]},
                "invited_by": "أحمد"},
     )
@@ -529,7 +529,7 @@ async def test_known_visitor_starts_and_page_visits_score(hooked):
 def _mail_settings(**overrides):
     values = dict(
         environment="development", crm_test_recipients="sara@elite.sa", crm_unsubscribe_secret=SECRET,
-        api_public_base_url="https://api.example.com", crm_booking_url="https://business.example.com/book",
+        api_public_base_url="https://api.example.com", crm_landing_form_url="https://business.example.com/#booking",
         crm_email_provider="sendpulse", crm_video_links="{}",
     )
     values.update(overrides)
@@ -599,8 +599,8 @@ async def test_email_uses_the_variant_and_tracks_the_click(mail):
     assert ref == "sendpulse-email:1"
     (to, sent_template, ctx), = mail
     assert to == "sara@elite.sa" and sent_template == VARIANT and ctx.recipient_name == "سارة"
-    assert ctx.booking_url.startswith("https://api.example.com/api/v1/crm/r?t=")
-    assert read_click_token(SECRET, ctx.booking_url.split("t=", 1)[1])["u"].startswith("https://business.example.com/book")
+    assert ctx.reply_url.startswith("https://api.example.com/api/v1/crm/r?t=")
+    assert read_click_token(SECRET, ctx.reply_url.split("t=", 1)[1])["u"].startswith("https://business.example.com/")
     assert ctx.unsubscribe_url and MailRepo.marked == [intent.email_key("sara@elite.sa")]
 
 

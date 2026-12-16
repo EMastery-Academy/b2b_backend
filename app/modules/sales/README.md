@@ -43,7 +43,7 @@ messages described in §3–§4. Internal rep tasks and escalations stay on.
 | # | Stage | When | Channel | Message key | Tag | Runs in |
 |---|---|---|---|---|---|---|
 | 1–2 | Form submitted | now | email / WA | `lead_welcome` / `sa_welcome` | SA-Registered | LeadJourney (then starts sequence A) |
-| 3–4 | Meeting booked (lead meeting field set) | now; again if moved | email / WA card (image) | `meeting_confirmed` / `sa_booked_card` | SA-Booked | LeadJourney |
+| 3–4 | Meeting booked (lead meeting field set) | now; again if moved | email / WA details | `meeting_confirmed` / `sa_booked_card` | SA-Booked | LeadJourney |
 | 5–7 | Before the meeting | −24 h / −3 h / −15 min | email / WA / WA | `meeting_reminder_24h` / `sa_reminder_3h` / `sa_reminder_15m` | — | LeadJourney |
 | 8–9 | Attended: lead → *Meeting Done* (`UC_MEETDONE`) or *Good Lead*, or deal → *تم الاجتماع* | meeting end + 1 h | email / WA | `attended_thanks` / `sa_attended_thanks` | SA-Attended (once per customer) | LeadJourney, else DealJourney; then sequence C |
 | — | Attendance not marked | meeting end | rep task | "سجّل حضور جلسة …" | — | LeadJourney |
@@ -155,9 +155,10 @@ The copy follows `automation_scripts.docx.md` in a Saudi register: «هلا {ا�
 UTILITY templates; the track-2 chasers are MARKETING.
 
 - Meta rejects a template that starts or ends with a variable, so some messages open with "مرحباً" or end with a closing line.
-- Until a draft is approved, the message uses the approved template it replaces: `welcomee`, `appointmentconfirm`, `appointmentmissed` or `followup`. With no such template, the message is skipped as `template_*`.
+- Until a draft is approved, the message uses the approved template it replaces: `appointmentconfirm`, `appointmentdelayed` or `followup`. With no such template, the message is skipped as `template_*`.
 - Submit the drafts with `POST /admin/crm/whatsapp/templates/submit`.
-- `sa_booked_card` has an image header. Create it by hand in SendPulse and set `CRM_WHATSAPP_BOOKED_IMAGE_URL`.
+- Meta does not let an approved text change: new wording gets a new template name (`…_v2`), and the message keys stay the same.
+- **No self-booking page.** Staff schedule every meeting. Booking prompts ask the customer to reply with a time (`{reply_url}` in emails = `mailto:` the rep). Links to `*.bitrix24.site` / `b24form` are refused in every editor and blocked again before sending (`booking_link_blocked`, `app/core/booking_links.py`).
 
 **Bitrix setup for the matrix:** `POST /admin/crm/setup/ensure?dry_run=true` checks for the lead status *Meeting Done*, the field `UF_CRM_SA_TAGS` and the checkbox `UF_CRM_SA_REPLIED` on leads and deals. Run it with `?dry_run=false` to create them, which needs an admin webhook.
 
@@ -220,6 +221,50 @@ the semantic `stage`. Every CRM sync of the lead and the hourly sweep fill it, a
 dashboard or MCP sets it right away. `GET /admin/crm/leads?bitrix_status=<id>` (`none` = not known
 yet) serves the dashboard board, which has one column per Bitrix lead status. The stage sync
 (`/stages/sync`, `/setup/ensure`) also forgets statuses that were deleted in Bitrix.
+
+### Meetings on Google Meet (2026-12-16)
+
+Customers no longer get a self-booking link. They reply with a suitable time, and staff set the meeting in one of two places:
+
+| Where | What happens |
+|---|---|
+| Dashboard (lead page or **Meetings**), or the `meetings_*` MCP tools | The event goes into the host's calendar, then date and Meet link are written to Bitrix in one update |
+| Bitrix (the rep fills the meeting date) | Before confirming, the journey's `ensure_meeting` step creates or moves the event and writes the link back |
+
+Either way the **journey** tells the customer (confirmation, then 24 h / 3 h / 15 min reminders), because it reacts to the date in the CRM. Cancellations and changes without a new date go through `MeetingNoticeWorkflow`. Google never emails customers (`sendUpdates=none`).
+
+- **Host**: the chosen one; else the record's rep, else `CRM_MEETING_FALLBACK_HOST_ID`, whichever has connected Google. With nobody connected the journey uses `CRM_REP_MEETING_LINKS` / `CRM_DEFAULT_MEETING_LINK` as before and leaves a note on the record.
+- **Connecting a host**: dashboard → Integrations → Google Meet hosts. The host signs in once; the refresh token is stored encrypted (`GOOGLE_TOKEN_KEY`). Losing that key means every host connects again.
+- **Google Cloud**: Calendar API enabled, audience *Internal* (an *External* app in testing loses its tokens after 7 days), redirect URI `{API_PUBLIC_BASE_URL}/api/v1/integrations/google/oauth/callback`.
+- **Reconciler**: every pass compares upcoming meetings with Bitrix and Google. A time changed in Google Calendar is written to Bitrix; a date cleared in Bitrix, a lost or a deleted lead removes the event; an event deleted in Google leaves a note for the rep.
+- **No booking links**: `app/core/booking_links.py` refuses `bitrix24.site` / `b24form` links in emails, WhatsApp templates and flows, when saved and again when sent. `scripts/scan_booking_links.py` searches stored content (read-only).
+
+Code: `application/meetings.py`, `presentation/meetings_router.py`, `integrations/infrastructure/google/`, migration `20270221_crm_meetings.sql`.
+
+### Editable journeys (2026-12-16)
+
+Staff edit **what** a customer gets and **when** in the dashboard (**Automations → Built-in journeys**), with the same visual builder as the marketing flows. The lead and deal workflows still decide **that** something happened (a registration, a meeting, a missed meeting…); each such moment starts one `JourneyFlowWorkflow` that runs the published graph.
+
+| Journey | Starts when | Default content |
+|---|---|---|
+| `registered` | The form arrives | Rows 1–2, then sequence A |
+| `meeting` | A meeting is set or moved | Rows 3–7 |
+| `noshow` | The lead is marked missed | Sequence B |
+| `attended` | The customer attended | Rows 8–9, then sequence C |
+| `quote` | The deal enters the proposal stage | Row 14, then sequence D |
+| `won` | The deal is won | Rows 18–19 |
+| `no_answer` | No Answer 1, 2 or 3 | The WhatsApp message and the timed status moves |
+| `nurture` | A sequence ends without an answer, or the nurture status | Nurture emails 1–3 |
+
+- **Nothing edited = the original journey.** `domain/journey_flows.py` builds the default graphs from `automation_matrix.py`.
+- **Publishing affects customers who enter from then on.** A run keeps the graph it started with. Turning a journey off stops its runs before their next step, and they do not resume.
+- **Stops that staff cannot remove**: a reply (WhatsApp is detected; for an email reply the rep ticks "customer replied"), unsubscribe, a booking or a stage change, at most one follow-up WhatsApp and one marketing email per customer per day, test recipients outside production, no self-booking link, only templates Meta approved.
+- **Reply detection** reads `crm.whatsapp_contacts`. `last_inbound_seen_at` starts as the time of *our* first send, so only a row with `replies > 0` is a reply.
+- **Waits** add up from the start of the journey. A step held for working hours or the daily limit does not push the later ones.
+- **Old runs**: customers who were mid-journey when this was released finish on the fixed sequences.
+- **Kill switch**: `CRM_JOURNEY_FLOWS_ENABLED=false` runs the fixed sequences for new customers. A missing table or an unreadable graph falls back to the original journey, so confirmations still go out.
+
+API `/admin/crm/journeys`, MCP tools `journeys.list/get/edit/switch`, tables `crm.journey_flows`, `crm.journey_flow_versions`, `crm.journey_runs` (migration `20270223_crm_journeys.sql`).
 
 ### Bitrix simulator (`CRM_BITRIX_MODE=simulate`)
 
@@ -439,7 +484,7 @@ stateDiagram-v2
 |---|---|---|
 | `duplicate_check` | Searches Bitrix leads/contacts with the same email or phone | Adds a timeline comment with links if any are found; never blocks |
 | `welcome_email` | Welcome email to the customer | Template `lead_welcome` |
-| `welcome_whatsapp` | WhatsApp template `welcomee` through the SendPulse API (§7) | Skipped if the template isn't approved or the phone is missing |
+| `welcome_whatsapp` | WhatsApp template `sa_welcome_v2` through the SendPulse API (§7) | Skipped if the template isn't approved or the phone is missing |
 | `rep_alert_email` | "New lead" email to the assigned rep | Template `internal_new_lead` |
 | `first_contact_task` | Task for the rep: call within **2 business hours** | Linked to the lead (`L_{id}`) |
 
@@ -454,15 +499,15 @@ journey re-reads the lead, then takes **one** of these branches:
 | Branch | Trigger | Action | Only when |
 |---|---|---|---|
 | Rep reminder | +1 business day | Task to the rep: "not contacted yet" | status still *New Lead*, no meeting booked |
-| Customer follow-up | +2 business days | Email `lead_followup` + WhatsApp `lead_followup` (+ booking link) | same |
+| Customer follow-up | +2 business days | Email `lead_followup` + WhatsApp `lead_followup` (asks for a suitable time) | same |
 | Manager escalation | +4 business days | Task + email `internal_escalation` to `CRM_MANAGER_USER_ID` | *New Lead* or *Call attempts*, no meeting booked |
-| **Call attempts** | Rep moves the lead to *Call attempts* | Email + WhatsApp `lead_call_attempt` ("we tried to reach you" + booking link); the reminder and customer follow-up above stop | — |
+| **Call attempts** | Rep moves the lead to *Call attempts* | Email + WhatsApp `lead_call_attempt` ("we tried to reach you" + asks for a suitable time); the reminder and customer follow-up above stop | — |
 | Contacted | Rep moves the lead to *Call me Again* / *Meeting Scheduling* | Nothing is sent; all chasers stop | — |
 | Meeting booked | The lead's appointment field gets a future date | Confirmation email + WhatsApp + timeline comment; warm-up and reminders armed | appointment in the future |
 | Meeting moved | The appointment date changes | New confirmation; warm-up and reminders re-armed for the new time; old ones never fire | — |
 | Warm-up content | 48 h before the appointment | Email + WhatsApp `meeting_warmup` (what to prepare + case study) | only if still ahead when booked |
 | Meeting reminders | 24 h and 1 h before the appointment | Email `meeting_reminder` + WhatsApp | only reminders still ahead when the meeting was booked |
-| **Meeting Postponed / Missed** | Rep marks the meeting postponed or missed | Warm-up/reminders stop; email + WhatsApp `meeting_reschedule` (+ booking link) | — |
+| **Meeting Postponed / Missed** | Rep marks the meeting postponed or missed | Warm-up/reminders stop; email + WhatsApp `meeting_reschedule` (asks for a suitable time) | — |
 | Converted | Status = *converted* (Good Lead) | Finds the deal, links it, starts/wakes the deal journey | — |
 | **Retarget / Not a Lead** | Status = *Retarget* or *Not a Lead* | Bitrix process `lead.nurture` subscribes the lead to the SendPulse monthly newsletter; journey ends | — |
 | Junk | *Junk Lead*, *Wrong Number*, *B2C*, *Archive*, or the lead is deleted | Journey ends, nothing sent | — |
@@ -564,7 +609,7 @@ semantic key means "no automation" — it never falls back to Bitrix's defaults.
 | `PROCESSED` | Call me Again | contacted |
 | `UC_OBU0PZ` | Meeting Scheduling | contacted |
 | `UC_GXBGJR` | Meeting Scheduled | meeting |
-| `UC_5F367I` / `UC_JJYS0W` | Meeting Postponed / Missed | **meeting reschedule** — reminders and confirmations stop; WhatsApp: postponed → `mb_meeting_postponed`, missed → `appointmentmissed` |
+| `UC_5F367I` / `UC_JJYS0W` | Meeting Postponed / Missed | **meeting reschedule** — reminders and confirmations stop; WhatsApp: postponed → `mb_meeting_postponed_v2`, missed → `sa_noshow_30m_v2` |
 | `CONVERTED` | Good Lead | converted |
 | `UC_B9S95W`, `2` | Retarget / Not a Lead | **nurture** (SendPulse newsletter) |
 | `JUNK`, `1`, `UC_GFO8MP`, `3` | Junk / Wrong Number / B2C / Archive | junk |
@@ -599,7 +644,6 @@ expected hand-off; the won deal's review request still goes out.
 |---|---|---|
 | `UF_CRM_1762073468990` | Lead | Consultation session appointment time (`CRM_LEAD_MEETING_FIELD`) |
 | `UF_CRM_691394946718C` | Deal | Consultation session appointment time (`CRM_MEETING_FIELD`) |
-| `UF_CRM_1775660373352` | Lead | Personalized booking link (`CRM_BOOKING_LINK_FIELD`); empty → `CRM_BOOKING_URL` |
 | `UF_CRM_1762884821`, `UF_CRM_1763654826992`, `UF_CRM_1762887230142` | Lead | Employees band, employees text, country (set at intake) |
 
 ---
@@ -634,13 +678,13 @@ customer's reply threads back into the lead/deal.
 
 | Key | To | When |
 |---|---|---|
-| `lead_welcome` | Customer | Lead onboarding (+ booking link) |
-| `lead_followup` | Customer | +2 business days, lead still New (+ booking link) |
-| `lead_call_attempt` | Customer | Lead moved to Call attempts (+ booking link) |
+| `lead_welcome` | Customer | Lead onboarding (asks for a suitable time) |
+| `lead_followup` | Customer | +2 business days, lead still New (asks for a suitable time) |
+| `lead_call_attempt` | Customer | Lead moved to Call attempts (asks for a suitable time) |
 | `meeting_confirmed` | Customer | Meeting booked or moved |
 | `meeting_warmup` | Customer | 48 h before the meeting |
 | `meeting_reminder` | Customer | 24 h and 1 h before the meeting |
-| `meeting_reschedule` | Customer | Meeting Postponed / Missed (+ booking link) |
+| `meeting_reschedule` | Customer | Meeting Postponed / Missed (asks for a suitable time) |
 | `meeting_held` | Customer | Deal enters Meeting held |
 | `objection_content` | Customer | +2 business days in Meeting held |
 | `proposal_sent` | Customer | Deal enters Proposal (day 1) |
@@ -648,7 +692,7 @@ customer's reply threads back into the lead/deal.
 | `hesitant_articles` → `hesitant_free_product` → `hesitant_case_study` → `hesitant_offer` | Customer | Hesitant funnel: entry, +2, +4, +6 business days |
 | `deal_won` | Customer | Deal won: onboarding welcome + getting started |
 | `review_request` | Customer | 21 days after Won |
-| `lost_recontact` | Customer | 90 days after Lost, if still lost (+ booking link) |
+| `lost_recontact` | Customer | 90 days after Lost, if still lost (asks for a suitable time) |
 | `internal_new_lead` | Assigned rep | Lead onboarding |
 | `internal_escalation` | Sales manager | +4 business days without contact |
 
@@ -669,26 +713,31 @@ journey ──crm_step(whatsapp)──► catalog: message → template + variab
 
 | Message | Template | Variables | Status (2026-12-01) |
 |---|---|---|---|
-| `lead_welcome` | `welcomee` | first name, rep · button: booking link | approved |
 | `proposal_followup` | `followup` | first name, rep | approved |
-| `meeting_confirmed` | `appointmentconfirm` | meeting time, rep, meeting link | approved |
-| `meeting_moved` (meeting time changed) | `appointmentdelayed` | new time, rep, meeting link | approved |
-| `meeting_missed` (lead *Meeting Missed*) | `appointmentmissed` | first name · button: booking link | approved |
+| `sa_booked_card` (meeting confirmed) | `sa_booked_card_v2`, else `appointmentconfirm` | first name, rep, date, time, meeting link | v2: submit |
+| `meeting_moved` (meeting time changed) | `sa_meeting_moved_v2`, else `appointmentdelayed` | first name, rep, new date, time, meeting link | v2: submit |
+| `sa_meeting_cancelled` | same name | first name, date, time | submit |
+| `lead_welcome`, `meeting_missed` (lead *Meeting Missed*) | sent as `sa_welcome`, `sa_noshow_30m` | first name | v2: submit |
 | `lead_followup`, `lead_call_attempt`, `meeting_postponed`, `meeting_warmup`, `meeting_reminder`, `meeting_held`, `objection_content`, `proposal_sent`, `hesitant_*` (4), `deal_won`, `review_request`, `lost_recontact` | `mb_<message>` | see the catalog | **drafts** — submit for approval |
 
 - *Meeting Postponed* (`UC_5F367I`) sends `meeting_postponed`; *Meeting Missed* (`CRM_LEAD_MISSED_STATUS_IDS`,
-  default `UC_JJYS0W`) sends `appointmentmissed`.
-- Booking buttons on `https://emastryacademy.bitrix24.site/{{1}}` take the path of the lead's own
-  link on that site, else `CRM_WHATSAPP_BOOKING_PATH`; with neither the message is skipped.
+  default `UC_JJYS0W`) sends `sa_noshow_30m`.
+- The approved `welcomee` and `appointmentmissed` templates have a button to the retired booking page: never use them.
 - Links in the content messages come from `CRM_CONTENT_LINKS` (`articles`, `free_product`,
   `case_study`, `offer`, `review`); a missing link skips that WhatsApp message (the email still goes).
 - Meeting link: `CRM_MEETING_LINK_FIELD` (lead/deal field), else "يرسله المستشار قبل الموعد".
+
+*Editing a message's text* — dashboard → **WhatsApp → Message texts** (`/admin/crm/whatsapp/messages`,
+`application/whatsapp_editor.py`, table `crm.whatsapp_versions`, migration `20270222`). Meta never edits an
+approved template, so each saved text becomes a new template (`sa_welcome_e1`, `_e2`…) and is submitted at
+once. Customers keep getting the current text until Meta approves the new one; then the newest approved
+version is sent (approvals are cached for up to 10 minutes). Any older text can be restored.
 
 *Submitting the drafts* — `POST /api/v1/admin/crm/whatsapp/templates/submit` with
 `{"dry_run": true}` shows the exact payloads; `{"dry_run": false}` sends every missing draft to
 SendPulse → Meta (names that already exist are never resubmitted). Approval takes minutes to 24 h;
 `GET /api/v1/admin/crm/whatsapp/templates` shows each message as ready or the problem. Edit the
-wording in `domain/whatsapp_catalog.py` *before* submitting — an approved template can't be edited
+built-in wording in `domain/whatsapp_catalog.py` *before* submitting — an approved template can't be edited
 in place; to change one later, submit it under a new name and point `CRM_WHATSAPP_TEMPLATES` at it
 (`{"deal_won": {"name": "mb_deal_won_v2"}}`).
 
@@ -807,14 +856,14 @@ deleting** — robots cannot be restored once removed.
 | Leads → Kanban → **Automation rules** on *New Lead* | Welcome email / WhatsApp / "send booking link" robots | Remove the welcome email and WhatsApp (the journey sends them). Keep internal-only robots (e.g. notify a channel). |
 | Leads → *Send a Welcome Message* (`IN_PROCESS`) | Welcome message robots | The journey never moves leads here any more. Remove its customer messages or retire the status. |
 | Leads → *Call attempts* (`UC_4Z3HL4`) | Any customer message on entry | Remove: every new Sales Academy lead now enters this status automatically. |
-| Leads → *Meeting Scheduling* / *Meeting Scheduled* | Robots that change status, send booking links or meeting confirmations | Remove meeting confirmations/reminders (the journey sends them from the appointment field). Keep booking-link sending only if the journey does not replace it. |
+| Leads → *Meeting Scheduling* / *Meeting Scheduled* | Robots that change status, send booking links or meeting confirmations | Remove meeting confirmations/reminders (the journey sends them from the appointment field). Remove booking-link sending: staff schedule the meeting. |
 | Leads → **Triggers** on any status | Triggers that move leads automatically (e.g. on email open, form fill) | Keep only if they don't fight the journey; document them. |
 | Deals (Closing pipeline) → *Sent/Follow up* | Proposal emails or follow-up robots | Remove customer messages (journey sends proposal + follow-ups). |
 | Deals → *Deal won* | Thank-you / welcome messages | Remove the customer thank-you (journey sends `deal_won`). |
 | CRM → Automation → **Business processes** for Leads/Deals with *autostart* | Processes that run on create/update and send messages | Turn autostart off or delete duplicates. Keep the WhatsApp processes the journey starts (they must **not** autostart). |
 | **CRM forms** (web forms) auto-reply | Auto-reply email to the person who submitted | Disable for Sales Academy forms. |
 | **Open Channels** / SendPulse connector | Automatic greeting replies | Keep conversational replies; remove scheduled marketing pushes to the same leads. |
-| Field-driven automation, e.g. *Send Email with Booking link?* (`UF_CRM_1776541297388`) | Robots fired by a field change | Keep if the sales team uses it deliberately; make sure the journey doesn't send the same content. |
+| Field-driven automation, e.g. *Send Email with Booking link?* (`UF_CRM_1776541297388`) | Robots fired by a field change | Remove for Sales Academy leads: the booking page is retired. |
 
 ### 9.4 Step by step in the Bitrix UI
 
@@ -963,8 +1012,7 @@ MCP resources: `b2b://reference/bitrix-permissions`, `b2b://reference/stages`,
 | `CRM_ADOPT_BITRIX_LEADS` | `true` | Adopt fallback leads born in Bitrix |
 | `CRM_LEAD_MEETING_FIELD` | `UF_CRM_1762073468990` | Lead appointment time |
 | `CRM_MEETING_FIELD` | `UF_CRM_691394946718C` | Deal appointment time |
-| `CRM_BOOKING_LINK_FIELD` | `UF_CRM_1775660373352` | Lead field with the personal booking link |
-| `CRM_BOOKING_URL` | — | Booking link when the lead field is empty |
+| `CRM_LANDING_FORM_URL` | `https://business.sales.emasteryacademy.com/#booking` | Our request form: button of marketing emails without a link of their own |
 | `CRM_CONTENT_LINKS` | `{}` | `{"articles", "free_product", "case_study", "offer", "getting_started", "review"}` → URLs used as buttons; a missing link drops the button |
 | `CRM_PROPOSAL_URL_FIELD` / `CRM_LOSS_REASON_FIELD` | — | Optional deal fields |
 | `SEND_PULSE_API_KEY` | secret | SendPulse API key (Settings → API → API keys); IP-restrict it to the servers |
@@ -972,7 +1020,6 @@ MCP resources: `b2b://reference/bitrix-permissions`, `b2b://reference/stages`,
 | `CRM_WHATSAPP_ENABLED` | `true` | Kill switch for every WhatsApp step |
 | `CRM_WHATSAPP_TEMPLATES` | `{}` | Optional renames: `{"deal_won": {"name": "mb_deal_won_v2"}}` (§7) |
 | `CRM_WHATSAPP_CUSTOM_TEMPLATES` | `{}` | Custom templates written by `whatsapp_template_save` (§9.5) |
-| `CRM_WHATSAPP_BOOKING_PATH` | — | Path for `https://emastryacademy.bitrix24.site/{{1}}` buttons when the lead has no link on that site |
 | `CRM_WHATSAPP_POLL_SECONDS` / `CRM_WHATSAPP_WATCH_DAYS` | `300` / `14` | Reply polling cadence and how long a contact is watched after our last send |
 | `CRM_SENDPULSE_NURTURE_BOOK_ID` | — | SendPulse mailing list for the long nurture (tag only when empty) |
 | `CRM_LEAD_MISSED_STATUS_IDS` | `UC_JJYS0W` | Lead statuses that mean "meeting missed" |
@@ -986,10 +1033,16 @@ MCP resources: `b2b://reference/bitrix-permissions`, `b2b://reference/stages`,
 | `CRM_BITRIX_MODE` | `live` | `simulate` = Bitrix simulator (§0), refused in production |
 | `CRM_MATRIX_ONLY` | `true` | Customer messages exactly per the automation matrix |
 | `CRM_EMAIL_PROVIDER` | `sendpulse` | `sendpulse` (SMTP API, Resend fallback) / `bitrix` (rep mailbox) / `resend` |
+| `CRM_JOURNEY_FLOWS_ENABLED` | `true` | Kill switch for the editable journeys (off = the fixed sequences) |
+| `GOOGLE_MEET_ENABLED` | `true` | Kill switch for Google Meet scheduling |
+| `MEETING_PROVIDER` | `google` | `google` / `simulator` (refused in production) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_KEY` | secret | OAuth client, and the Fernet key that encrypts host tokens |
+| `GOOGLE_WORKSPACE_DOMAIN` | `emasteryacademy.com` | Only accounts of this domain may host |
+| `CRM_MEETING_FALLBACK_HOST_ID` | `14` | Host when the rep has not connected Google |
 | `CRM_MEETING_DURATION_MINUTES` | `30` | Meeting end = start + this (attended / no-show timing) |
 | `CRM_TIME_SCALE` | `1` | Non-production: divide every delay (1440 = a day per minute) |
 | `CRM_TAGS_FIELD` | `UF_CRM_SA_TAGS` | Bitrix lead/deal field for SA-* tags |
-| `CRM_WHATSAPP_BOOKED_IMAGE_URL` | — | Image for the `sa_booked_card` header |
+| `CRM_WHATSAPP_BOOKED_IMAGE_URL` | — | Image for a template with an image header (none of the built-in ones now) |
 | `CRM_EMAIL_ASSETS_BASE_URL` | `https://business.sales.emasteryacademy.com/email` | Public folder with the email images (demo1 `public/email`) |
 | `CRM_PARTNER_LOGO_FIELD` | — | Deal field with the customer's logo URL (welcome-partner email) |
 | `BITRIX24_FALLBACK_WEBHOOK_URL` | secret | Bitrix24 app proxy used when the webhook refuses (§0c) |
@@ -1021,7 +1074,7 @@ Landing page (Cloudflare Pages secrets): `BACKEND_URL`, `CRM_INTAKE_KEY`, and
 7. WhatsApp: `GET /api/v1/admin/crm/whatsapp/status`; review the drafts, then
    `POST …/whatsapp/templates/submit` (`dry_run: false`); wait for approval in
    `GET …/whatsapp/templates`; `POST …/whatsapp/test` to your own number.
-8. Set `CRM_BOOKING_URL`, `CRM_MEETING_LINK_FIELD`, `CRM_EMAIL_FROM`, `CRM_PROPOSAL_URL_FIELD`,
+8. Set `CRM_MEETING_LINK_FIELD`, `CRM_EMAIL_FROM`, `CRM_PROPOSAL_URL_FIELD`,
    `CRM_CONTENT_LINKS` and `CRM_UNSUBSCRIBE_SECRET`; run `POST /admin/crm/setup/ensure` (§0) to
    create `UF_CRM_SA_REPLIED`.
 9. Set the landing-page secrets and submit one test lead.

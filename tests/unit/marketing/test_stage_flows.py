@@ -199,8 +199,8 @@ def test_custom_templates_are_checked_and_resolved() -> None:
 
     from app.modules.sales.domain.whatsapp_catalog import check_custom, draft_payload, parse_custom, resolve
 
-    good = {"category": "MARKETING", "body": "هلا {{1}}، هذا رابط الحجز: {{2}}\nحيّاكم الله.",
-            "params": ["first_name", "booking_url"]}
+    good = {"category": "MARKETING", "body": "هلا {{1}}، هذا رابط الجلسة: {{2}}\nحيّاكم الله.",
+            "params": ["first_name", "meeting_link"]}
     assert check_custom("sa_budget_followup", good) == []
     assert "built-in" in " ".join(check_custom("sa_no_answer", good))
     assert check_custom("x", good)  # key too short
@@ -208,10 +208,13 @@ def test_custom_templates_are_checked_and_resolved() -> None:
     assert any("placeholders" in p for p in check_custom("ok_key", {**good, "params": ["first_name"]}))
     assert any("param" in p for p in check_custom("ok_key", {**good, "params": ["first_name", "password"]}))
 
+    assert any("booking page" in p for p in check_custom("ok_key", {
+        **good, "body": "هلا {{1}}، احجزوا: https://emastryacademy.bitrix24.site/a/ {{2}} حيّاكم"}))
+
     custom = parse_custom(json.dumps({"sa_budget_followup": good, "broken": {"category": "X"}}, ensure_ascii=False))
     assert list(custom) == ["sa_budget_followup"]
     entry = resolve("sa_budget_followup", {}, custom)
     assert entry is not None and entry.name == "sa_budget_followup" and entry.category == "MARKETING"
     payload = draft_payload(entry)
-    assert payload["components"][0]["example"]["body_text"] == [["أحمد", "https://business.emasteryacademy.com/book"]]
+    assert payload["components"][0]["example"]["body_text"] == [["أحمد", "https://meet.google.com/abc-defg-hij"]]
     assert resolve("sa_budget_followup", {}) is None

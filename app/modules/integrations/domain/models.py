@@ -47,7 +47,6 @@ class CustomField(StrEnum):
     MEETING_AT = "meeting_at"  # lead: booked discovery meeting (datetime)
     DEAL_MEETING_AT = "deal_meeting_at"  # deal: meeting date-time
     MEETING_LINK = "meeting_link"
-    BOOKING_LINK = "booking_link"  # personal booking page link
     TAGS = "tags"  # SA-* milestone tags (multiple)
     REPLIED = "replied"  # rep ticked "customer replied"
     PROPOSAL_URL = "proposal_url"
@@ -151,6 +150,42 @@ class TaskDraft:
     assignee_id: str
     deadline: datetime
     links: tuple[EntityRef, ...] = ()
+
+
+@dataclass(frozen=True)
+class CalendarAccount:
+    """A connected calendar of one meeting host."""
+
+    email: str
+    refresh_token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class MeetingDraft:
+    """The calendar event to create or replace. ``event_id`` is ours, so a retry never adds a second one."""
+
+    event_id: str
+    title: str
+    start: datetime
+    duration_minutes: int
+    description: str = ""
+    guests: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CalendarEvent:
+    id: str
+    start: datetime | None
+    duration_minutes: int | None = None
+    link: str | None = None  # video-call link
+    url: str | None = None  # the event in the host's calendar
+    cancelled: bool = False
+
+
+@dataclass(frozen=True)
+class BusyTime:
+    start: datetime
+    end: datetime
 
 
 @dataclass(frozen=True)

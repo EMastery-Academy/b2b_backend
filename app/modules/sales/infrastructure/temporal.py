@@ -6,6 +6,7 @@ whether the workflow is already running:
 
 - lead: ``crm-lead-{crm.leads.lead_id}``
 - deal: ``crm-deal-{bitrix deal id}``
+- editable journey: ``crm-journey-{key}-{subject}[-{ref}]`` (nurture keeps ``crm-nurture-{lead_id}``)
 - nurture: ``crm-nurture-{lead_id}``; hesitant-customer sequence: ``crm-seq-{sequence}-{subject}[-{ref}]``
 """
 
@@ -124,6 +125,25 @@ class CrmWorkflowStarter:
             pass
         return workflow_id
 
+    async def start_journey(self, spec: dict) -> str:
+        """One run of an editable journey (a finished or stopped one is not restarted)."""
+        from app.modules.sales.domain.journey_flows import journey_workflow_id
+        from app.modules.sales.workflows.journey_flow_workflow import JourneyFlowWorkflow
+
+        workflow_id = journey_workflow_id(
+            spec["journey"], lead_id=spec.get("lead_id"), deal_id=spec.get("deal_id"), ref=spec.get("ref"))
+        try:
+            await self._client.start_workflow(
+                JourneyFlowWorkflow.run,
+                spec,
+                id=workflow_id,
+                task_queue=self._queue,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+            )
+        except WorkflowAlreadyStartedError:
+            pass
+        return workflow_id
+
     async def start_webinar(self, campaign_id: str, campaign: dict) -> str:
         """Row 20: one campaign run per id (a repeated id is refused, never re-sent)."""
         from app.modules.sales.workflows.webinar_workflow import WebinarCampaignWorkflow, webinar_workflow_id
@@ -153,6 +173,23 @@ class CrmWorkflowStarter:
             task_queue=self._queue,
             id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
         )
+        return workflow_id
+
+    async def start_meeting_notice(self, notice: dict) -> str:
+        """Email + WhatsApp about a cancelled or re-linked meeting, once per change."""
+        from app.modules.sales.workflows.meeting_notice_workflow import MeetingNoticeWorkflow, meeting_notice_workflow_id
+
+        workflow_id = meeting_notice_workflow_id(notice["meeting_id"], notice["kind"], notice["revision"])
+        try:
+            await self._client.start_workflow(
+                MeetingNoticeWorkflow.run,
+                notice,
+                id=workflow_id,
+                task_queue=self._queue,
+                id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+            )
+        except WorkflowAlreadyStartedError:
+            pass
         return workflow_id
 
     async def notify_deal_reply(self, bitrix_deal_id: int) -> bool:
@@ -245,6 +282,9 @@ class LazyCrmStarter:
 
     async def describe_workflow(self, workflow_id: str) -> dict | None:
         return await (await get_crm_starter(self._settings)).describe_workflow(workflow_id)
+
+    async def start_meeting_notice(self, notice: dict) -> str:
+        return await (await get_crm_starter(self._settings)).start_meeting_notice(notice)
 
     async def start_webinar(self, campaign_id: str, campaign: dict) -> str:
         return await (await get_crm_starter(self._settings)).start_webinar(campaign_id, campaign)

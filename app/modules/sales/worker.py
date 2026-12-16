@@ -17,7 +17,9 @@ from app.modules.integrations.infrastructure.registry import crm_ready
 from app.modules.sales.workflows.activities import ACTIVITIES
 from app.modules.sales.workflows.deal_workflow import DealJourneyWorkflow
 from app.modules.sales.workflows.email_campaign_workflow import EmailCampaignWorkflow
+from app.modules.sales.workflows.journey_flow_workflow import JourneyFlowWorkflow
 from app.modules.sales.workflows.lead_workflow import LeadJourneyWorkflow
+from app.modules.sales.workflows.meeting_notice_workflow import MeetingNoticeWorkflow
 from app.modules.sales.workflows.nurture_workflow import NurtureWorkflow
 from app.modules.sales.workflows.sequence_workflow import HesitantSequenceWorkflow
 from app.modules.sales.workflows.webinar_workflow import WebinarCampaignWorkflow
@@ -35,6 +37,8 @@ SPEC = WorkerSpec(
         WebinarCampaignWorkflow,
         EmailCampaignWorkflow,
         HesitantSequenceWorkflow,
+        MeetingNoticeWorkflow,
+        JourneyFlowWorkflow,
     ],
     activities=ACTIVITIES,
     max_concurrent_activities=4,  # the CRM is rate limited (Bitrix: ~2 req/s per webhook)
@@ -60,6 +64,7 @@ async def run_reconciler(settings: Settings, stop: asyncio.Event) -> None:
                     stats = await reconciler.run_once()
                 if any(stats.values()):
                     logger.info("crm_reconcile_pass", extra=stats)
+                await reconcile_meetings(current, starter)
             except Exception:
                 # A failed pass never stops the loop; the next pass retries.
                 logger.exception("crm_reconcile_pass_failed")
@@ -68,6 +73,26 @@ async def run_reconciler(settings: Settings, stop: asyncio.Event) -> None:
         except TimeoutError:
             pass
     logger.info("crm_reconciler_stopped")
+
+
+async def reconcile_meetings(settings: Settings, starter) -> None:  # noqa: ANN001
+    """Upcoming meetings: CRM date and calendar event stay equal, whichever side was edited."""
+    from app.core.errors import IntegrationUnavailableError
+    from app.modules.integrations.infrastructure.registry import get_crm_provider, get_meeting_calendar
+    from app.modules.sales.application.meetings import MeetingService
+    from app.modules.sales.infrastructure.database import crm_session
+    from app.modules.sales.infrastructure.meeting_repository import MeetingRepository
+    from app.modules.sales.infrastructure.repositories import CrmRepository
+
+    try:
+        calendar = get_meeting_calendar(settings)
+    except IntegrationUnavailableError:
+        return  # switched off or not configured yet
+    async with crm_session() as session:
+        stats = await MeetingService(MeetingRepository(session), CrmRepository(session), get_crm_provider(settings),
+                                     calendar, starter, settings).reconcile()
+    if any(value for key, value in stats.items() if key != "checked"):
+        logger.info("crm_meetings_reconcile_pass", extra=stats)
 
 
 async def run_whatsapp_poller(settings: Settings, stop: asyncio.Event) -> None:

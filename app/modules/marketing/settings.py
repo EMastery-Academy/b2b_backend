@@ -24,6 +24,9 @@ class MarketingSettings(BaseSettings):
         ' "noshow": "https://www.youtube.com/watch?v=1mBomXwOMOc",'
         ' "attended_quiet": "https://www.youtube.com/watch?v=tpxrEyDofRg"}'
     )
+    # Our own request form: the button of marketing emails without a link of their own (the reader
+    # never registered, so there is no rep to reply to yet).
+    crm_landing_form_url: str = "https://business.sales.emasteryacademy.com/#booking"
     # HMAC secret for the unsubscribe links in marketing emails (>= 32 chars). Empty = marketing
     # emails go out without an unsubscribe link (non-production only; production refuses to send).
     crm_unsubscribe_secret: str | None = Field(default=None, validation_alias="CRM_UNSUBSCRIBE_SECRET")

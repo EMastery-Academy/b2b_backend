@@ -1,0 +1,1647 @@
+{
+  "events": [
+    {
+      "eventId": "1",
+      "eventTime": "2026-12-16T09:52:00.660Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+      "workflowExecutionStartedEventAttributes": {
+        "workflowType": {
+          "name": "DealJourneyWorkflow"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "OTAwMDAwMg=="
+            },
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw="
+              }
+            }
+          ]
+        },
+        "workflowExecutionTimeout": "315360000s",
+        "workflowRunTimeout": "315360000s",
+        "workflowTaskTimeout": "10s",
+        "originalExecutionRunId": "e0b48cc3-e51b-45d4-9b49-9ce25ea4c95e",
+        "identity": "1@test-worker",
+        "firstExecutionRunId": "e0b48cc3-e51b-45d4-9b49-9ce25ea4c95e",
+        "attempt": 1,
+        "firstWorkflowTaskBackoff": "0s",
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "2",
+      "eventTime": "2026-12-16T09:52:00.660Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "3",
+      "eventTime": "2026-12-16T09:52:00.660Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "1@test-worker",
+        "historySizeBytes": "376"
+      }
+    },
+    {
+      "eventId": "4",
+      "eventTime": "2026-12-16T09:52:00.666Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {
+          "coreUsedFlags": [
+            3,
+            2,
+            1
+          ],
+          "sdkName": "temporal-python",
+          "sdkVersion": "1.34.0"
+        },
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "5",
+      "eventTime": "2026-12-16T09:52:00.666Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "markerRecordedEventAttributes": {
+        "markerName": "core_patch",
+        "details": {
+          "patch-data": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg=="
+                },
+                "data": "eyJpZCI6ImNybS1zZXF1ZW5jZXMtdjIiLCJkZXByZWNhdGVkIjpmYWxzZX0="
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "3"
+      }
+    },
+    {
+      "eventId": "6",
+      "eventTime": "2026-12-16T09:52:00.666Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "3",
+        "searchAttributes": {
+          "indexedFields": {
+            "TemporalChangeVersion": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg==",
+                "type": "S2V5d29yZExpc3Q="
+              },
+              "data": "WyJjcm0tc2VxdWVuY2VzLXYyIl0="
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "7",
+      "eventTime": "2026-12-16T09:52:00.666Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "1",
+        "activityType": {
+          "name": "crm_sync_deal"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "OTAwMDAwMg=="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "60s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "3",
+        "retryPolicy": {
+          "initialInterval": "5s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "300s",
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "8",
+      "eventTime": "2026-12-16T09:52:00.666Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "7",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "9",
+      "eventTime": "2026-12-16T09:52:00.666Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJleGlzdHMiOnRydWUsImxlYWRfaWQiOiJsZWFkLTEiLCJsb3NzX2ZpZWxkIjpudWxsLCJsb3NzX3JlYXNvbiI6bnVsbCwibWF0cml4X29ubHkiOnRydWUsIm1lZXRpbmdfYXQiOm51bGwsIm1lZXRpbmdfZmllbGQiOm51bGwsIm1lZXRpbmdfbWludXRlcyI6MzAsInByb3Bvc2FsX3VybCI6Imh0dHBzOi8vZXhhbXBsZS5jb20vcHJvcG9zYWwucGRmIiwic3RhZ2UiOiJwcm9wb3NhbCIsInN0YWdlX2lkIjoiWCIsInN0YWdlX21vdmVkX2F0IjpudWxsLCJ0aW1lX3NjYWxlIjoxLjAsInRyYWNrZWQiOnRydWV9"
+            }
+          ]
+        },
+        "scheduledEventId": "7",
+        "startedEventId": "8",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "10",
+      "eventTime": "2026-12-16T09:52:00.666Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "11",
+      "eventTime": "2026-12-16T09:52:00.667Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "10",
+        "identity": "1@test-worker",
+        "historySizeBytes": "1515"
+      }
+    },
+    {
+      "eventId": "12",
+      "eventTime": "2026-12-16T09:52:00.668Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "10",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "13",
+      "eventTime": "2026-12-16T09:52:00.668Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "2",
+        "activityType": {
+          "name": "crm_step"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhY3Rpb24iOiJ0YWciLCJiaXRyaXhfaWQiOjkwMDAwMDIsImVudGl0eSI6ImRlYWwiLCJsZWFkX2lkIjoibGVhZC0xIiwicGFyYW1zIjp7InJvdyI6MTQsInRhZyI6IlNBLVF1b3RlIn0sInN0ZXBfa2V5IjoiZW50ZXI6cHJvcG9zYWwjMTp0YWciLCJ3b3JrZmxvd19pZCI6ImNybS1jMzM4MTZmNy03MjA4LTQ5ODQtYjViZC1kZDhhZTJjYWVlMjMifQ=="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "11",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "14",
+      "eventTime": "2026-12-16T09:52:00.668Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "13",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "15",
+      "eventTime": "2026-12-16T09:52:00.668Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJyZWYiOiJyZWYiLCJzdGF0dXMiOiJzdWNjZWVkZWQifQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "13",
+        "startedEventId": "14",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "16",
+      "eventTime": "2026-12-16T09:52:00.668Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "17",
+      "eventTime": "2026-12-16T09:52:00.668Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "16",
+        "identity": "1@test-worker",
+        "historySizeBytes": "2389"
+      }
+    },
+    {
+      "eventId": "18",
+      "eventTime": "2026-12-16T09:52:00.669Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "16",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "19",
+      "eventTime": "2026-12-16T09:52:00.669Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "3",
+        "activityType": {
+          "name": "crm_step"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhY3Rpb24iOiJlbWFpbCIsImJpdHJpeF9pZCI6OTAwMDAwMiwiZW50aXR5IjoiZGVhbCIsImxlYWRfaWQiOiJsZWFkLTEiLCJwYXJhbXMiOnsicHJvcG9zYWxfdXJsIjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9wcm9wb3NhbC5wZGYiLCJ0ZW1wbGF0ZSI6InByb3Bvc2FsX3NlbnQifSwic3RlcF9rZXkiOiJlbnRlcjpwcm9wb3NhbCMxOmVtYWlsIiwid29ya2Zsb3dfaWQiOiJjcm0tYzMzODE2ZjctNzIwOC00OTg0LWI1YmQtZGQ4YWUyY2FlZTIzIn0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "17",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "20",
+      "eventTime": "2026-12-16T09:52:00.669Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "19",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "21",
+      "eventTime": "2026-12-16T09:52:00.670Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJyZWYiOiJyZWYiLCJzdGF0dXMiOiJzdWNjZWVkZWQifQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "19",
+        "startedEventId": "20",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "22",
+      "eventTime": "2026-12-16T09:52:00.670Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "23",
+      "eventTime": "2026-12-16T09:52:00.670Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "22",
+        "identity": "1@test-worker",
+        "historySizeBytes": "3318"
+      }
+    },
+    {
+      "eventId": "24",
+      "eventTime": "2026-12-16T09:52:00.671Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "22",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "25",
+      "eventTime": "2026-12-16T09:52:00.671Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "4",
+        "activityType": {
+          "name": "crm_step"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhY3Rpb24iOiJzdGFydF9zZXF1ZW5jZSIsImJpdHJpeF9pZCI6OTAwMDAwMiwiZW50aXR5IjoiZGVhbCIsImxlYWRfaWQiOiJsZWFkLTEiLCJwYXJhbXMiOnsiYW5jaG9yIjoiMjAyNi0xMi0xNlQwOTo1MjowMC42NjcwMDArMDA6MDAiLCJyZWYiOiIxIiwic2VxdWVuY2UiOiJxdW90ZSJ9LCJzdGVwX2tleSI6ImVudGVyOnByb3Bvc2FsIzE6c2VxIiwid29ya2Zsb3dfaWQiOiJjcm0tYzMzODE2ZjctNzIwOC00OTg0LWI1YmQtZGQ4YWUyY2FlZTIzIn0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "23",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "26",
+      "eventTime": "2026-12-16T09:52:00.671Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "25",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "27",
+      "eventTime": "2026-12-16T09:52:00.672Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJyZWYiOiJyZWYiLCJzdGF0dXMiOiJzdWNjZWVkZWQifQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "25",
+        "startedEventId": "26",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "28",
+      "eventTime": "2026-12-16T09:52:00.672Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "29",
+      "eventTime": "2026-12-16T09:52:00.672Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "28",
+        "identity": "1@test-worker",
+        "historySizeBytes": "4250"
+      }
+    },
+    {
+      "eventId": "30",
+      "eventTime": "2026-12-16T09:52:00.674Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "28",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "31",
+      "eventTime": "2026-12-16T09:52:00.674Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "5",
+        "activityType": {
+          "name": "crm_mark_execution"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImNybS1jMzM4MTZmNy03MjA4LTQ5ODQtYjViZC1kZDhhZTJjYWVlMjMi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImRlYWwi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiaXRyaXhfZW50aXR5X2lkIjo5MDAwMDAyLCJiaXRyaXhfc3RhZ2VfaWQiOiJYIiwiY3VycmVudF9zdGVwIjoiZW50ZXI6cHJvcG9zYWwjMSIsIm5leHRfcnVuX2F0IjpudWxsLCJzdGFnZSI6InByb3Bvc2FsIiwic3RhdHVzIjoicnVubmluZyJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "30s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "29",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "32",
+      "eventTime": "2026-12-16T09:52:00.674Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "31",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "33",
+      "eventTime": "2026-12-16T09:52:00.674Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw="
+              }
+            }
+          ]
+        },
+        "scheduledEventId": "31",
+        "startedEventId": "32",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "34",
+      "eventTime": "2026-12-16T09:52:00.674Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "35",
+      "eventTime": "2026-12-16T09:52:00.674Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "34",
+        "identity": "1@test-worker",
+        "historySizeBytes": "5145"
+      }
+    },
+    {
+      "eventId": "36",
+      "eventTime": "2026-12-16T09:52:00.675Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "34",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "37",
+      "eventTime": "2026-12-16T09:52:00.675Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "6",
+        "activityType": {
+          "name": "crm_mark_execution"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImNybS1jMzM4MTZmNy03MjA4LTQ5ODQtYjViZC1kZDhhZTJjYWVlMjMi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImRlYWwi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiaXRyaXhfZW50aXR5X2lkIjo5MDAwMDAyLCJiaXRyaXhfc3RhZ2VfaWQiOiJYIiwiY3VycmVudF9zdGVwIjoid2FpdDppZGxlIiwibmV4dF9ydW5fYXQiOiIyMDI3LTA2LTE0VDA5OjUyOjAwLjY2NzAwMCswMDowMCIsInN0YWdlIjoicHJvcG9zYWwiLCJzdGF0dXMiOiJ3YWl0aW5nIn0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "30s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "35",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "38",
+      "eventTime": "2026-12-16T09:52:00.675Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "37",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "39",
+      "eventTime": "2026-12-16T09:52:00.676Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw="
+              }
+            }
+          ]
+        },
+        "scheduledEventId": "37",
+        "startedEventId": "38",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "40",
+      "eventTime": "2026-12-16T09:52:00.676Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "41",
+      "eventTime": "2026-12-16T09:52:00.676Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "40",
+        "identity": "1@test-worker",
+        "historySizeBytes": "6063"
+      }
+    },
+    {
+      "eventId": "42",
+      "eventTime": "2026-12-16T09:52:00.676Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "40",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "43",
+      "eventTime": "2026-12-16T09:52:00.676Z",
+      "eventType": "EVENT_TYPE_TIMER_STARTED",
+      "timerStartedEventAttributes": {
+        "timerId": "1",
+        "startToFireTimeout": "15551999.991s",
+        "workflowTaskCompletedEventId": "41"
+      }
+    },
+    {
+      "eventId": "44",
+      "eventTime": "2026-12-27T06:00:00.004Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+      "workflowExecutionSignaledEventAttributes": {
+        "signalName": "bitrix_changed",
+        "input": {},
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "45",
+      "eventTime": "2026-12-27T06:00:00.004Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "46",
+      "eventTime": "2026-12-27T06:00:00.004Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "45",
+        "identity": "1@test-worker",
+        "historySizeBytes": "6403"
+      }
+    },
+    {
+      "eventId": "47",
+      "eventTime": "2026-12-27T06:00:00.004Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "45",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "48",
+      "eventTime": "2026-12-27T06:00:00.004Z",
+      "eventType": "EVENT_TYPE_TIMER_CANCELED",
+      "timerCanceledEventAttributes": {
+        "timerId": "1",
+        "startedEventId": "43",
+        "workflowTaskCompletedEventId": "46"
+      }
+    },
+    {
+      "eventId": "49",
+      "eventTime": "2026-12-27T06:00:00.004Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "7",
+        "activityType": {
+          "name": "crm_sync_deal"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "OTAwMDAwMg=="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "60s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "46",
+        "retryPolicy": {
+          "initialInterval": "5s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "300s",
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "50",
+      "eventTime": "2026-12-27T06:00:00.004Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "49",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "51",
+      "eventTime": "2026-12-27T06:00:00.005Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJleGlzdHMiOnRydWUsImxlYWRfaWQiOiJsZWFkLTEiLCJsb3NzX2ZpZWxkIjpudWxsLCJsb3NzX3JlYXNvbiI6bnVsbCwibWF0cml4X29ubHkiOnRydWUsIm1lZXRpbmdfYXQiOm51bGwsIm1lZXRpbmdfZmllbGQiOm51bGwsIm1lZXRpbmdfbWludXRlcyI6MzAsInByb3Bvc2FsX3VybCI6Imh0dHBzOi8vZXhhbXBsZS5jb20vcHJvcG9zYWwucGRmIiwic3RhZ2UiOiJ3b24iLCJzdGFnZV9pZCI6IlgiLCJzdGFnZV9tb3ZlZF9hdCI6bnVsbCwidGltZV9zY2FsZSI6MS4wLCJ0cmFja2VkIjp0cnVlfQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "49",
+        "startedEventId": "50",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "52",
+      "eventTime": "2026-12-27T06:00:00.005Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "53",
+      "eventTime": "2026-12-27T06:00:00.005Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "52",
+        "identity": "1@test-worker",
+        "historySizeBytes": "7286"
+      }
+    },
+    {
+      "eventId": "54",
+      "eventTime": "2026-12-27T06:00:00.006Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "52",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "55",
+      "eventTime": "2026-12-27T06:00:00.006Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "8",
+        "activityType": {
+          "name": "crm_step"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhY3Rpb24iOiJ0YWciLCJiaXRyaXhfaWQiOjkwMDAwMDIsImVudGl0eSI6ImRlYWwiLCJsZWFkX2lkIjoibGVhZC0xIiwicGFyYW1zIjp7InJvdyI6MTgsInRhZyI6IlNBLVdvbiJ9LCJzdGVwX2tleSI6ImVudGVyOndvbiMxOnRhZyIsIndvcmtmbG93X2lkIjoiY3JtLWMzMzgxNmY3LTcyMDgtNDk4NC1iNWJkLWRkOGFlMmNhZWUyMyJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "53",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "56",
+      "eventTime": "2026-12-27T06:00:00.006Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "55",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "57",
+      "eventTime": "2026-12-27T06:00:00.006Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJyZWYiOiJyZWYiLCJzdGF0dXMiOiJzdWNjZWVkZWQifQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "55",
+        "startedEventId": "56",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "58",
+      "eventTime": "2026-12-27T06:00:00.006Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "59",
+      "eventTime": "2026-12-27T06:00:00.006Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "58",
+        "identity": "1@test-worker",
+        "historySizeBytes": "8147"
+      }
+    },
+    {
+      "eventId": "60",
+      "eventTime": "2026-12-27T06:00:00.007Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "58",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "61",
+      "eventTime": "2026-12-27T06:00:00.007Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "9",
+        "activityType": {
+          "name": "crm_step"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhY3Rpb24iOiJlbWFpbCIsImJpdHJpeF9pZCI6OTAwMDAwMiwiZW50aXR5IjoiZGVhbCIsImxlYWRfaWQiOiJsZWFkLTEiLCJwYXJhbXMiOnsidGVtcGxhdGUiOiJkZWFsX3dvbiJ9LCJzdGVwX2tleSI6ImVudGVyOndvbiMxOnIxODplbWFpbCIsIndvcmtmbG93X2lkIjoiY3JtLWMzMzgxNmY3LTcyMDgtNDk4NC1iNWJkLWRkOGFlMmNhZWUyMyJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "59",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "62",
+      "eventTime": "2026-12-27T06:00:00.007Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "61",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "63",
+      "eventTime": "2026-12-27T06:00:00.008Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJyZWYiOiJyZWYiLCJzdGF0dXMiOiJzdWNjZWVkZWQifQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "61",
+        "startedEventId": "62",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "64",
+      "eventTime": "2026-12-27T06:00:00.008Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "65",
+      "eventTime": "2026-12-27T06:00:00.008Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "64",
+        "identity": "1@test-worker",
+        "historySizeBytes": "9014"
+      }
+    },
+    {
+      "eventId": "66",
+      "eventTime": "2026-12-27T06:00:00.009Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "64",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "67",
+      "eventTime": "2026-12-27T06:00:00.009Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "10",
+        "activityType": {
+          "name": "crm_step"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhY3Rpb24iOiJ3aGF0c2FwcCIsImJpdHJpeF9pZCI6OTAwMDAwMiwiZW50aXR5IjoiZGVhbCIsImxlYWRfaWQiOiJsZWFkLTEiLCJwYXJhbXMiOnsidGVtcGxhdGUiOiJzYV93b24ifSwic3RlcF9rZXkiOiJlbnRlcjp3b24jMTpyMTk6d2hhdHNhcHAiLCJ3b3JrZmxvd19pZCI6ImNybS1jMzM4MTZmNy03MjA4LTQ5ODQtYjViZC1kZDhhZTJjYWVlMjMifQ=="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "65",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "68",
+      "eventTime": "2026-12-27T06:00:00.009Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "67",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "69",
+      "eventTime": "2026-12-27T06:00:00.009Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJyZWYiOiJyZWYiLCJzdGF0dXMiOiJzdWNjZWVkZWQifQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "67",
+        "startedEventId": "68",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "70",
+      "eventTime": "2026-12-27T06:00:00.009Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "71",
+      "eventTime": "2026-12-27T06:00:00.009Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "70",
+        "identity": "1@test-worker",
+        "historySizeBytes": "9886"
+      }
+    },
+    {
+      "eventId": "72",
+      "eventTime": "2026-12-27T06:00:00.010Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "70",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "73",
+      "eventTime": "2026-12-27T06:00:00.010Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "11",
+        "activityType": {
+          "name": "crm_step"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhY3Rpb24iOiJjb21tZW50IiwiYml0cml4X2lkIjo5MDAwMDAyLCJlbnRpdHkiOiJkZWFsIiwibGVhZF9pZCI6ImxlYWQtMSIsInBhcmFtcyI6eyJ0ZXh0IjoiXHUyNzA1IFx1MDYyN1x1MDY0NFx1MDYzNVx1MDY0MVx1MDY0Mlx1MDYyOSBcdTA2NDVcdTA2NDNcdTA2MmFcdTA2NDVcdTA2NDRcdTA2MjkgKFNBLVdvbik6IFx1MDYyM1x1MDY0Zlx1MDYzMVx1MDYzM1x1MDY0NFx1MDYyYSBcdTA2MzFcdTA2MzNcdTA2MjdcdTA2NDRcdTA2MjkgXHUwNjI3XHUwNjQ0XHUwNjJhXHUwNjMxXHUwNjJkXHUwNjRhXHUwNjI4IFx1MDYyOFx1MDYyN1x1MDY0NFx1MDYzNFx1MDYzMVx1MDY0YVx1MDY0MyBcdTA2MjdcdTA2NDRcdTA2MmNcdTA2MmZcdTA2NGFcdTA2MmYuIn0sInN0ZXBfa2V5IjoiZW50ZXI6d29uIzE6Y29tbWVudCIsIndvcmtmbG93X2lkIjoiY3JtLWMzMzgxNmY3LTcyMDgtNDk4NC1iNWJkLWRkOGFlMmNhZWUyMyJ9"
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "120s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "71",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "74",
+      "eventTime": "2026-12-27T06:00:00.010Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "73",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "75",
+      "eventTime": "2026-12-27T06:00:00.010Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJyZWYiOiJyZWYiLCJzdGF0dXMiOiJzdWNjZWVkZWQifQ=="
+            }
+          ]
+        },
+        "scheduledEventId": "73",
+        "startedEventId": "74",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "76",
+      "eventTime": "2026-12-27T06:00:00.010Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "77",
+      "eventTime": "2026-12-27T06:00:00.010Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "76",
+        "identity": "1@test-worker",
+        "historySizeBytes": "11024"
+      }
+    },
+    {
+      "eventId": "78",
+      "eventTime": "2026-12-27T06:00:00.011Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "76",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "79",
+      "eventTime": "2026-12-27T06:00:00.011Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "12",
+        "activityType": {
+          "name": "crm_mark_execution"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImNybS1jMzM4MTZmNy03MjA4LTQ5ODQtYjViZC1kZDhhZTJjYWVlMjMi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImRlYWwi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJiaXRyaXhfZW50aXR5X2lkIjo5MDAwMDAyLCJiaXRyaXhfc3RhZ2VfaWQiOiJYIiwiY3VycmVudF9zdGVwIjoiZW50ZXI6d29uIzEiLCJuZXh0X3J1bl9hdCI6bnVsbCwic3RhZ2UiOiJ3b24iLCJzdGF0dXMiOiJydW5uaW5nIn0="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "30s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "77",
+        "retryPolicy": {
+          "initialInterval": "10s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "600s",
+          "maximumAttempts": 6,
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured",
+            "CrmUnknownAction",
+            "NotificationConfigError",
+            "NotificationRecipientMissing"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "80",
+      "eventTime": "2026-12-27T06:00:00.011Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "79",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "81",
+      "eventTime": "2026-12-27T06:00:00.012Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw="
+              }
+            }
+          ]
+        },
+        "scheduledEventId": "79",
+        "startedEventId": "80",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "82",
+      "eventTime": "2026-12-27T06:00:00.012Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "83",
+      "eventTime": "2026-12-27T06:00:00.012Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "82",
+        "identity": "1@test-worker",
+        "historySizeBytes": "11904"
+      }
+    },
+    {
+      "eventId": "84",
+      "eventTime": "2026-12-27T06:00:00.012Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "82",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "85",
+      "eventTime": "2026-12-27T06:00:00.012Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "13",
+        "activityType": {
+          "name": "crm_finish_execution"
+        },
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImNybS1jMzM4MTZmNy03MjA4LTQ5ODQtYjViZC1kZDhhZTJjYWVlMjMi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImRlYWwi"
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "ImNvbXBsZXRlZCI="
+            },
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "IndvbiI="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "315360000s",
+        "scheduleToStartTimeout": "315360000s",
+        "startToCloseTimeout": "30s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "83",
+        "retryPolicy": {
+          "initialInterval": "5s",
+          "backoffCoefficient": 2.0,
+          "maximumInterval": "300s",
+          "nonRetryableErrorTypes": [
+            "CrmNotConfigured"
+          ]
+        },
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "86",
+      "eventTime": "2026-12-27T06:00:00.012Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "85",
+        "identity": "1@test-worker",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "87",
+      "eventTime": "2026-12-27T06:00:00.013Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "activityTaskCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "YmluYXJ5L251bGw="
+              }
+            }
+          ]
+        },
+        "scheduledEventId": "85",
+        "startedEventId": "86",
+        "identity": "1@test-worker"
+      }
+    },
+    {
+      "eventId": "88",
+      "eventTime": "2026-12-27T06:00:00.013Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "crm-matrix-e263b6c5-c2b2-40fd-90aa-c0f900b27982"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "89",
+      "eventTime": "2026-12-27T06:00:00.013Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "88",
+        "identity": "1@test-worker",
+        "historySizeBytes": "12622"
+      }
+    },
+    {
+      "eventId": "90",
+      "eventTime": "2026-12-27T06:00:00.014Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "88",
+        "identity": "1@test-worker",
+        "binaryChecksum": "0402ba6b4acc8811bacbd5bc9d4449d5",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "91",
+      "eventTime": "2026-12-27T06:00:00.014Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
+      "workflowExecutionCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "IndvbiI="
+            }
+          ]
+        },
+        "workflowTaskCompletedEventId": "89"
+      }
+    }
+  ]
+}

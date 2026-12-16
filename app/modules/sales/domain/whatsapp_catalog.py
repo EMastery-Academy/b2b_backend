@@ -16,14 +16,17 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.booking_links import BLOCKED_MESSAGE, BLOCKED_REASON, contains_booking_link
+
 SENDPULSE_TAG = "mastery-backend"  # tags are additive; other bot flows ignore them
 NURTURE_TAG = "mastery-nurture"
 
 # Placeholder values the activity can provide.
-#   first_name, rep_name, company, booking_url, meeting_at, meeting_when, meeting_link,
+#   first_name, rep_name, company, meeting_at, meeting_date (الخميس 10 ديسمبر 2026), meeting_when, meeting_link,
 #   link:<content key> (CRM_CONTENT_LINKS: articles, free_product, case_study, offer, review),
 #   meeting_time (HH:MM Riyadh), header_image_url (IMAGE header)
-# A URL button with a dynamic suffix (https://site/{{1}}) takes "booking_path".
+# Meta does not let an approved text change, so new wording gets a new template name (…_v2).
+# Nothing links a booking page: customers reply with a time and staff schedule the meeting.
 
 
 @dataclass(frozen=True)
@@ -33,7 +36,6 @@ class WhatsAppTemplate:
     category: str  # UTILITY | MARKETING
     body_params: tuple[str, ...]
     language: str = "ar"
-    button_param: str | None = None  # value for a dynamic URL button (index 0)
     draft: str | None = None  # body text for a template we submit ourselves
     examples: tuple[str, ...] = field(default=())
     header_image: bool = False  # IMAGE header filled from values["header_image_url"]
@@ -47,16 +49,19 @@ def _t(key: str, name: str, category: str, params: tuple[str, ...], **kw: Any) -
 _EXAMPLES = {
     "first_name": "أحمد",
     "company": "شركة النخبة",
-    "booking_url": "https://business.emasteryacademy.com/book",
+    "rep_name": "سارة",
+    "meeting_date": "الخميس 10 ديسمبر 2026",
     "meeting_link": "https://meet.google.com/abc-defg-hij",
     "meeting_time": "11:00",
 }
+# One example per variable, for previews and for templates written by staff.
+SAMPLE_VALUES = {**_EXAMPLES, "meeting_at": "2026-12-10 11:00", "meeting_when": "غدًا", "link": "https://emasteryacademy.com"}
 
 
 def _sa(key: str, category: str, params: tuple[str, ...], draft: str, **kw: Any) -> WhatsAppTemplate:
-    """A Sales Academy draft: template name = key, examples from ``_EXAMPLES``."""
+    """A Sales Academy draft: template name = key unless ``name`` says otherwise, examples from ``_EXAMPLES``."""
     return WhatsAppTemplate(
-        key=key, name=key, category=category, body_params=params, draft=draft,
+        key=key, name=kw.pop("name", key), category=category, body_params=params, draft=draft,
         examples=tuple(_EXAMPLES[name] for name in params), **kw,
     )
 
@@ -65,24 +70,14 @@ CATALOG: dict[str, WhatsAppTemplate] = {
     t.key: t
     for t in (
         # ---------------------------------------------------- existing approved templates
-        _t("lead_welcome", "welcomee", "MARKETING", ("first_name", "rep_name"), button_param="booking_path"),
         _t("proposal_followup", "followup", "MARKETING", ("first_name", "rep_name")),
         _t("meeting_confirmed", "appointmentconfirm", "MARKETING", ("meeting_at", "rep_name", "meeting_link")),
-        _t("meeting_moved", "appointmentdelayed", "UTILITY", ("meeting_at", "rep_name", "meeting_link")),
-        _t("meeting_missed", "appointmentmissed", "UTILITY", ("first_name",), button_param="booking_path"),
+        _t("meeting_moved_basic", "appointmentdelayed", "UTILITY", ("meeting_at", "rep_name", "meeting_link")),
         # ---------------------------------------------------- drafts (submitted by the admin endpoint)
-        _t(
-            "lead_followup",
-            "mb_lead_followup",
-            "MARKETING",
-            ("first_name", "rep_name", "booking_url"),
-            draft=(
-                "مرحبًا {{1}}،\nمعك {{2}} من أكاديمية ماستري. وصلنا طلبكم في أكاديمية المبيعات "
-                "ولم نتمكن بعد من ترتيب الجلسة التعريفية.\nيمكنكم اختيار الوقت المناسب لكم من الرابط التالي:\n"
-                "{{3}}\nتحياتي"
-            ),
-            examples=("أحمد", "سارة", "https://emasteryacademy.com/book"),
-        ),
+        _sa("lead_followup", "MARKETING", ("first_name", "rep_name"),
+            "مرحبًا {{1}}،\nمعك {{2}} من أكاديمية ماستري. وصلنا طلبكم في أكاديمية المبيعات ولم نتمكن بعد من "
+            "ترتيب الجلسة التعريفية.\nردّوا علينا باليوم والوقت المناسبين لكم ونرسل لكم تفاصيل الموعد.",
+            name="mb_lead_followup_v2"),
         # The rep's call was not answered (No Answer 1/2/3, domain/no_answer.py). Wording from the
         # sales team; it starts and ends with text, as Meta requires.
         _sa(
@@ -92,29 +87,14 @@ CATALOG: dict[str, WhatsAppTemplate] = {
             "*فريق اكاديمية المبيعات*\n\nمرحبا {{1}} ، حاولنا نتواصل معك بمكالمة بس ما قدرنا نوصلك\n"
             "متى يكون الوقت المناسب نتصل فيك و نحدد موعد لمناقشة التفاصيل؟",
         ),
-        _t(
-            "lead_call_attempt",
-            "mb_call_attempt",
-            "UTILITY",
-            ("first_name", "booking_url", "rep_name"),
-            draft=(
-                "مرحبًا {{1}}،\nحاولنا الاتصال بكم اليوم بخصوص طلبكم في أكاديمية المبيعات ولم نتمكن من الوصول إليكم.\n"
-                "يمكنكم حجز موعد مناسب للجلسة التعريفية من هنا:\n{{2}}\n"
-                "أو الرد على هذه الرسالة وسنعاود الاتصال. مع تحيات {{3}}، فريق ماستري"
-            ),
-            examples=("أحمد", "https://emasteryacademy.com/book", "سارة"),
-        ),
-        _t(
-            "meeting_postponed",
-            "mb_meeting_postponed",
-            "UTILITY",
-            ("first_name", "booking_url"),
-            draft=(
-                "مرحبًا {{1}}،\nتم تأجيل موعد جلستكم التعريفية مع أكاديمية ماستري.\n"
-                "لاختيار موعد جديد يناسبكم استخدموا الرابط التالي:\n{{2}}\nنتطلع للقائكم."
-            ),
-            examples=("أحمد", "https://emasteryacademy.com/book"),
-        ),
+        _sa("lead_call_attempt", "UTILITY", ("first_name", "rep_name"),
+            "مرحبًا {{1}}،\nحاولنا الاتصال بكم اليوم بخصوص طلبكم في أكاديمية المبيعات ولم نتمكن من الوصول إليكم.\n"
+            "ردّوا على هذه الرسالة بالوقت المناسب لكم وسنعاود الاتصال. مع تحيات {{2}}، فريق ماستري",
+            name="mb_call_attempt_v2"),
+        _sa("meeting_postponed", "UTILITY", ("first_name",),
+            "مرحبًا {{1}}،\nتم تأجيل موعد جلستكم التعريفية مع أكاديمية ماستري.\n"
+            "ردّوا علينا باليوم والوقت المناسبين لكم ونرسل لكم تفاصيل الموعد الجديد.",
+            name="mb_meeting_postponed_v2"),
         _t(
             "meeting_warmup",
             "mb_meeting_warmup",
@@ -236,61 +216,67 @@ CATALOG: dict[str, WhatsAppTemplate] = {
             ),
             examples=("أحمد", "https://emasteryacademy.com/review"),
         ),
-        _t(
-            "lost_recontact",
-            "mb_lost_recontact",
-            "MARKETING",
-            ("first_name", "rep_name", "booking_url"),
-            draft=(
-                "مرحبًا {{1}}،\nمعك {{2}} من أكاديمية ماستري. تواصلنا قبل فترة بخصوص تطوير فريق المبيعات لديكم، "
-                "وأحببنا أن نطمئن على خططكم الحالية.\nإن كان الوقت مناسبًا الآن يمكنكم حجز جلسة من هنا:\n{{3}}\nتحياتي"
-            ),
-            examples=("أحمد", "سارة", "https://emasteryacademy.com/book"),
-        ),
+        _sa("lost_recontact", "MARKETING", ("first_name", "rep_name"),
+            "مرحبًا {{1}}،\nمعك {{2}} من أكاديمية ماستري. تواصلنا قبل فترة بخصوص تطوير فريق المبيعات لديكم، "
+            "وأحببنا أن نطمئن على خططكم الحالية.\nإن كان الوقت مناسبًا الآن، ردّوا علينا بالموعد المناسب لجلسة قصيرة.",
+            name="mb_lost_recontact_v2"),
         # ---------------------------------------------------- Sales Academy matrix (automation_scripts.docx.md)
         # Wording from the script (Saudi register). Meta rejects a body that starts or ends with a
         # variable, hence the opening «هلا {{1}}» and a short closing line after a link.
         # Track 1: confirmations and reminders are UTILITY; track-2 chasers are MARKETING.
-        _sa("sa_welcome", "UTILITY", ("first_name", "booking_url"),
+        _sa("sa_welcome", "UTILITY", ("first_name",),
             "هلا {{1}}، حيّاكم الله 👋 وصلنا طلبكم في أكاديمية المبيعات من ماستري أكاديمي للأعمال، وراح يتواصل "
-            "معكم خبير المبيعات قريب.\nوإذا حبيتوا تحجزون الجلسة التعريفية (٣٠ دقيقة) بنفسكم، هذا الرابط: {{2}}\n"
-            "نتشرف بخدمتكم.",
-            fallback="lead_welcome"),
-        _sa("sa_booked_card", "UTILITY", ("first_name", "meeting_link"),
-            "هلا {{1}}، تم تأكيد جلستكم مع أكاديمية المبيعات ✅\nرابط الدخول (Google Meet): {{2}}\n"
+            "معكم خبير المبيعات قريب.\nوإذا حبيتوا نرتب الجلسة التعريفية (٣٠ دقيقة) بسرعة، ردّوا علينا باليوم "
+            "والوقت اللي يناسبكم.",
+            name="sa_welcome_v2"),
+        _sa("sa_booked_card", "UTILITY", ("first_name", "rep_name", "meeting_date", "meeting_time", "meeting_link"),
+            "هلا {{1}}، تم تأكيد جلستكم مع أكاديمية المبيعات ✅\nالخبير: {{2}}\nالتاريخ: {{3}}\n"
+            "الوقت: {{4}} بتوقيت السعودية\nرابط الدخول (Google Meet): {{5}}\n"
             "وإذا احتجتوا تغيّرون الموعد، بس ردّوا على هالرسالة.",
-            header_image=True, fallback="meeting_confirmed"),
+            name="sa_booked_card_v2", fallback="meeting_confirmed"),
+        _sa("meeting_moved", "UTILITY", ("first_name", "rep_name", "meeting_date", "meeting_time", "meeting_link"),
+            "هلا {{1}}، تم تغيير موعد جلستكم مع أكاديمية المبيعات.\nالخبير: {{2}}\nالتاريخ الجديد: {{3}}\n"
+            "الوقت: {{4}} بتوقيت السعودية\nرابط الدخول (Google Meet): {{5}}\n"
+            "وإذا ما ناسبكم الوقت، ردّوا على هالرسالة.",
+            name="sa_meeting_moved_v2", fallback="meeting_moved_basic"),
+        _sa("sa_meeting_cancelled", "UTILITY", ("first_name", "meeting_date", "meeting_time"),
+            "هلا {{1}}، تم إلغاء جلستكم مع أكاديمية المبيعات يوم {{2}} الساعة {{3}} بتوقيت السعودية.\n"
+            "وإذا حبيتوا نرتب موعد ثاني، ردّوا علينا بالوقت اللي يناسبكم."),
         _sa("sa_reminder_3h", "UTILITY", ("first_name", "meeting_time", "meeting_link"),
             "هلا {{1}}، تذكير بجلستنا اليوم الساعة {{2}} بتوقيت السعودية.\nهذا رابط الدخول: {{3}}\nنشوفكم على خير."),
         _sa("sa_reminder_15m", "UTILITY", ("first_name", "meeting_link"),
             "هلا {{1}}، جلستنا تبدأ بعد ١٥ دقيقة، وننتظركم هنا: {{2}}\nنشوفكم بعد شوي."),
         _sa("sa_attended_thanks", "UTILITY", ("first_name", "company"),
-            "يعطيكم العافية {{1}} على جلسة اليوم 🌿 راح يوصلكم العرض المخصص لـ{{2}} خلال ٣ أيام عمل، "
-            "وإن احتجتوا أي شيء نحن حاضرين."),
+            "يعطيكم العافية {{1}} على جلسة اليوم 🌿 راح يوصلكم العرض المخصص لـ{{2}} خلال يوم عمل، "
+            "وإن احتجتوا أي شيء نحن حاضرين.",
+            name="sa_attended_thanks_v2"),
         _sa("sa_quote_1h", "UTILITY", ("first_name", "company"),
             "هلا {{1}}، أرسلنا لكم عرض {{2}} على الإيميل. إن ما وصلكم أو حبيتوا نشرحه معكم، قولوا لنا وأبشروا."),
         _sa("sa_won", "UTILITY", ("first_name",),
             "أهلاً بكم {{1}} في عائلة أكاديمية المبيعات 🤝 شكراً لثقتكم، وراح يتواصل معكم منسق البرنامج قريب "
             "عشان نرتب الخطوات الجاية."),
         # Track 2 · A) registered, no booking
-        _sa("sa_nobooking_4h", "MARKETING", ("first_name", "booking_url"),
+        _sa("sa_nobooking_4h", "MARKETING", ("first_name",),
             "هلا {{1}}، شفنا إنكم سجلتوا في أكاديمية المبيعات وحبينا نسهّل عليكم الخطوة الجاية 🌿\n"
-            "تقدرون تختارون وقت الجلسة التعريفية (٣٠ دقيقة) اللي يناسبكم من هنا: {{2}}\nحيّاكم الله."),
-        _sa("sa_nobooking_d3", "MARKETING", ("first_name", "booking_url"),
-            "هلا {{1}}، يسعد أوقاتكم. لو عندكم أي سؤال قبل الحجز، اكتبوه هنا ونرد عليكم 🙏\n"
-            "وإذا جاهزين: {{2}}\nحيّاكم الله."),
-        _sa("sa_nobooking_d7", "MARKETING", ("first_name", "booking_url"),
-            "هلا {{1}}، نتابع معكم بشكل خفيف 😊 الجلسة التعريفية ما زالت متاحة لكم متى ما كان الوقت مناسب: {{2}}\n"
-            "نتشرف بخدمتكم."),
+            "اكتبوا لنا هنا اليوم والوقت اللي يناسبكم للجلسة التعريفية (٣٠ دقيقة)، ونرسل لكم تفاصيل الموعد.",
+            name="sa_nobooking_4h_v2"),
+        _sa("sa_nobooking_d3", "MARKETING", ("first_name",),
+            "هلا {{1}}، يسعد أوقاتكم. لو عندكم أي سؤال قبل الجلسة التعريفية، اكتبوه هنا ونرد عليكم 🙏\n"
+            "وإذا جاهزين، أرسلوا لنا الوقت اللي يناسبكم.",
+            name="sa_nobooking_d3_v2"),
+        _sa("sa_nobooking_d7", "MARKETING", ("first_name",),
+            "هلا {{1}}، نتابع معكم بشكل خفيف 😊 الجلسة التعريفية ما زالت متاحة لكم. متى ما كان الوقت مناسب، "
+            "ردّوا علينا باليوم والساعة ونرتبها لكم.",
+            name="sa_nobooking_d7_v2"),
         # Track 2 · B) no-show
-        _sa("sa_noshow_30m", "UTILITY", ("first_name", "booking_url"),
-            "هلا {{1}}، يمكن شغلتكم الأمور وما قدرتم تنضمون. ولا يهمكم، نقدر نرتب لكم وقت ثاني بكل سهولة: {{2}}\n"
-            "بانتظاركم.",
-            fallback="meeting_missed"),
-        _sa("sa_noshow_rebook", "MARKETING", ("first_name", "booking_url"),
-            "السلام عليكم {{1}}، موعد الجلسة مع أكاديمية المبيعات لا يزال متاح لإعادة الجدولة وقت ما يناسبكم: {{2}}\n"
-            "نتشرف بخدمتكم.",
-            fallback="meeting_missed"),
+        _sa("sa_noshow_30m", "UTILITY", ("first_name",),
+            "هلا {{1}}، يمكن شغلتكم الأمور وما قدرتم تنضمون. ولا يهمكم، نقدر نرتب لكم وقت ثاني بكل سهولة. "
+            "ردّوا علينا بالوقت اللي يناسبكم.",
+            name="sa_noshow_30m_v2"),
+        _sa("sa_noshow_rebook", "MARKETING", ("first_name",),
+            "السلام عليكم {{1}}، موعد الجلسة مع أكاديمية المبيعات لا يزال متاح لإعادة الجدولة. "
+            "ردّوا علينا باليوم والوقت اللي يناسبكم ونرسل لكم التفاصيل.",
+            name="sa_noshow_rebook_v2"),
         # Track 2 · C) attended, then quiet
         _sa("sa_attended_quiet_d3", "MARKETING", ("first_name", "company"),
             "هلا {{1}}، نشكركم مرة ثانية على الجلسة 🌿 إذا في أي معلومة إضافية تحبون نضيفها عشان يطلع العرض "
@@ -310,7 +296,12 @@ CATALOG: dict[str, WhatsAppTemplate] = {
 }
 
 # Journey keys that resolve to another catalog entry.
-ALIASES = {"meeting_reschedule": "meeting_postponed"}
+ALIASES = {
+    "meeting_reschedule": "meeting_postponed",
+    # Their old templates (welcomee, appointmentmissed) carry a button to the retired booking page.
+    "lead_welcome": "sa_welcome",
+    "meeting_missed": "sa_noshow_30m",
+}
 
 
 def parse_overrides(raw: str | None) -> dict[str, dict[str, str]]:
@@ -343,7 +334,7 @@ _PLACEHOLDER = re.compile(r"\{\{(\d+)\}\}")
 
 
 # Values a custom template's {{n}} may take (what the send activity fills in).
-CUSTOM_PARAMS = ("first_name", "rep_name", "company", "booking_url", "meeting_at", "meeting_when", "meeting_link",
+CUSTOM_PARAMS = ("first_name", "rep_name", "company", "meeting_at", "meeting_date", "meeting_when", "meeting_link",
                  "meeting_time")
 CUSTOM_KEY = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
 CUSTOM_CATEGORIES = ("UTILITY", "MARKETING")
@@ -359,10 +350,16 @@ def check_custom(key: str, spec: dict[str, Any]) -> list[str]:
         problems.append(f"{key} is a built-in message; pick another key")
     if spec.get("category") not in CUSTOM_CATEGORIES:
         problems.append("category is UTILITY or MARKETING")
-    body = str(spec.get("body") or "")
+    return problems + check_body(str(spec.get("body") or ""), list(spec.get("params") or []))
+
+
+def check_body(body: str, params: list[Any]) -> list[str]:
+    """Problems with a template text and what fills its placeholders, whoever wrote it."""
+    problems: list[str] = []
     if not body.strip() or len(body) > 1024:
         problems.append("body: 1–1024 characters")
-    params = list(spec.get("params") or [])
+    if contains_booking_link(body):
+        problems.append(f"body: {BLOCKED_MESSAGE}")
     for name in params:
         if name not in CUSTOM_PARAMS and not (isinstance(name, str) and name.startswith("link:")):
             problems.append(f"param {name!r} is not one of {', '.join(CUSTOM_PARAMS)} or link:<content key>")
@@ -441,19 +438,29 @@ def dynamic_url_button(template: dict[str, Any]) -> tuple[int, str] | None:
     return None
 
 
-def build_components(
-    entry: WhatsAppTemplate, live: dict[str, Any] | None, values: dict[str, str | None]
-) -> list[dict[str, Any]]:
-    """Template ``components`` for a send; raises ``TemplateNotUsable`` with the reason."""
+def check_template(entry: WhatsAppTemplate, live: dict[str, Any] | None) -> None:
+    """Approved on the bot, with the placeholders we fill; raises ``TemplateNotUsable`` otherwise."""
     if live is None:
         raise TemplateNotUsable(f"template_missing:{entry.name}")
     status = str(live.get("status") or "").upper()
     if status != "APPROVED":
         raise TemplateNotUsable(f"template_{status.lower() or 'unknown'}:{entry.name}")
+    if contains_booking_link(live.get("components")):
+        raise TemplateNotUsable(f"{BLOCKED_REASON}:{entry.name}")
     body = _component(live, "BODY") or {}
     expected = placeholder_count(body.get("text"))
     if expected != len(entry.body_params):
         raise TemplateNotUsable(f"template_params_mismatch:{entry.name}:{expected}!={len(entry.body_params)}")
+    if dynamic_url_button(live) is not None:
+        raise TemplateNotUsable(f"template_dynamic_button_unsupported:{entry.name}")
+
+
+def build_components(
+    entry: WhatsAppTemplate, live: dict[str, Any] | None, values: dict[str, str | None]
+) -> list[dict[str, Any]]:
+    """Template ``components`` for a send; raises ``TemplateNotUsable`` with the reason."""
+    check_template(entry, live)
+    assert live is not None
     header = _component(live, "HEADER")
     header_format = str((header or {}).get("format", "TEXT")).upper()
     components: list[dict[str, Any]] = []
@@ -476,30 +483,9 @@ def build_components(
             parameters.append({"type": "text", "text": value})
         components.append({"type": "body", "parameters": parameters})
 
-    button = dynamic_url_button(live)
-    if button is not None:
-        index, prefix = button
-        suffix = url_suffix(values.get("booking_url"), prefix) or clean_param(values.get("booking_path"))
-        if not suffix:
-            raise TemplateNotUsable(f"missing_value:button_url:{prefix}")
-        components.append(
-            {"type": "button", "sub_type": "url", "index": index, "parameters": [{"type": "text", "text": suffix}]}
-        )
+    if contains_booking_link(components):
+        raise TemplateNotUsable(f"{BLOCKED_REASON}:{entry.name}")
     return components
-
-
-def url_suffix(url: str | None, prefix: str) -> str | None:
-    """``https://site/x/y`` with prefix ``https://site/`` -> ``x/y`` (scheme and www-insensitive)."""
-    if not url or not prefix:
-        return None
-
-    def bare(value: str) -> str:
-        return re.sub(r"^https?://(www\.)?", "", value.strip())
-
-    link, base = bare(url), bare(prefix)
-    if link.startswith(base) and len(link) > len(base):
-        return link[len(base):]
-    return None
 
 
 def draft_payload(entry: WhatsAppTemplate) -> dict[str, Any]:

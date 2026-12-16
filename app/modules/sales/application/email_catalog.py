@@ -11,6 +11,7 @@ def _used_by() -> dict[str, list[str]]:
     for r in ALL_ROWS:
         if r.channel == "email" and r.message:
             out.setdefault(r.message, []).append(f"{r.phase} · row {r.row}")
+    out["meeting_cancelled"] = ["meeting cancelled by staff"]
     return out
 
 

@@ -57,9 +57,11 @@ class JourneyControl:
             executions = [{"workflow_id": main, "kind": "lead", "status": None}, *executions]
         steps = await self._repo.list_steps([item["workflow_id"] for item in executions])
         extra = [
-            {"workflow_id": str(step["provider_reference"]), "kind": "sequence", "status": None}
+            {"workflow_id": str(step["provider_reference"]),
+             "kind": "sequence" if step["action"] == "start_sequence" else "journey", "status": None}
             for step in steps
-            if step["action"] == "start_sequence" and str(step.get("provider_reference") or "").startswith("crm-seq-")
+            if step["action"] in ("start_sequence", "start_journey")
+            and str(step.get("provider_reference") or "").startswith(("crm-seq-", "crm-journey-"))
         ]
         extra.append({"workflow_id": nurture_workflow_id(lead_id), "kind": "nurture", "status": None})
         known = {item["workflow_id"] for item in executions}
