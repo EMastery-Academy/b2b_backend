@@ -725,7 +725,7 @@ journey ──crm_step(whatsapp)──► catalog: message → template + variab
 - The approved `welcomee` and `appointmentmissed` templates have a button to the retired booking page: never use them.
 - Links in the content messages come from `CRM_CONTENT_LINKS` (`articles`, `free_product`,
   `case_study`, `offer`, `review`); a missing link skips that WhatsApp message (the email still goes).
-- Meeting link: `CRM_MEETING_LINK_FIELD` (lead/deal field), else "يرسله المستشار قبل الموعد".
+- Meeting link: `CRM_MEETING_LINK_FIELD` (lead) / `CRM_DEAL_MEETING_LINK_FIELD` (deal), else "يرسله المستشار قبل الموعد".
 
 *Editing a message's text* — dashboard → **WhatsApp → Message texts** (`/admin/crm/whatsapp/messages`,
 `application/whatsapp_editor.py`, table `crm.whatsapp_versions`, migration `20270222`). Meta never edits an
@@ -1046,7 +1046,8 @@ The edit operations (`set`, `insert_after`, `remove`, `link`) are in `domain/jou
 | `CRM_WHATSAPP_POLL_SECONDS` / `CRM_WHATSAPP_WATCH_DAYS` | `300` / `14` | Reply polling cadence and how long a contact is watched after our last send |
 | `CRM_SENDPULSE_NURTURE_BOOK_ID` | — | SendPulse mailing list for the long nurture (tag only when empty) |
 | `CRM_LEAD_MISSED_STATUS_IDS` | `UC_JJYS0W` | Lead statuses that mean "meeting missed" |
-| `CRM_MEETING_LINK_FIELD` | — | Lead/deal field with the online meeting link |
+| `CRM_MEETING_LINK_FIELD` | — | Lead field with the online meeting link |
+| `CRM_DEAL_MEETING_LINK_FIELD` | `UF_CRM_69DD1D3469819` | The same on deals; empty = the lead field's code |
 | `CRM_EMAIL_VIA_BITRIX` | `true` | Only with `CRM_EMAIL_PROVIDER=bitrix`: customer emails from the rep's Bitrix mailbox (§7) |
 | `CRM_EMAIL_FROM`, `CRM_EMAIL_FROM_NAME`, `CRM_EMAIL_REPLY_TO` | — | Central sender for fallback and internal emails (reply-to defaults to the rep) |
 | `CRM_TEST_RECIPIENTS` | `m.gomaa@emasteryacademy.com,01023154225` | Non-production allowlist (emails and WhatsApp numbers) |

@@ -8,6 +8,7 @@ from typing import Any
 from app.core.config import get_settings
 from app.modules.integrations.domain.models import CrmRecord, EntityKind, EntityRef
 from app.modules.integrations.infrastructure.bitrix.provider import (
+    DEAL_FIELD_SETTINGS,
     BitrixCrmProvider,
     field_map_from_settings,
     known_users_from_settings,
@@ -23,6 +24,7 @@ def bitrix(dialect: Any, settings: Any = None) -> BitrixCrmProvider:
     return BitrixCrmProvider(
         dialect,
         field_map=fields,
+        deal_field_map=field_map_from_settings(settings, DEAL_FIELD_SETTINGS),
         outbound_token=getattr(settings, "bitrix24_outbound_token", None),
         domain=getattr(settings, "bitrix24_domain", None) or base.bitrix24_domain,
         known_users=known_users_from_settings(settings),

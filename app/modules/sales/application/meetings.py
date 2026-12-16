@@ -301,8 +301,8 @@ class MeetingService:
             row = await self._move(row, record, row["host_user_id"], data, revision=row["revision"])
             await self._sync_crm(row, record)
             return "moved", row["meeting_id"]
-        if link:
-            return "own_link", None  # the rep pasted a link of their own: keep it
+        if link and not await self._meetings.made_link(link):
+            return "own_link", None  # the rep pasted a link of their own: keep it (a past meeting's is replaced)
         host = await self._host(None, int_id(record.assignee_id))
         data = MeetingInput(start=start, duration_minutes=self._settings.crm_meeting_duration_minutes)
         row = await self._create(record, host, data, source="bitrix", actor=None)

@@ -24,7 +24,7 @@ from tests.unit.sales.crm_fakes import bitrix
 pytestmark = pytest.mark.anyio
 REP, EBRAHIM = 21, 14
 KEY = Fernet.generate_key().decode()
-LEAD_DATE, LEAD_LINK = "UF_CRM_LEAD_MEETING", "UF_CRM_LINK"
+LEAD_DATE, LEAD_LINK, DEAL_LINK = "UF_CRM_LEAD_MEETING", "UF_CRM_LINK", "UF_CRM_DEAL_LINK"
 
 
 def _in(hours: float) -> datetime:
@@ -64,6 +64,9 @@ class Meetings:
             row["revision"] += 1
         row.update(values)
         return True
+
+    async def made_link(self, link):
+        return any(r["meet_link"] == link for r in self.rows.values())
 
     async def reassign(self, meeting_id, *, entity, bitrix_id):
         self.rows[meeting_id].update(entity=entity, bitrix_id=bitrix_id, crm_synced=False)
@@ -183,7 +186,7 @@ class World:
             google_token_key=KEY, crm_meeting_fallback_host_id=EBRAHIM, crm_meeting_duration_minutes=30,
             crm_deal_category_id=None, environment="test", crm_test_recipients="sara@elite.sa",
             crm_lead_meeting_field=LEAD_DATE, crm_meeting_field=LEAD_DATE, crm_meeting_link_field=LEAD_LINK,
-            bitrix24_domain="crm.example.com")
+            crm_deal_meeting_link_field=DEAL_LINK, bitrix24_domain="crm.example.com")
         self.calendar = SimulatedMeetingCalendar()
         self.meetings, self.leads, self.portal, self.starter = Meetings(), Leads(), Portal(), Starter()
         self.crm = bitrix(self.portal, self.settings)
@@ -377,11 +380,32 @@ async def test_a_link_the_rep_pasted_is_kept(world: World) -> None:
     assert world.portal.writes == [] and SimulatedMeetingCalendar.events == {}
 
 
+async def test_a_deal_keeps_its_link_in_the_deals_own_field(world: World) -> None:
+    await world.connect(REP)
+    row = await world.service.schedule("deal", 900, MeetingInput(start=_in(48)), source="dashboard", actor="a")
+    assert world.portal.deal[DEAL_LINK] == row["meet_link"] and LEAD_LINK not in world.portal.deal
+    await world.service.cancel(row["meeting_id"])
+    assert world.portal.deal[DEAL_LINK] == ""
+    world.portal.deal[DEAL_LINK] = "https://zoom.us/j/1"  # typed by the rep: no second event
+    assert await world.ensure(_in(60), entity="deal") == ("own_link", None)
+
+
+@pytest.mark.parametrize("entity", ["lead", "deal"])
+async def test_the_link_of_a_past_meeting_is_not_reused(world: World, entity: str) -> None:
+    await world.connect(REP)
+    row = await world.service.schedule(entity, 501 if entity == "lead" else 900, MeetingInput(start=_in(48)),
+                                       source="dashboard", actor="a")
+    world.meetings.rows[row["meeting_id"]]["start_at"] = _in(-48)  # that meeting is over
+    outcome, meeting_id = await world.ensure(_in(72), entity=entity)
+    assert outcome == "created" and meeting_id != row["meeting_id"]
+
+
 async def test_a_converted_leads_meeting_follows_the_deal(world: World) -> None:
     await world.connect(REP)
     row = await world.schedule(_in(48))
     assert (await world.ensure(_in(50), entity="deal"))[0] == "moved"
     stored = world.meetings.rows[row["meeting_id"]]
+    assert world.portal.deal[DEAL_LINK] == row["meet_link"]
     assert stored["entity"] == "deal" and stored["bitrix_id"] == 900 and len(SimulatedMeetingCalendar.events) == 1
 
 
