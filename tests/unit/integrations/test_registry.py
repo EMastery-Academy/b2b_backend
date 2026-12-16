@@ -5,6 +5,7 @@ import pytest
 from app.core.config import get_settings
 from app.core.errors import IntegrationUnavailableError
 from app.modules.integrations.application.ports import CrmProvider
+from app.modules.integrations.domain.models import EntityKind
 from app.modules.integrations.infrastructure import registry
 from app.modules.integrations.infrastructure.bitrix.provider import BitrixCrmProvider
 from app.modules.integrations.infrastructure.bitrix.simulator import MemorySimStore, SimulatedBitrixAdapter
@@ -26,7 +27,17 @@ def test_simulator_provider_maps_fields_from_settings() -> None:
     provider = registry.get_crm_provider(settings, dialect=SimulatedBitrixAdapter(MemorySimStore()))
     assert isinstance(provider, BitrixCrmProvider) and isinstance(provider, CrmProvider)
     assert provider.name == "simulator"
-    assert provider._fields.get(provider._codes["UF_CRM_SA_TAGS"]) == "UF_CRM_SA_TAGS"
+    assert provider._field_code(EntityKind.LEAD, "tags") == provider._field_code(EntityKind.DEAL, "tags") == "UF_CRM_SA_TAGS"
+
+
+def test_the_meeting_link_has_its_own_field_on_deals() -> None:
+    def codes(**overrides):
+        settings = _settings(crm_provider="simulator", crm_meeting_link_field="UF_CRM_LEAD_LINK", **overrides)
+        provider = registry.get_crm_provider(settings, dialect=SimulatedBitrixAdapter(MemorySimStore()))
+        return [provider._field_code(kind, "meeting_link") for kind in (EntityKind.LEAD, EntityKind.DEAL)]
+
+    assert codes() == ["UF_CRM_LEAD_LINK", "UF_CRM_69DD1D3469819"]
+    assert codes(crm_deal_meeting_link_field="") == ["UF_CRM_LEAD_LINK", "UF_CRM_LEAD_LINK"]
 
 
 def test_simulator_refused_in_production() -> None:

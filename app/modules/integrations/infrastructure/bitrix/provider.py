@@ -124,10 +124,13 @@ FIELD_SETTINGS = {
     CustomField.NEEDS_URL: "crm_needs_url_field",
 }
 
+# Fields whose Bitrix code differs on deals. Empty setting = the same code as on leads.
+DEAL_FIELD_SETTINGS = {CustomField.MEETING_LINK: "crm_deal_meeting_link_field"}
 
-def field_map_from_settings(settings: Any) -> dict[CustomField, str]:
+
+def field_map_from_settings(settings: Any, names: Mapping[CustomField, str] = FIELD_SETTINGS) -> dict[CustomField, str]:
     """Neutral custom field -> Bitrix ``UF_CRM_*`` code, from the CRM_*_FIELD settings."""
-    pairs = {key: getattr(settings, name, None) for key, name in FIELD_SETTINGS.items()}
+    pairs = {key: getattr(settings, name, None) for key, name in names.items()}
     return {key: code for key, code in pairs.items() if code}
 
 
@@ -233,6 +236,7 @@ class BitrixCrmProvider:
         dialect: BitrixDialect,
         *,
         field_map: Mapping[CustomField, str] | None = None,
+        deal_field_map: Mapping[CustomField, str] | None = None,
         outbound_token: str | None = None,
         domain: str | None = None,
         known_users: Mapping[str, Mapping[str, Any]] | None = None,
@@ -240,7 +244,7 @@ class BitrixCrmProvider:
     ) -> None:
         self._crm = dialect
         self._fields: dict[CustomField, str] = dict(field_map or {})
-        self._codes: dict[str, CustomField] = {code: key for key, code in self._fields.items()}
+        self._deal_fields: dict[CustomField, str] = {**self._fields, **(deal_field_map or {})}
         self._outbound_token = outbound_token or ""
         self._domain = (domain or "").lower()
         self._known_users = dict(known_users or {})
@@ -261,12 +265,16 @@ class BitrixCrmProvider:
 
     # ------------------------------------------------------------------ mapping
 
+    def _fields_for(self, kind: EntityKind) -> dict[CustomField, str]:
+        return self._deal_fields if kind == EntityKind.DEAL else self._fields
+
     def _record(self, kind: EntityKind, raw: Mapping[str, Any]) -> CrmRecord:
         status_key, semantic_key = ("STATUS_ID", "STATUS_SEMANTIC_ID") if kind == EntityKind.LEAD else (
             "STAGE_ID",
             "STAGE_SEMANTIC_ID",
         )
-        custom = {key.value: raw[code] for key, code in self._fields.items() if code in raw and raw[code] not in (None, "")}
+        custom = {key.value: raw[code] for key, code in self._fields_for(kind).items()
+                  if code in raw and raw[code] not in (None, "")}
         utm = {key: str(raw[key.upper()]) for key in UTM_KEYS if _str_or_none(raw.get(key.upper()))}
         return CrmRecord(
             ref=EntityRef(kind, str(raw.get("ID"))),
@@ -299,10 +307,10 @@ class BitrixCrmProvider:
             raw=dict(raw),
         )
 
-    def _custom_fields(self, values: Mapping[str, Any]) -> dict[str, Any]:
+    def _custom_fields(self, kind: EntityKind, values: Mapping[str, Any]) -> dict[str, Any]:
         fields: dict[str, Any] = {}
         for key, value in values.items():
-            code = self._fields.get(CustomField(key))
+            code = self._fields_for(kind).get(CustomField(key))
             if code is None:
                 continue  # not configured on this portal: skip, as the B2C activities did
             fields[code] = _bitrix_value(value)
@@ -338,7 +346,7 @@ class BitrixCrmProvider:
             value = draft.utm.get(key)
             if value:
                 fields[key.upper()] = str(value)[:200]
-        fields.update(self._custom_fields(draft.custom))
+        fields.update(self._custom_fields(EntityKind.LEAD, draft.custom))
         fields.update({key: _bitrix_value(value) for key, value in draft.extra.items() if value not in (None, "")})
         return fields
 
@@ -371,7 +379,7 @@ class BitrixCrmProvider:
             fields["ASSIGNED_BY_ID"] = _int_id(changes.assignee_id)
         if changes.comments is not None:
             fields["COMMENTS"] = changes.comments
-        fields.update(self._custom_fields(changes.custom))
+        fields.update(self._custom_fields(ref.kind, changes.custom))
         if not fields:
             return
         entity_id = _int_id(ref.id)
@@ -573,7 +581,7 @@ class BitrixCrmProvider:
         raw = await self._admin_call("entity_fields", kind.value)
         neutral = {code: name for name, code in ADMIN_FIELD_CODES.items()}
         neutral.update({"EMAIL": "emails", "PHONE": "phones", "WEB": "website"})
-        custom = {code: key.value for key, code in self._fields.items()}
+        custom = {code: key.value for key, code in self._fields_for(kind).items()}
         out = []
         for code, spec in (raw or {}).items():
             if not isinstance(spec, Mapping):
@@ -621,7 +629,7 @@ class BitrixCrmProvider:
                 else:
                     out[code] = _bitrix_value(value)
             elif key in {item.value for item in CustomField}:
-                code = self._fields.get(CustomField(key))
+                code = self._fields_for(kind).get(CustomField(key))
                 if code is None:
                     raise ValueError(f"{key} has no Bitrix field configured on this portal")
                 out[code] = _bitrix_value(value)
@@ -759,7 +767,7 @@ class BitrixCrmProvider:
     def _field_code(self, kind: EntityKind, key: str) -> str:
         if kind == EntityKind.CONTACT:
             raise ValueError("contact fields are not managed here")
-        code = self._fields.get(CustomField(key))
+        code = self._fields_for(kind).get(CustomField(key))
         if not code:
             raise ValueError(f"no Bitrix field configured for {key}")
         return code
