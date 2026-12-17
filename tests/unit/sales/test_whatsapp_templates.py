@@ -8,7 +8,8 @@ from app.modules.integrations.infrastructure.sendpulse.client import SendPulseEr
 from app.modules.sales.application.whatsapp_editor import EditorError, WhatsAppEditor
 from app.modules.sales.application.whatsapp_templates import TemplateDesk, spec_of
 from app.modules.sales.application.whatsapp_usage import collect
-from app.modules.sales.domain.whatsapp_catalog import build_components, check_custom, draft_payload, parse_custom
+from app.modules.sales.domain.whatsapp_catalog import CATALOG, build_components, check_custom, draft_payload, parse_custom
+from app.modules.sales.domain.whatsapp_review import review
 from app.modules.sales.workflows import activities
 from tests.unit.sales.test_whatsapp_editor import Bot, Versions
 
@@ -111,6 +112,44 @@ async def test_templates_saved_before_the_extras_still_work() -> None:
     assert [p["type"] for p in payload["components"]] == ["BODY"]
     live = {"status": "APPROVED", "components": [*payload["components"], {"type": "BUTTONS", "buttons": BUTTONS}]}
     assert len(build_components(entry, live, {"first_name": "سارة"})) == 1  # fixed buttons need nothing from us
+
+
+# ------------------------------------------------------------------ before Meta sees it
+
+
+async def test_the_template_meta_rejected_would_have_been_flagged(world) -> None:
+    """mastery_release_check_1217 (2026-12-17): the rejection emailed the managers."""
+    spec = spec_of(category="MARKETING", text="هلا {first_name}، رسالة تحقق داخلية.", header="تحقق", footer="ماستري",
+                   buttons=BUTTONS)
+    out = await world.desk.review("new_offer", spec)
+    assert out["problems"] == [] and [w["code"] for w in out["warnings"]] == ["short_text", "never_approved"]
+    assert out["warnings"][1]["parts"] == ["footer", "header", "link_button", "reply_button"]
+    assert world.store.specs == {} and ("new_offer", "ar") not in world.bot.live
+
+
+async def test_every_text_meta_approved_passes_the_check(world) -> None:
+    for entry in CATALOG.values():
+        if entry.draft:
+            others = {k: v for k, v in world.bot.live.items() if k[0] != entry.name}
+            assert review(draft_payload(entry), others) == ([], []), entry.key
+
+
+async def test_a_copy_of_any_template_on_the_number_is_never_sent(world) -> None:
+    world.bot.put("other_campaign", "هلا  {{1}}، عرضنا لكم هذا الأسبوع.", "APPROVED")
+    spec = spec_of(category="UTILITY", text="هلا {first_name}، عرضنا لكم هذا الأسبوع.")
+    await world.desk.create("new_offer", spec)
+    assert "other_campaign" in (await world.desk.review("new_offer", spec))["problems"][0]
+    await refused(world.desk.submit("new_offer"), "invalid")
+    await refused(world.editor().save("sa_welcome", "هلا {first_name}، عرضنا لكم هذا الأسبوع.", actor=None), "invalid")
+    assert not [n for n, _ in world.bot.live if n in ("new_offer", "sa_welcome_e1")] and world.versions.rows == []
+
+
+async def test_a_new_text_asks_for_the_category_meta_gave_the_current_one(world) -> None:
+    entry = CATALOG["sa_won"]
+    assert entry.category == "UTILITY"
+    world.bot.live[(entry.name, "ar")]["category"] = "MARKETING"
+    out = await world.editor().save("sa_won", TEXT, actor=None)
+    assert out["category"] == "MARKETING" and world.versions.rows[0]["category"] == "MARKETING"
 
 
 # ------------------------------------------------------------------ deleting

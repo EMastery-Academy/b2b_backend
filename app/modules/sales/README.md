@@ -740,6 +740,13 @@ version is sent (approvals are cached for up to 10 minutes). Any older text can 
 header, footer and buttons (quick replies and fixed `https` links, no variables). A tap on a quick reply is an
 inbound message, so it counts as a customer reply (below) and stops that customer's follow-ups.
 
+**Before anything is submitted** it is compared with the templates on the number and Meta's published rejection
+reasons (`domain/whatsapp_review.py`, `POST …/messages/check`). A duplicate text or formatting in the header is
+refused; a short text, test wording, or a part no approved template on the number has (text header, footer, reply
+button) is a warning staff confirm. It cannot foresee a Commerce or Business Policy rejection. **A rejection emails
+the WhatsApp account's managers: never submit test templates to the live number** (done once, 2026-12-17). A new
+text asks for the category Meta gave the current template.
+
 Deleting removes one template from the bot and Meta, for good. The server re-checks every time:
 
 - only our templates: built-in messages, custom ones and their saved versions. The bot also carries other
