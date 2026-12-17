@@ -72,12 +72,39 @@ async def test_client_refuses_anything_outside_the_allowlist_without_calling_sen
         ("POST", "/whatsapp/contacts/send"),
         ("POST", "/whatsapp/contacts/delete"),
         ("GET", "/whatsapp/bots/webhooks"),
+        ("DELETE", "/whatsapp/templates"),
+        ("DELETE", "/whatsapp/templates/"),
+        ("DELETE", "/whatsapp/templates/1/../../bots"),
+        ("DELETE", "/whatsapp/contacts/1"),
     ):
         with pytest.raises(SendPulseEndpointNotAllowed):
             await client.request(method, path)
     assert calls == []
     assert allowed("POST", "/whatsapp/contacts/sendTemplateByPhone")
     assert allowed("POST", "/addressbooks/123/emails") and not allowed("DELETE", "/addressbooks/123/emails")
+
+
+async def test_delete_names_one_template_and_an_already_gone_one_counts_as_deleted() -> None:
+    client, calls = _client(lambda r: httpx.Response(200, json={"success": True, "data": True}))
+    await client.delete_template("66f0ab12")
+    assert (calls[0].method, calls[0].url.path) == ("DELETE", "/whatsapp/templates/66f0ab12")
+    assert calls[0].url.params["bot_id"] == client.bot_id
+
+    gone, _ = _client(lambda r: httpx.Response(404, json={"success": False}))
+    await gone.delete_template("66f0ab12")
+
+
+@pytest.mark.parametrize(("left", "deleted"), [([], True), ([{"id": "66f0ab12", "status": "PENDING_DELETION"}], True),
+                                               ([{"id": "66f0ab12", "status": "APPROVED"}], False)])
+async def test_an_unclear_delete_answer_is_settled_by_the_list(left, deleted) -> None:
+    """Seen on the live bot on 2026-12-17: ``data: false`` for a template that was deleted."""
+    client, _ = _client(lambda r: httpx.Response(
+        200, json={"success": True, "data": left if r.method == "GET" else False}))
+    if deleted:
+        await client.delete_template("66f0ab12")
+    else:
+        with pytest.raises(SendPulseError):
+            await client.delete_template("66f0ab12")
 
 
 async def test_send_is_never_retried_and_data_false_means_not_sent() -> None:

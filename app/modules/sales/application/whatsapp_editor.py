@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -43,7 +44,7 @@ class EditorError(DomainError):
 
     def __init__(self, code: str, problems: list[str]) -> None:
         super().__init__("; ".join(problems))
-        self.code = code  # not_found | invalid | unchanged | conflict
+        self.code = code  # not_found | invalid | unchanged | conflict | in_use | not_ours | unavailable
         self.problems = problems
 
 
@@ -72,9 +73,10 @@ def variables_for(entry: WhatsAppTemplate, links: dict[str, str]) -> list[str]:
 
 
 def as_template(row: dict[str, Any], base: WhatsAppTemplate) -> WhatsAppTemplate:
-    return WhatsAppTemplate(
-        key=base.key, name=row["template_name"], language=row["language"], category=row["category"],
-        body_params=tuple(row["params"]), draft=row["body"], fallback=base.fallback,
+    """A saved text is the base message with another body: header, footer and buttons stay."""
+    return replace(
+        base, name=row["template_name"], language=row["language"], category=row["category"],
+        body_params=tuple(row["params"]), draft=row["body"], header_image=False,
         examples=tuple(SAMPLE_VALUES.get(name, SAMPLE_VALUES["link"]) for name in row["params"]))
 
 
@@ -91,8 +93,17 @@ def usable(entry: WhatsAppTemplate, live: dict[str, Any] | None) -> bool:
     return True
 
 
+Live = dict[tuple[str, str], dict[str, Any]]
+Rows = dict[str, list[dict[str, Any]]]
+
+
 class WhatsAppEditor:
-    def __init__(self, versions: Any, client: Any, *, overrides: dict, custom: dict, links: dict[str, str]) -> None:
+    """``uses``: what sends each message (application/whatsapp_usage.py). None = could not be read, and
+    then nothing may be deleted."""
+
+    def __init__(self, versions: Any, client: Any, *, overrides: dict, custom: dict, links: dict[str, str],
+                 uses: dict[str, list[dict[str, Any]]] | None = None) -> None:
+        self._uses = uses
         self._versions = versions  # WhatsAppVersionRepository
         self._client = client  # SendPulseClient, or None to list without Meta's status
         self._overrides, self._custom, self._links = overrides, custom, links
@@ -103,20 +114,94 @@ class WhatsAppEditor:
             raise EditorError("not_found", [f"{key} is not a WhatsApp message"])
         return entry
 
-    async def messages(self, *, refresh: bool = False) -> list[dict[str, Any]]:
+    async def state(self, *, refresh: bool = False) -> tuple[Live | None, Rows, dict[tuple[str, str], str]]:
+        """(the bot's templates without the deleted ones, saved texts per message, deleted templates)."""
+        deleted = await self._versions.deletions()
         live = await self._client.templates_by_key(refresh=refresh) if self._client else None
-        rows: dict[str, list[dict[str, Any]]] = {}
+        if live is not None:
+            live = {key: value for key, value in live.items() if key not in deleted}
+        rows: Rows = {}
         for row in await self._versions.list():
             rows.setdefault(row["message_key"], []).append(row)
-        return [self._view(self._entry(key), rows.get(key, []), live) for key in [*CATALOG, *self._custom]]
+        return live, rows, deleted
+
+    async def messages(self, *, refresh: bool = False) -> list[dict[str, Any]]:
+        live, rows, deleted = await self.state(refresh=refresh)
+        return [self._view(self._entry(key), rows, live, deleted) for key in [*CATALOG, *self._custom]]
+
+    async def other_templates(self) -> list[dict[str, Any]]:
+        """Templates on the same number that belong to other campaigns: shown, never changed."""
+        live, rows, _ = await self.state()
+        ours = self.owners(rows)
+        return [{"template": name, "language": language, "status": str(row.get("status") or "UNKNOWN").upper(),
+                 "category": row.get("category"), "text": _live_body(row) or None}
+                for (name, language), row in sorted((live or {}).items()) if (name, language) not in ours]
 
     async def message(self, key: str) -> dict[str, Any]:
         entry = self._entry(key)
-        live = await self._client.templates_by_key() if self._client else None
-        return self._view(entry, await self._versions.list(key), live)
+        live, rows, deleted = await self.state()
+        return self._view(entry, rows, live, deleted)
 
-    def _view(self, entry: WhatsAppTemplate, rows: list[dict[str, Any]], live: dict | None) -> dict[str, Any]:
+    # ------------------------------------------------------------------ what a deletion would change
+
+    def _sent(self, key: str, rows: Rows, live: Live) -> tuple[str, int, WhatsAppTemplate] | None:
+        """What a send of ``key`` uses now: (message, version, template). Same order as the sender:
+        newest saved text first, the built-in one, then the message it falls back to."""
+        entry: WhatsAppTemplate | None = self._entry(key)
+        while entry is not None:
+            saved = rows.get(entry.key, [])
+            numbers = [*(row["version"] for row in saved[:KEPT_VERSIONS]), 0]
+            for number, item in zip(numbers, candidates(entry, saved), strict=True):
+                if usable(item, live.get((item.name, item.language))):
+                    return entry.key, number, item
+            entry = resolve(entry.fallback, self._overrides, self._custom) if entry.fallback else None
+        return None
+
+    def owners(self, rows: Rows) -> dict[tuple[str, str], str]:
+        """Every template that is ours -> its message. Anything else on the bot belongs to another campaign."""
+        found: dict[tuple[str, str], str] = {}
+        for key in [*CATALOG, *self._custom]:
+            entry = self._entry(key)
+            found.setdefault((entry.name, entry.language), key)
+        for key, saved in rows.items():
+            for row in saved:
+                found.setdefault((row["template_name"], row["language"]), key)
+        return found
+
+    def deletion(self, name: str, language: str, rows: Rows, live: Live | None) -> dict[str, Any]:
+        """``blocked``: why this template may not be deleted (None = it may), ``replacement``: what the
+        message gets instead when it is the one sent now."""
+        template = (name, language)
+
+        def no(code: str, **more: Any) -> dict[str, Any]:
+            return {"blocked": {"code": code, "uses": [], **more}, "replacement": None}
+
+        if live is None or self._uses is None:
+            return no("unknown")
+        if template not in live:
+            return no("not_on_bot")
+        if any(other == name and code != language for other, code in live):
+            return no("other_language")  # Meta deletes by name: the other language would go too
+        after = {key: value for key, value in live.items() if key != template}
+        replacement = None
+        for key in [*CATALOG, *self._custom]:
+            now = self._sent(key, rows, live)
+            if now is None or (now[2].name, now[2].language) != template:
+                continue
+            then = self._sent(key, rows, after)
+            if then is None and self._uses.get(key):
+                return no("last_text", message=key, uses=self._uses[key])
+            if then is not None:
+                replacement = {"message": then[0], "version": then[1]}
+        return {"blocked": None, "replacement": replacement}
+
+    def _view(self, entry: WhatsAppTemplate, all_rows: Rows, live: Live | None,
+              deleted: dict[tuple[str, str], str]) -> dict[str, Any]:
+        rows = all_rows.get(entry.key, [])
+
         def status(name: str, language: str) -> str | None:
+            if (name, language) in deleted:
+                return "DELETED"
             found = (live or {}).get((name, language))
             return str(found.get("status") or "UNKNOWN").upper() if found else None
 
@@ -126,15 +211,18 @@ class WhatsAppEditor:
 
         built_in = entry.draft or _live_body((live or {}).get((entry.name, entry.language)))
         versions = [
-            {"version": row["version"], "template": row["template_name"], "text": to_named(row["body"], row["params"]),
+            {"version": row["version"], "template": row["template_name"], "language": row["language"],
+             "text": to_named(row["body"], row["params"]),
              "status": status(row["template_name"], row["language"]), "reason": reason(row["template_name"], row["language"]),
              "restored_from": row["restored_from"], "created_by": row["created_by"],
-             "created_at": _iso(row["created_at"])}
+             "created_at": _iso(row["created_at"]),
+             **self._deletion_fields(row["template_name"], row["language"], all_rows, live)}
             for row in rows]
         versions.append({
-            "version": 0, "template": entry.name, "text": to_named(built_in, entry.body_params) if built_in else None,
+            "version": 0, "template": entry.name, "language": entry.language, "text": to_named(built_in, entry.body_params) if built_in else None,
             "status": status(entry.name, entry.language), "reason": reason(entry.name, entry.language),
-            "restored_from": None, "created_by": None, "created_at": None})
+            "restored_from": None, "created_by": None, "created_at": None,
+            **self._deletion_fields(entry.name, entry.language, all_rows, live)})
         sending = None
         if live is not None:
             for number, item in zip([*(r["version"] for r in rows[:KEPT_VERSIONS]), 0], candidates(entry, rows), strict=True):
@@ -144,11 +232,23 @@ class WhatsAppEditor:
         used = list(dict.fromkeys(row.phase for row in ALL_ROWS if row.channel == "whatsapp" and row.message == entry.key))
         if entry.key in EVENT_MESSAGES:
             used.append(EVENT_MESSAGES[entry.key])
+        uses = None if self._uses is None else self._uses.get(entry.key, [])
+        # Written here but never submitted: still freely editable.
+        draft = (entry.key in self._custom and live is not None and not rows
+                 and status(entry.name, entry.language) is None)
         return {
             "key": entry.key, "category": entry.category, "custom": entry.key in self._custom, "used_in": used,
+            "uses": uses, "draft": draft, "can_remove": entry.key in self._custom and uses == [],
+            "made_in_sendpulse": not entry.draft,
+            "header": entry.header, "footer": entry.footer, "buttons": [dict(b) for b in entry.buttons],
             "variables": [{"name": name, "example": SAMPLE_VALUES.get(name, SAMPLE_VALUES["link"])}
                           for name in variables_for(entry, self._links)],
             "sending_version": sending, "versions": versions}
+
+    def _deletion_fields(self, name: str, language: str, rows: Rows, live: Live | None) -> dict[str, Any]:
+        out = self.deletion(name, language, rows, live)
+        return {"can_delete": out["blocked"] is None, "delete_blocked_by": out["blocked"],
+                "replacement": out["replacement"]}
 
     # ------------------------------------------------------------------ changes
 
@@ -168,9 +268,11 @@ class WhatsAppEditor:
             raise EditorError("invalid", problems)
         rows = await self._versions.list(key)
         newest = to_named(rows[0]["body"], rows[0]["params"]) if rows else to_named(entry.draft or "", entry.body_params)
-        if newest.strip() == text.strip():
+        # A deleted text may be written again: it needs a new template.
+        gone = bool(rows) and (rows[0]["template_name"], rows[0]["language"]) in await self._versions.deletions()
+        if newest.strip() == text.strip() and not gone:
             raise EditorError("unchanged", ["The text is the same as the latest version"])
-        live = await self._client.templates_by_key(refresh=True)
+        live = {**await self._client.templates_by_key(refresh=True), **await self._versions.deletions()}
         version = (rows[0]["version"] if rows else 0) + 1
         row = {"message_key": key, "version": version, "template_name": self._free_name(key, version, live),
                "language": entry.language, "category": entry.category, "body": body, "params": params,
@@ -193,6 +295,8 @@ class WhatsAppEditor:
             old = next((row for row in rows if row["version"] == version), None)
         if old is None or not old["body"]:
             raise EditorError("not_found", [f"Version {version} does not exist"])
+        if (old["template_name"], old["language"]) in await self._versions.deletions():
+            raise EditorError("conflict", ["This text was deleted from WhatsApp: save it as a new text instead"])
         await self._add({
             "message_key": key, "version": rows[0]["version"] + 1, "restored_from": version, "created_by": actor,
             **{name: old[name] for name in ("template_name", "language", "category", "body", "params")}})

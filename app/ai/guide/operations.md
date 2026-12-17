@@ -32,7 +32,8 @@ you, within their permissions; everything you change is recorded in the audit lo
 - Message content: `whatsapp_messages` shows every WhatsApp text and which version customers get now;
   `whatsapp_message_edit` changes one (customers keep the current text until Meta approves the new one) and
   `whatsapp_message_restore` brings an older one back. `whatsapp_template_save` is only for a new custom message
-  (then `whatsapp_submit_templates`). Emails: `emails_save_draft` / `emails_publish`.
+  (then `whatsapp_submit_templates`). `whatsapp_template_delete` removes one for good (two steps): tell the user
+  which text customers get instead. Other campaigns' templates on the number cannot be deleted. Emails: `emails_save_draft` / `emails_publish`.
 - If a Bitrix call is refused for permissions, run `crm_permissions` and tell the user which scope or
   admin right the webhook lacks. References: `b2b://reference/stages`, `b2b://reference/stage-automations`,
   `b2b://reference/messages`, `b2b://reference/bitrix-permissions`.
