@@ -64,6 +64,7 @@ from app.modules.sales.application.journey_flows import live_journey
 from app.modules.sales.application.whatsapp_editor import candidates as whatsapp_candidates
 from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
 from app.modules.sales.infrastructure.whatsapp_versions import WhatsAppVersionRepository
+from app.modules.sales.infrastructure.whatsapp_versions import deleted_templates as deleted_whatsapp_templates
 from app.core.errors import IntegrationUnavailableError
 from app.modules.integrations.application.ports import CrmProvider
 from app.modules.integrations.domain.errors import (
@@ -157,6 +158,13 @@ async def _whatsapp_versions(key: str) -> list[dict[str, Any]]:
     except Exception:  # noqa: BLE001
         logger.exception("crm_whatsapp_versions_unreadable", extra={"message_key": key})
         return []
+
+
+async def _whatsapp_live(client: Any) -> dict[tuple[str, str], dict[str, Any]]:
+    """The bot's templates (cached) without the ones staff deleted since the cache was filled."""
+    templates = await client.templates_by_key()
+    deleted = await deleted_whatsapp_templates()
+    return {key: value for key, value in templates.items() if key not in deleted}
 
 
 _is_production = b2b_email.is_production
@@ -937,7 +945,7 @@ async def _send_whatsapp(crm: CrmProvider, target: "_Target", settings: Settings
     client = _sendpulse(settings)
     values = await _whatsapp_values(target, settings, params)
     try:
-        templates = await client.templates_by_key()
+        templates = await _whatsapp_live(client)
     except SendPulseError as exc:
         # Reading templates failed (nothing was sent): the activity retries.
         raise ApplicationError(f"SendPulse templates unavailable: {exc}", type="CrmWhatsAppUnavailable") from None

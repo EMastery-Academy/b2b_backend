@@ -307,15 +307,27 @@ def _sendpulse(settings: Settings):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
 
+async def _live_templates(client, *, refresh: bool = True) -> tuple[dict, set[tuple[str, str]]]:  # noqa: ANN001
+    """(the bot's templates now without the deleted ones, the deleted ones). Meta may list a deleted
+    template for a while."""
+    from app.modules.sales.infrastructure.whatsapp_versions import deleted_templates
+
+    deleted = await deleted_templates()
+    live = await client.templates_by_key(refresh=refresh)
+    return {key: value for key, value in live.items() if key not in deleted}, deleted
+
+
 def _bad_gateway(exc: SendPulseError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
 
-def _template_row(entry: WhatsAppTemplate, live: dict | None) -> dict:
+def _template_row(entry: WhatsAppTemplate, live: dict | None, *, deleted: bool = False) -> dict:
     body = next((c for c in (live or {}).get("components") or [] if str(c.get("type", "")).upper() == "BODY"), {})
     live_params = placeholder_count(body.get("text")) if live else None
     problems = []
-    if live is None:
+    if deleted:
+        problems.append("deleted by staff: write a new text for this message")
+    elif live is None:
         problems.append("missing: submit the draft" if entry.draft else "missing on the bot")
     else:
         state = str(live.get("status") or "").upper()
@@ -332,7 +344,7 @@ def _template_row(entry: WhatsAppTemplate, live: dict | None) -> dict:
         "template": entry.name,
         "language": entry.language,
         "category": entry.category,
-        "status": (live or {}).get("status"),
+        "status": "DELETED" if deleted else (live or {}).get("status"),
         "variables": list(entry.body_params),
         "has_draft": bool(entry.draft),
         "ready": not problems,
@@ -377,7 +389,7 @@ async def whatsapp_templates(
     ``ready=false`` messages are skipped (logged) until fixed."""
     client = _sendpulse(settings)
     try:
-        live = await client.templates_by_key(refresh=refresh)
+        live, deleted = await _live_templates(client, refresh=refresh)
     except SendPulseError as exc:
         raise _bad_gateway(exc) from exc
     overrides = parse_overrides(settings.crm_whatsapp_templates)
@@ -389,7 +401,8 @@ async def whatsapp_templates(
         if entry is None:
             continue
         used.add((entry.name, entry.language))
-        rows.append({**_template_row(entry, live.get((entry.name, entry.language))), "custom": key in custom})
+        row = _template_row(entry, live.get((entry.name, entry.language)), deleted=(entry.name, entry.language) in deleted)
+        rows.append({**row, "custom": key in custom})
     other = [
         {"template": name, "language": language, "status": row.get("status"), "category": row.get("category")}
         for (name, language), row in sorted(live.items())
@@ -415,7 +428,7 @@ async def submit_whatsapp_templates(
     Approval is asynchronous (minutes to 24 h); check ``GET /whatsapp/templates``."""
     client = _sendpulse(settings)
     try:
-        live = await client.templates_by_key(refresh=True)
+        live, deleted = await _live_templates(client)
     except SendPulseError as exc:
         raise _bad_gateway(exc) from exc
     custom = parse_custom(settings.crm_whatsapp_custom_templates)
@@ -427,6 +440,9 @@ async def submit_whatsapp_templates(
     for key in body.messages or [*WHATSAPP_CATALOG, *custom]:
         entry = resolve_whatsapp(key, overrides, custom)
         if entry is None or not entry.draft:
+            continue
+        if (entry.name, entry.language) in deleted:
+            results.append({"message": key, "template": entry.name, "action": "deleted"})
             continue
         if (entry.name, entry.language) in live:
             results.append({"message": key, "template": entry.name, "action": "exists", "status": live[(entry.name, entry.language)].get("status")})
@@ -467,7 +483,7 @@ async def send_whatsapp_test(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown message or invalid phone")
     client = _sendpulse(settings)
     try:
-        live = await client.templates_by_key(refresh=True)
+        live, _ = await _live_templates(client)
     except SendPulseError as exc:
         raise _bad_gateway(exc) from exc
     links = parse_links(settings.crm_content_links)

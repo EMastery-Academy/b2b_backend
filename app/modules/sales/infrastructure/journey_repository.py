@@ -56,6 +56,16 @@ class JourneyRepository:
             out[item["journey_key"]] = item
         return out
 
+    async def running_graphs(self) -> list[tuple[str, dict[str, Any]]]:
+        """(journey, graph) of every saved version some customer is still going through."""
+        result = await self._execute(
+            """
+            SELECT v.journey_key, v.graph_json FROM crm.journey_flow_versions v
+            WHERE EXISTS (SELECT 1 FROM crm.journey_runs r
+                          WHERE r.journey_key = v.journey_key AND r.version = v.version AND r.status = N'running')
+            """)
+        return [(row["journey_key"], _load(row["graph_json"]) or {}) for row in result.mappings().all()]
+
     async def get(self, key: str) -> dict[str, Any] | None:
         return (await self.rows()).get(key)
 

@@ -2,9 +2,11 @@
 
 The bot is shared with other company pipelines (its webhook feeds noqta-chat), so this
 client can reach only an explicit allowlist of endpoints: read bots/templates/contacts/
-messages, send an approved template, add a tag, submit a template for approval, and add an
-email to a mailing list. It cannot run flows, pause automation, change variables, delete
-anything or touch bot settings/webhooks — any other path raises before a request is made.
+messages, send an approved template, add a tag, submit a template for approval, delete one
+template by id, and add an email to a mailing list. It cannot run flows, pause automation,
+change variables, delete contacts or tags, or touch bot settings/webhooks — any other path raises
+before a request is made. Which templates may be deleted (only ours, never another campaign's) is
+decided in ``sales/application/whatsapp_templates.py``.
 
 The API key is a bearer credential: it never appears in logs or exceptions.
 """
@@ -38,6 +40,7 @@ _ALLOWED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("POST", r"/whatsapp/contacts/sendTemplateByPhone"),
         ("POST", r"/whatsapp/contacts/setTag"),
         ("POST", r"/whatsapp/templates"),
+        ("DELETE", r"/whatsapp/templates/[A-Za-z0-9_-]+"),
         ("POST", r"/addressbooks/\d+/emails"),
         ("POST", r"/smtp/emails"),
         ("GET", r"/senders"),
@@ -263,6 +266,31 @@ class SendPulseClient:
         self._templates = None  # the new template shows up on the next read
         data = body.get("data") if isinstance(body, dict) else None
         return data if isinstance(data, dict) else {"response": body}
+
+    async def delete_template(self, template_id: str) -> None:
+        """Delete one template from the bot and Meta. Already gone counts as deleted.
+
+        The answer alone is not trusted: SendPulse has said ``data: false`` (and may time out) for a
+        template it did delete, so anything but a clear yes is settled by reading the list again."""
+        path = f"/whatsapp/templates/{template_id}"
+        try:
+            body = await self.request("DELETE", path, params={"bot_id": self.bot_id})
+            if not (isinstance(body, dict) and body.get("data") is False):
+                return
+            problem = SendPulseError(path, "NOT_DELETED", _message(body))
+        except SendPulseError as exc:
+            if exc.code == "HTTP_404":
+                return
+            problem = exc
+        finally:
+            self._templates = None
+        try:
+            left = next((row for row in await self.templates() if str(row.get("id")) == template_id), None)
+        except SendPulseError:
+            raise problem from None
+        if left is not None and str(left.get("status") or "").upper() not in {"DELETED", "PENDING_DELETION"}:
+            raise problem
+        logger.info("sendpulse_template_deleted_despite_answer", extra={"path": path, "error": str(problem)[:200]})
 
     async def senders(self) -> list[dict[str, Any]]:
         """Sender addresses: email, name, status, is_allowed_for_smtp."""

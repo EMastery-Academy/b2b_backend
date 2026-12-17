@@ -735,6 +735,21 @@ approved template, so each saved text becomes a new template (`sa_welcome_e1`, `
 once. Customers keep getting the current text until Meta approves the new one; then the newest approved
 version is sent (approvals are cached for up to 10 minutes). Any older text can be restored.
 
+*New templates and deleting* — same page (`application/whatsapp_templates.py`). A new template is a draft in
+`CRM_WHATSAPP_CUSTOM_TEMPLATES` until it is sent for review: text with variables, plus an optional text
+header, footer and buttons (quick replies and fixed `https` links, no variables). A tap on a quick reply is an
+inbound message, so it counts as a customer reply (below) and stops that customer's follow-ups.
+
+Deleting removes one template from the bot and Meta, for good. The server re-checks every time:
+
+- only our templates: built-in messages, custom ones and their saved versions. The bot also carries other
+  campaigns' templates; those are listed read-only and refused with 403;
+- never the last approved text of a message something sends: the journeys (live, draft, and older versions
+  customers are still in), custom flows, and the fixed rows behind the kill switch
+  (`application/whatsapp_usage.py`). If the uses cannot be read, nothing is deleted;
+- deletions are recorded in `crm.whatsapp_deletions` (migration `20270225`) *before* the call to SendPulse, so
+  workers skip the template even while their 10-minute cache lists it. A deleted name is never used again.
+
 *Submitting the drafts* — `POST /api/v1/admin/crm/whatsapp/templates/submit` with
 `{"dry_run": true}` shows the exact payloads; `{"dry_run": false}` sends every missing draft to
 SendPulse → Meta (names that already exist are never resubmitted). Approval takes minutes to 24 h;
@@ -765,7 +780,8 @@ an allowlist; any other call raises before anything is sent:
 |---|---|
 | read bots, account, templates, a contact by phone, a contact's messages | run or edit flows, pause automation |
 | send an approved template by phone (no retry) | send free text, set or delete variables |
-| add a tag to a contact | delete contacts, templates or tags |
+| add a tag to a contact | delete contacts or tags |
+| delete one of our templates by id | delete another campaign's template |
 | submit a new template for approval | read or change bot settings / webhooks |
 | add an email to a mailing list (nurture) | anything else |
 
@@ -992,8 +1008,9 @@ deduped by the flow's workflow id + step key. MCP: `stage_automations_list`,
 cannot start a flow.
 
 **Custom WhatsApp templates**: `whatsapp_template_save` writes `CRM_WHATSAPP_CUSTOM_TEMPLATES`
-(`{"key": {"category", "body", "params"}}`, a runtime setting); submit with
+(`{"key": {"category", "body", "params", "header", "footer", "buttons"}}`, a runtime setting); submit with
 `whatsapp_submit_templates`, wait for APPROVED in `whatsapp_templates`, then use the key in a flow.
+`whatsapp_template_delete` (two steps, destructive) follows the same rules as the dashboard (§7).
 
 MCP resources: `b2b://reference/bitrix-permissions`, `b2b://reference/stages`,
 `b2b://reference/stage-automations`, `b2b://reference/messages`.

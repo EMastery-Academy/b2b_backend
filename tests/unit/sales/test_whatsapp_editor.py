@@ -2,6 +2,7 @@
 
 import pytest
 
+from app.modules.integrations.infrastructure.sendpulse.client import SendPulseError
 from app.modules.sales.application.whatsapp_editor import EditorError, WhatsAppEditor, candidates, from_named, to_named
 from app.modules.sales.domain.whatsapp_catalog import CATALOG, resolve
 
@@ -12,12 +13,22 @@ TEXT = "هلا {first_name}، وصلنا طلبكم من {company} ونتواص�
 class Versions:
     def __init__(self) -> None:
         self.rows: list[dict] = []
+        self.deleted: dict[tuple[str, str], str] = {}
 
     async def list(self, key=None):
         return sorted((dict(r) for r in self.rows if key in (None, r["message_key"])), key=lambda r: -r["version"])
 
     async def add(self, row):
         self.rows.append({**row, "created_at": None})
+
+    async def deletions(self):
+        return dict(self.deleted)
+
+    async def add_deletion(self, *, name, language, key, **_):
+        self.deleted[(name, language)] = key
+
+    async def remove_deletion(self, name, language):
+        self.deleted.pop((name, language), None)
 
 
 class Bot:
@@ -31,7 +42,7 @@ class Bot:
                 self.put(entry.name, entry.draft, "APPROVED")
 
     def put(self, name, text, status):
-        self.live[(name, "ar")] = {"status": status, "components": [{"type": "BODY", "text": text}]}
+        self.live[(name, "ar")] = {"id": f"id-{name}", "status": status, "components": [{"type": "BODY", "text": text}]}
 
     def decide(self, name, status):
         self.live[(name, "ar")]["status"] = status
@@ -43,8 +54,14 @@ class Bot:
         if self.fail:
             raise RuntimeError("SendPulse is down")
         assert (payload["name"], "ar") not in self.live
-        self.put(payload["name"], payload["components"][0]["text"], "PENDING")
+        self.live[(payload["name"], "ar")] = {"id": f"id-{payload['name']}", "status": "PENDING",
+                                              "components": payload["components"]}
         return {}
+
+    async def delete_template(self, template_id):
+        if self.fail:
+            raise SendPulseError("/whatsapp/templates", "HTTP_500", retryable=True)
+        self.live = {key: row for key, row in self.live.items() if row["id"] != template_id}
 
 
 @pytest.fixture

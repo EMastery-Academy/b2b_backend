@@ -2,9 +2,9 @@
 
 Reads: bot status (key works, balance, kill switch, test filter) and the journey templates with their
 Meta approval status and variable check, and every message's text with its versions. Writes: change or
-restore a message's text, write a custom template, submit missing catalog drafts to Meta for approval
-(dry run by default; names already on the bot are never resubmitted) and send one test message, only to
-phones listed in CRM_TEST_RECIPIENTS.
+restore a message's text, write or delete a custom template, submit missing catalog drafts to Meta for
+approval (dry run by default; names already on the bot are never resubmitted) and send one test message,
+only to phones listed in CRM_TEST_RECIPIENTS.
 """
 
 from __future__ import annotations
@@ -157,56 +157,107 @@ async def message_restore(ctx: ToolContext, data: MessageRestoreIn) -> dict[str,
     return out
 
 
+async def _desk(ctx: ToolContext, session: Any) -> Any:
+    from app.ai.toolkit.runtime_settings import _enabled, service
+    from app.modules.sales.presentation import whatsapp_router as routes
+
+    _enabled()
+
+    async def build() -> Any:
+        return await routes.desk(session, get_settings(), service(ctx), ctx.user)
+
+    return await call(build())
+
+
+async def _run(step: Any) -> Any:
+    """One desk call with the routes' error mapping."""
+    from app.modules.sales.presentation import whatsapp_router as routes
+
+    return await call(routes.run(step))
+
+
+class TemplateButton(Input):
+    type: str = Field(pattern=r"^(QUICK_REPLY|URL)$")
+    text: str = Field(max_length=25)
+    url: str | None = Field(default=None, max_length=2000, description="URL buttons: a fixed https:// address")
+
+
 class TemplateSaveIn(Input):
     key: str = Field(pattern=r"^[a-z][a-z0-9_]{2,39}$",
                      description="New message key = the template name on the bot (not a built-in key)")
     category: str = Field(pattern=r"^(UTILITY|MARKETING)$",
                           description="UTILITY for confirmations/reminders, MARKETING for follow-ups")
-    body: str = Field(default="", max_length=1024,
-                      description="Arabic text with {{1}}, {{2}} … in order; must not start or end with a variable")
+    body: str = Field(min_length=1, max_length=1100,
+                      description="Arabic text with variables by name ({first_name}) or numbered with `params` "
+                                  "({{1}}, {{2}} …); must not start or end with a variable")
     params: list[str] = Field(default_factory=list, max_length=10,
-                              description="What fills each {{n}}: first_name, rep_name, company, meeting_date, "
-                                          "meeting_at, meeting_when, meeting_link, meeting_time, link:<content key>")
-    delete: bool = Field(default=False, description="Remove this custom template (built-ins cannot be removed)")
+                              description="Only for numbered variables, what fills each {{n}}: first_name, rep_name, "
+                                          "company, meeting_date, meeting_at, meeting_when, meeting_link, "
+                                          "meeting_time, link:<content key>")
+    header: str | None = Field(default=None, max_length=60, description="Optional text header, no variables")
+    footer: str | None = Field(default=None, max_length=60, description="Optional footer, no variables")
+    buttons: list[TemplateButton] = Field(
+        default_factory=list, max_length=10,
+        description="Optional. A tap on a QUICK_REPLY counts as a customer reply and stops their follow-ups")
 
 
 @tool("whatsapp.template_save", title="Write a custom WhatsApp template", scopes=WRITE, risk=Risk.WRITE)
 async def template_save(ctx: ToolContext, data: TemplateSaveIn) -> dict[str, Any]:
-    """Add, change or remove a custom WhatsApp message (stored in CRM_WHATSAPP_CUSTOM_TEMPLATES). It is a
-    draft: submit it with `whatsapp_submit_templates` (messages=[key], dry run first), wait for Meta's
-    approval in `whatsapp_templates`, then use it in a flow step (`whatsapp {template: key}`). Meta does not
-    allow editing a submitted template: change the text under a new key instead."""
-    import json
+    """Write a new custom WhatsApp message, or change one that was not submitted yet. It is a draft: submit
+    it with `whatsapp_submit_templates` (messages=[key], dry run first), wait for Meta's approval in
+    `whatsapp_messages`, then use it in a flow step (`whatsapp {template: key}`). Once submitted, change its
+    text with `whatsapp_message_edit`. Delete with `whatsapp_template_delete`."""
+    from app.modules.sales.application.whatsapp_editor import to_named
+    from app.modules.sales.application.whatsapp_templates import spec_of
 
-    from app.ai.toolkit.base import ToolError
-    from app.ai.toolkit.runtime_settings import _enabled, service
-    from app.modules.sales.domain.whatsapp_catalog import check_custom
+    text = to_named(data.body, data.params) if data.params else data.body
+    spec = spec_of(category=data.category, text=text, header=data.header, footer=data.footer,
+                   buttons=[button.model_dump() for button in data.buttons])
+    async with _session() as session:
+        desk = await _desk(ctx, session)
+        saved = await _run(lambda: desk.save(data.key, spec))
+    ctx.record("whatsapp.custom_template_saved", "whatsapp_template", data.key, None, spec)
+    return {"key": data.key, "saved": spec, "draft": saved["draft"],
+            "next": "whatsapp_submit_templates with messages=[key] (dry run first)"}
 
-    _enabled()
-    settings = get_settings()
-    try:
-        current = json.loads(settings.crm_whatsapp_custom_templates or "{}")
-    except ValueError:
-        current = {}
-    if not isinstance(current, dict):
-        current = {}
-    before = current.get(data.key)
-    if data.delete:
-        if before is None:
-            raise ToolError("not_found", f"{data.key} is not a custom template")
-        current.pop(data.key)
-        after = None
-    else:
-        after = {"category": data.category, "body": data.body, "params": list(data.params)}
-        problems = check_custom(data.key, after)
-        if problems:
-            raise ToolError("invalid_input", "; ".join(problems))
-        current[data.key] = after
-    await service(ctx).update_values({"CRM_WHATSAPP_CUSTOM_TEMPLATES": json.dumps(current, ensure_ascii=False)},
-                                     actor=ctx.user)
-    ctx.record("whatsapp.custom_template_saved", "whatsapp_template", data.key, before, after)
-    return {"key": data.key, "saved": after, "deleted": data.delete,
-            "next": None if data.delete else "whatsapp_submit_templates with messages=[key] (dry run first)"}
+
+class TemplateDeleteIn(Input):
+    key: str = Field(max_length=60, description="Message key from whatsapp_messages")
+    version: int | None = Field(default=None, ge=0, description="One text (0 = the original). Empty = the whole "
+                                                                "message; only for custom ones nothing uses")
+    dry_run: bool = True
+    confirm_token: str | None = None
+
+
+@tool("whatsapp.template_delete", title="Delete a WhatsApp template", scopes=WRITE, risk=Risk.DESTRUCTIVE)
+async def template_delete(ctx: ToolContext, data: TemplateDeleteIn) -> dict[str, Any]:
+    """Delete a template from WhatsApp for good; its name cannot be used again. Two steps. Refused when
+    customers would stop getting a message, and for templates of other campaigns on the same number.
+    `replacement` = the text customers get instead."""
+    from app.ai.toolkit._routes import fingerprint
+
+    async with _session() as session:
+        desk = await _desk(ctx, session)
+        target = f"whatsapp:delete:{data.key}:{'all' if data.version is None else data.version}"
+        if data.version is None:
+            message = await _run(lambda: desk.preview_message(data.key))
+            summary = {"uses": message["uses"], "can_delete": message["can_remove"],
+                       "templates": sorted({v["template"] for v in message["versions"] if v["status"] not in (None, "DELETED")})}
+        else:
+            found = await _run(lambda: desk.preview_version(data.key, data.version))
+            summary = {name: found[name] for name in ("template", "text", "status", "can_delete", "delete_blocked_by",
+                                                      "replacement")}
+        revision = fingerprint(target, summary)
+        if data.dry_run:
+            token = ctx.confirm_token(target, revision) if summary["can_delete"] else None
+            return {"dry_run": True, "key": data.key, **summary, "confirm_token": token}
+        ctx.check_confirm(data.confirm_token, target, revision)
+        if data.version is None:
+            await _run(lambda: desk.delete_message(data.key))
+        else:
+            await _run(lambda: desk.delete_version(data.key, data.version))
+    ctx.record("whatsapp.template_deleted", "whatsapp_template", data.key, summary, None)
+    return {"key": data.key, "version": data.version, "deleted": True}
 
 
 def _register() -> None:

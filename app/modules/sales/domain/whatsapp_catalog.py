@@ -40,6 +40,9 @@ class WhatsAppTemplate:
     examples: tuple[str, ...] = field(default=())
     header_image: bool = False  # IMAGE header filled from values["header_image_url"]
     fallback: str | None = None  # catalog key used while this template is not approved yet
+    header: str | None = None  # text header, no variables
+    footer: str | None = None
+    buttons: tuple[dict[str, str], ...] = ()  # {"type": "QUICK_REPLY", "text"} | {"type": "URL", "text", "url"}
 
 
 def _t(key: str, name: str, category: str, params: tuple[str, ...], **kw: Any) -> WhatsAppTemplate:
@@ -338,6 +341,11 @@ CUSTOM_PARAMS = ("first_name", "rep_name", "company", "meeting_at", "meeting_dat
                  "meeting_time")
 CUSTOM_KEY = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
 CUSTOM_CATEGORIES = ("UTILITY", "MARKETING")
+MAX_HEADER = 60  # header and footer
+MAX_BUTTON_TEXT = 25
+MAX_BUTTONS = 10
+MAX_LINK_BUTTONS = 2
+_LINK = re.compile(r"^https://[^\s{}]{3,1900}$")
 
 
 def check_custom(key: str, spec: dict[str, Any]) -> list[str]:
@@ -350,7 +358,45 @@ def check_custom(key: str, spec: dict[str, Any]) -> list[str]:
         problems.append(f"{key} is a built-in message; pick another key")
     if spec.get("category") not in CUSTOM_CATEGORIES:
         problems.append("category is UTILITY or MARKETING")
-    return problems + check_body(str(spec.get("body") or ""), list(spec.get("params") or []))
+    return problems + check_body(str(spec.get("body") or ""), list(spec.get("params") or [])) + check_extras(spec)
+
+
+def check_extras(spec: dict[str, Any]) -> list[str]:
+    """Problems with the optional header, footer and buttons. None of them may hold a variable: a send
+    fills the body only."""
+    problems: list[str] = []
+    for part in ("header", "footer"):
+        value = spec.get(part)
+        if not value:
+            continue
+        if not isinstance(value, str) or len(value) > MAX_HEADER or "\n" in value:
+            problems.append(f"{part}: one line, up to {MAX_HEADER} characters")
+        elif "{" in value:
+            problems.append(f"{part}: variables are allowed in the body only")
+    buttons = spec.get("buttons") or []
+    if not isinstance(buttons, list) or not all(isinstance(b, dict) for b in buttons):
+        return [*problems, "buttons: a list of buttons"]
+    if len(buttons) > MAX_BUTTONS:
+        problems.append(f"buttons: up to {MAX_BUTTONS}")
+    links = [b for b in buttons if b.get("type") == "URL"]
+    if len(links) > MAX_LINK_BUTTONS:
+        problems.append(f"buttons: up to {MAX_LINK_BUTTONS} links")
+    # Meta wants the same kind side by side: all the replies, then all the links (or the reverse).
+    kinds = [b.get("type") for b in buttons]
+    if sum(1 for a, b in zip(kinds, kinds[1:], strict=False) if a != b) > 1:
+        problems.append("buttons: keep the replies together and the links together")
+    texts = [str(b.get("text") or "").strip() for b in buttons]
+    if any(not text or len(text) > MAX_BUTTON_TEXT or "{" in text for text in texts):
+        problems.append(f"button text: 1–{MAX_BUTTON_TEXT} characters, no variables")
+    if len(set(texts)) != len(texts):
+        problems.append("button text: each button needs its own text")
+    if any(kind not in ("QUICK_REPLY", "URL") for kind in kinds):
+        problems.append("button type is QUICK_REPLY or URL")
+    if any(not _LINK.match(str(b.get("url") or "")) for b in links):
+        problems.append("button link: a full https:// address with no variables")
+    if contains_booking_link([spec.get("header"), spec.get("footer"), buttons]):
+        problems.append(f"body: {BLOCKED_MESSAGE}")
+    return problems
 
 
 def check_body(body: str, params: list[Any]) -> list[str]:
@@ -375,8 +421,8 @@ def check_body(body: str, params: list[Any]) -> list[str]:
 
 
 def parse_custom(raw: str | None) -> dict[str, WhatsAppTemplate]:
-    """CRM_WHATSAPP_CUSTOM_TEMPLATES: {"key": {"category", "body", "params": [...]}} -> catalog
-    entries (template name = key). Invalid entries are dropped."""
+    """CRM_WHATSAPP_CUSTOM_TEMPLATES: {"key": {"category", "body", "params": [...], "header", "footer",
+    "buttons"}} -> catalog entries (template name = key). Invalid entries are dropped."""
     try:
         data = json.loads(raw or "{}")
     except ValueError:
@@ -390,9 +436,17 @@ def parse_custom(raw: str | None) -> dict[str, WhatsAppTemplate]:
         params = tuple(str(p) for p in spec.get("params") or [])
         out[str(key)] = WhatsAppTemplate(
             key=str(key), name=str(key), category=str(spec["category"]), body_params=params,
-            draft=str(spec["body"]), examples=tuple(_EXAMPLES.get(p, "مثال") for p in params),
+            draft=str(spec["body"]), header=spec.get("header") or None, footer=spec.get("footer") or None,
+            buttons=tuple(clean_button(b) for b in spec.get("buttons") or []),
+            # Same samples as the preview: Meta's reviewers read them.
+            examples=tuple(SAMPLE_VALUES.get(p, SAMPLE_VALUES["link"]) for p in params),
         )
     return out
+
+
+def clean_button(button: dict[str, Any]) -> dict[str, str]:
+    names = ("type", "text", "url") if button.get("type") == "URL" else ("type", "text")
+    return {name: str(button.get(name) or "").strip() for name in names}
 
 
 def resolve(key: str, overrides: dict[str, dict[str, str]] | None = None,
@@ -501,10 +555,17 @@ def draft_payload(entry: WhatsAppTemplate) -> dict[str, Any]:
     body: dict[str, Any] = {"type": "BODY", "text": entry.draft}
     if count:
         body["example"] = {"body_text": [list(entry.examples)]}
+    components = [body]
+    if entry.header:
+        components.insert(0, {"type": "HEADER", "format": "TEXT", "text": entry.header})
+    if entry.footer:
+        components.append({"type": "FOOTER", "text": entry.footer})
+    if entry.buttons:
+        components.append({"type": "BUTTONS", "buttons": [dict(button) for button in entry.buttons]})
     return {
         "name": entry.name,
         "language": entry.language,
         "category": entry.category,
         "parameter_format": "positional",
-        "components": [body],
+        "components": components,
     }

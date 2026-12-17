@@ -59,6 +59,24 @@ class FlowRepository:
         )
         return [dict(row) for row in result.mappings().all()]
 
+    async def graphs_in_use(self) -> list[dict[str, Any]]:
+        """``{flow_id, name, graph}`` for every draft and live version, plus versions with runs in progress
+        (a run does not record its version, so all versions of such a flow count)."""
+        result = await self._execute(
+            """
+            SELECT f.flow_id, f.name, f.draft_json AS graph_json FROM crm.flow_definitions f
+            WHERE f.status <> N'archived'
+            UNION ALL
+            SELECT f.flow_id, f.name, v.graph_json FROM crm.flow_definitions f
+            JOIN crm.flow_versions v ON v.flow_id = f.flow_id
+            WHERE (f.status <> N'archived' AND v.version = f.published_version)
+               OR EXISTS (SELECT 1 FROM crm.marketing_runs r
+                          WHERE r.automation = N'flow:' + f.flow_id AND r.status = N'running')
+            """
+        )
+        return [{"flow_id": row["flow_id"], "name": row["name"], "graph": _load(row["graph_json"]) or {}}
+                for row in result.mappings().all()]
+
     async def get(self, flow_id: str) -> dict[str, Any] | None:
         result = await self._execute(
             """

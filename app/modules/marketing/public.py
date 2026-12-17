@@ -42,11 +42,25 @@ async def mark_marketing_email(email: str | None) -> None:
             await MarketingRepository(session).mark_marketing_email(email_key(email), datetime.now(timezone.utc))
 
 
+async def flow_whatsapp_uses() -> list[dict[str, str]]:
+    """Every WhatsApp message a custom flow sends: ``[{"template", "flow_id", "name"}]``. Counts drafts, live
+    versions and older versions some contact is still running."""
+    from app.modules.marketing.infrastructure.database import marketing_session
+    from app.modules.marketing.infrastructure.flow_repository import FlowRepository
+
+    async with marketing_session() as session:
+        rows = await FlowRepository(session).graphs_in_use()
+    found = {(str((node.get("props") or {}).get("template")), row["flow_id"]): row["name"]
+             for row in rows for node in row["graph"].get("nodes") or [] if node.get("type") == "whatsapp"}
+    return [{"template": template, "flow_id": flow_id, "name": name} for (template, flow_id), name in found.items()]
+
+
 __all__ = [
     "MARKETING_EMAILS",
     "LeadSegment",
     "last_marketing_email_at",
     "mark_marketing_email",
+    "flow_whatsapp_uses",
     "clean_behavior",
     "click_url",
     "lead_segment",
