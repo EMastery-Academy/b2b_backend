@@ -224,8 +224,6 @@ def _classic_blocks(message: Message) -> list[dict[str, Any]]:
         out.append({"type": "info", "items": [list(pair) for pair in message.details[:4]]})
     if message.steps:
         out.append({"type": "numbered", "title": message.steps_title, "items": list(message.steps)})
-    if message.action_url:
-        out.append({"type": "button", "label": message.action_label or em.REPLY_LABEL, "url": message.action_url})
     if message.buttons:
         out.append({"type": "links", "items": [list(pair) for pair in message.buttons]})
     if message.closing_lines:
@@ -297,7 +295,8 @@ def marketing_seed(row: dict[str, Any] | None, key: str) -> dict[str, Any]:
     """A ``mkt_*`` key as a draft: its crm.marketing_templates copy, else an empty brief."""
     row = row or {}
     lines = [str(line) for line in row.get("lines") or []] or ["اكتبوا نص الرسالة هنا."]
-    button_url = str(row.get("button_url") or "{reply_url}")
+    label, url = row.get("button_label"), str(row.get("button_url") or "")
+    link = [{"type": "links", "items": [[label, url]]}] if label and url.startswith(("https://", "{")) else []
     return docs.validate_document({
         "schema_version": docs.SCHEMA_VERSION,
         "meta": {"subject": row.get("subject") or key, "eyebrow": em.ACADEMY, "heading": row.get("heading") or row.get("subject") or key},
@@ -305,8 +304,7 @@ def marketing_seed(row: dict[str, Any] | None, key: str) -> dict[str, Any]:
         "blocks": [
             {"type": "salutation"},
             {"type": "text", "lines": lines},
-            {"type": "button", "label": row.get("button_label") or "اطلبوا جلسة تعريفية",
-             "url": button_url if button_url.startswith(("https://", "{")) else "{reply_url}"},
+            *link,
             {"type": "signature", "lines": [em.TEAM]},
         ],
     })

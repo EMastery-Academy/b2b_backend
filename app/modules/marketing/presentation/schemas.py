@@ -68,7 +68,7 @@ class WebhookAck(BaseModel):
 class MarketingTemplateIn(BaseModel):
     """Copy of one marketing automation email (crm.marketing_templates), written by marketing.
 
-    Placeholders in subject / heading / lines / button label: {name} {company} {invited_by} {meeting_at}."""
+    Placeholders in subject / heading / lines / link label: {name} {company} {invited_by} {meeting_at}."""
 
     model_config = ConfigDict(extra="forbid")
 
