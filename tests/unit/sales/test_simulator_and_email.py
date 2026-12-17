@@ -232,7 +232,7 @@ def test_matrix_emails_use_the_academy_design_with_logo_only_and_dark_mode() -> 
     assert "prefers-color-scheme: dark" in email.html and "ma-logo-coral-white.png" in email.html
     assert "الخميس 10 ديسمبر 2026" in email.html and "https://meet.google.com/x" in email.html
     assert "تدريب يحرك مؤشرات الأداء" in email.html
-    assert "الانضمام للاجتماع: https://meet.google.com/x" in email.text
+    assert "رابط الاجتماع: https://meet.google.com/x" in email.text
 
     bare = build_sales_email(_academy_settings(""), "nurture_2", to_email="a@b.c", ctx=ctx)
     assert ".png" not in bare.html  # no asset host: the email still renders, without images

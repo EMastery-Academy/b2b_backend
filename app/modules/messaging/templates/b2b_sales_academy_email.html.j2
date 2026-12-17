@@ -167,9 +167,7 @@
                     <div style="font-size:14px;line-height:2;color:rgba(255,255,255,0.85);">الخبير: <strong style="color:#ffffff;font-size:15px;">{{ b.expert|e }}</strong></div>
                     {%- endif %}
                     {%- if b.join_url %}
-                    <table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;">
-                      <tr><td style="background:#141414;border-radius:999px;"><a href="{{ b.join_url }}" style="display:inline-block;padding:13px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;">الانضمام للاجتماع</a></td></tr>
-                    </table>
+                    <div style="font-size:14px;line-height:2;color:rgba(255,255,255,0.85);">رابط الاجتماع: <a href="{{ b.join_url }}" style="font-size:15px;font-weight:700;color:#ffffff;text-decoration:underline;"><span dir="ltr">{{ b.join_url|replace("https://", "")|e }}</span></a></div>
                     {%- endif %}
                   </td>
                 </tr>

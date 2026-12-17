@@ -122,7 +122,7 @@ def test_marketing_copy_fills_placeholders():
     assert message.subject == "سارة، خطوة لـ شركة النخبة"
     texts = [line for block in message.blocks if block["type"] == "text" for line in block["lines"]]
     assert texts == ["دعاك أحمد ", "{"]
-    assert any(block["type"] == "button" and block["url"] == "https://book.example/" for block in message.blocks)
+    assert [block["type"] for block in message.blocks] == ["salutation", "text", "signature"]  # no link of its own: reply only
 
 
 # ------------------------------------------------------------------ workflow (time-skipping)
