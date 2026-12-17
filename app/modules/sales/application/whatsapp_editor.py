@@ -18,6 +18,7 @@ from typing import Any
 
 from app.core.errors import DomainError
 from app.modules.sales.domain.automation_matrix import ALL_ROWS
+from app.modules.sales.domain.whatsapp_review import review
 from app.modules.sales.domain.whatsapp_catalog import (
     ALIASES,
     CATALOG,
@@ -237,7 +238,9 @@ class WhatsAppEditor:
         draft = (entry.key in self._custom and live is not None and not rows
                  and status(entry.name, entry.language) is None)
         return {
-            "key": entry.key, "category": entry.category, "custom": entry.key in self._custom, "used_in": used,
+            "key": entry.key, "custom": entry.key in self._custom, "used_in": used,
+            # Meta's own category when it has one: it decides what each message costs.
+            "category": str(((live or {}).get((entry.name, entry.language)) or {}).get("category") or entry.category),
             "uses": uses, "draft": draft, "can_remove": entry.key in self._custom and uses == [],
             "made_in_sendpulse": not entry.draft,
             "header": entry.header, "footer": entry.footer, "buttons": [dict(b) for b in entry.buttons],
@@ -260,6 +263,24 @@ class WhatsAppEditor:
         problems = [f"{{{name}}} cannot be used in this message" for name in dict.fromkeys(params) if name not in allowed]
         return body, params, problems + check_body(body, params)
 
+    def _candidate(self, entry: WhatsAppTemplate, body: str, params: list[str], live: Live, *, name: str) -> WhatsAppTemplate:
+        """The template a new text becomes. Meta moves some templates to another category (and bills them so):
+        the new one asks for the category the current one really has."""
+        now = str((live.get((entry.name, entry.language)) or {}).get("category") or "").upper()
+        category = now if now in ("UTILITY", "MARKETING") else entry.category
+        return as_template({"template_name": name, "language": entry.language, "category": category, "body": body,
+                            "params": params}, entry)
+
+    async def review(self, key: str, text: str) -> dict[str, Any]:
+        """What Meta would refuse, without sending anything."""
+        entry = self._entry(key)
+        body, params, problems = self.check(key, text)
+        if problems:
+            return {"problems": problems, "warnings": []}
+        live = await self._client.templates_by_key(refresh=True)
+        found, warnings = review(draft_payload(self._candidate(entry, body, params, live, name=entry.name)), live)
+        return {"problems": found, "warnings": warnings}
+
     async def save(self, key: str, text: str, *, actor: str | None) -> dict[str, Any]:
         """A new version, submitted to Meta. Nothing is stored when Meta's side refuses the submission."""
         entry = self._entry(key)
@@ -272,12 +293,17 @@ class WhatsAppEditor:
         gone = bool(rows) and (rows[0]["template_name"], rows[0]["language"]) in await self._versions.deletions()
         if newest.strip() == text.strip() and not gone:
             raise EditorError("unchanged", ["The text is the same as the latest version"])
-        live = {**await self._client.templates_by_key(refresh=True), **await self._versions.deletions()}
+        live = await self._client.templates_by_key(refresh=True)
         version = (rows[0]["version"] if rows else 0) + 1
-        row = {"message_key": key, "version": version, "template_name": self._free_name(key, version, live),
-               "language": entry.language, "category": entry.category, "body": body, "params": params,
-               "restored_from": None, "created_by": actor}
-        await self._client.create_template(draft_payload(as_template(row, entry)))
+        name = self._free_name(key, version, {**live, **await self._versions.deletions()})
+        template = self._candidate(entry, body, params, live, name=name)
+        payload = draft_payload(template)
+        problems, _ = review(payload, live)
+        if problems:
+            raise EditorError("invalid", problems)
+        row = {"message_key": key, "version": version, "template_name": name, "language": entry.language,
+               "category": template.category, "body": body, "params": params, "restored_from": None, "created_by": actor}
+        await self._client.create_template(payload)
         await self._add(row)
         return await self.message(key)
 

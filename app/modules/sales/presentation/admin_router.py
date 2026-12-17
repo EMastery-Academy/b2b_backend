@@ -40,6 +40,7 @@ from app.modules.sales.domain.whatsapp_catalog import (
 )
 from app.modules.sales.domain.whatsapp_catalog import parse_custom
 from app.modules.sales.domain.whatsapp_catalog import resolve as resolve_whatsapp
+from app.modules.sales.domain.whatsapp_review import review as review_template
 from app.core.errors import IntegrationUnavailableError, NotFoundError
 from app.modules.integrations.domain.errors import CrmError, CrmNotConfigured
 from app.modules.integrations.domain.models import CustomField, EntityKind, FieldSpec
@@ -452,8 +453,13 @@ async def submit_whatsapp_templates(
         except ValueError as exc:
             results.append({"message": key, "template": entry.name, "action": "manual", "detail": str(exc)})
             continue
+        problems, warnings = review_template(payload, live)
+        if problems:
+            results.append({"message": key, "template": entry.name, "action": "refused", "detail": "; ".join(problems)})
+            continue
         if body.dry_run:
-            results.append({"message": key, "template": entry.name, "action": "would_submit", "payload": payload})
+            results.append({"message": key, "template": entry.name, "action": "would_submit", "payload": payload,
+                            "warnings": [item["message"] for item in warnings]})
             continue
         try:
             created = await client.create_template(payload)

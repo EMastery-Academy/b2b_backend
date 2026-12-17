@@ -64,6 +64,11 @@ class NewTemplateIn(TemplateIn):
     submit: bool = Field(default=False, description="Also send it to Meta for review")
 
 
+class CheckIn(TemplateIn):
+    key: str = Field(pattern=r"^[a-z][a-z0-9_]{2,59}$")
+    new_text: bool = Field(default=False, description="A new text of an existing message: only `text` counts")
+
+
 def editor(session: AsyncSession, settings: Settings, *, client: object | None, custom: dict | None = None,
            uses: dict | None = None) -> WhatsAppEditor:
     return WhatsAppEditor(
@@ -156,6 +161,22 @@ async def create_template(
     await audit.record(actor=admin, action="whatsapp.template_submitted", entity_type="whatsapp_template",
                        entity_id=body.key)
     return {**out, "submit_error": None}
+
+
+@router.post("/check")
+async def check_template_text(
+    body: CheckIn,
+    admin: AdminUser = Depends(_write),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+    service: RuntimeSettingsService = Depends(get_runtime_settings_service),
+) -> dict:
+    """Compare a text with the approved templates on the number and Meta's rules. Sends and saves nothing.
+    ``problems`` stop a submission; ``warnings`` are risks to confirm: a rejection emails the managers."""
+    if body.new_text:
+        return await run(lambda: editor(session, settings, client=_client(settings)).review(body.key, body.text))
+    templates = await desk(session, settings, service, admin)
+    return await run(lambda: templates.review(body.key, body.spec()))
 
 
 @router.put("/{key}/draft")

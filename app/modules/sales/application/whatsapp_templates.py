@@ -16,6 +16,7 @@ from typing import Any, Protocol
 
 from app.modules.integrations.infrastructure.sendpulse.client import SendPulseError
 from app.modules.sales.application.whatsapp_editor import EditorError, WhatsAppEditor, from_named
+from app.modules.sales.domain.whatsapp_review import review
 from app.modules.sales.domain.whatsapp_catalog import (
     CATALOG,
     CUSTOM_PARAMS,
@@ -139,13 +140,26 @@ class TemplateDesk:
         """Create, or change the draft of that name."""
         return await (self.update_draft if key in await self._store.read() else self.create)(key, spec)
 
+    async def review(self, key: str, spec: dict[str, Any]) -> dict[str, Any]:
+        """What Meta would refuse in a new template or a draft, without saving or sending anything."""
+        problems = self.check(key, spec)
+        if problems:
+            return {"problems": problems, "warnings": []}
+        entry = parse_custom(json.dumps({key: spec}))[key]
+        found, warnings = review(draft_payload(entry), await self._client.templates_by_key(refresh=True))
+        return {"problems": found, "warnings": warnings}
+
     async def submit(self, key: str) -> dict[str, Any]:
         """Send one draft to Meta. It stays a draft when SendPulse refuses it."""
         editor, specs = await self._draft(key)
         entry = parse_custom(json.dumps({key: specs[key]})).get(key)
         if entry is None:
             raise EditorError("invalid", self.check(key, specs[key]))
-        await self._client.create_template(draft_payload(entry))
+        payload = draft_payload(entry)
+        problems, _ = review(payload, await self._client.templates_by_key())
+        if problems:
+            raise EditorError("invalid", problems)
+        await self._client.create_template(payload)
         return await editor.message(key)
 
     # ------------------------------------------------------------------ deleting

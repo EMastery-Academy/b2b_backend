@@ -64,7 +64,8 @@ class SubmitIn(Input):
 @tool("whatsapp.submit_templates", title="Submit WhatsApp templates for approval", scopes=WRITE, risk=Risk.WRITE)
 async def submit_templates(ctx: ToolContext, data: SubmitIn) -> dict[str, Any]:
     """Send catalog drafts that are not on the bot yet to SendPulse for Meta approval (minutes to 24 h).
-    Run with dry_run=true first and show the payloads; existing template names are never resubmitted."""
+    Run with dry_run=true first and show the payloads and `warnings`; existing template names are never
+    resubmitted. A rejection emails the WhatsApp account's managers: never submit test text."""
     from app.modules.sales.presentation.schemas import WhatsAppSubmitIn
 
     out = await call(_r().submit_whatsapp_templates(body=WhatsAppSubmitIn(**data.model_dump()), _=ctx.user,
@@ -123,15 +124,15 @@ class MessageEditIn(Input):
 @tool("whatsapp.message_edit", title="Edit a WhatsApp message", scopes=WRITE, risk=Risk.WRITE)
 async def message_edit(ctx: ToolContext, data: MessageEditIn) -> dict[str, Any]:
     """Change the text of any WhatsApp message. It is submitted to Meta as a new template; customers keep
-    getting the current text until the new one is approved, then it switches by itself."""
+    getting the current text until the new one is approved, then it switches by itself. A rejection emails the
+    WhatsApp account's managers: run dry_run first, show the user its `warnings`, and never submit test text."""
     from app.modules.sales.presentation import whatsapp_router as routes
 
     async with _session() as session:
         if data.dry_run:
-            editor = routes.editor(session, get_settings(), client=None)
-
             async def check() -> dict[str, Any]:
-                return {"dry_run": True, "problems": editor.check(data.key, data.text)[2]}
+                editor = routes.editor(session, get_settings(), client=routes._client(get_settings()))
+                return {"dry_run": True, **await editor.review(data.key, data.text)}
 
             return await call(routes.run(check))
         out = await call(routes.save_message(body=routes.TextIn(text=data.text), key=data.key, admin=ctx.user,
