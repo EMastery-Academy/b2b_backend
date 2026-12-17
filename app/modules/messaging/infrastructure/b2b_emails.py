@@ -82,10 +82,6 @@ class Message:
     theme: dict[str, Any] = field(default_factory=dict)
 
 
-REPLY_LABEL = "أرسل الوقت المناسب لك"
-REPLY_BUTTON = "أرسلوا الوقت المناسب لكم"
-
-
 def reply_mailto(address: str | None, subject: str = "الوقت المناسب للجلسة التعريفية") -> str | None:
     """``mailto:`` with the subject filled in; None without an address."""
     address = (address or "").strip()
@@ -123,8 +119,6 @@ def _lead_followup(ctx: SalesEmailContext) -> Message:
             "ردّ على هذه الرسالة باليوم والوقت المناسبين لك، ونرتب الجلسة ونرسل لك تفاصيلها.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.reply_url,
-        action_label=REPLY_LABEL,
     )
 
 
@@ -155,8 +149,6 @@ def _lead_call_attempt(ctx: SalesEmailContext) -> Message:
             "ردّ على هذه الرسالة بالوقت المناسب لك، وسنتصل بك في موعدك تمامًا.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.reply_url,
-        action_label=REPLY_LABEL,
     )
 
 
@@ -175,8 +167,6 @@ def _meeting_warmup(ctx: SalesEmailContext) -> Message:
             "من يحضر الجلسة من أصحاب القرار؟",
         ],
         steps_title="فكّر في هذه الأسئلة",
-        action_url=ctx.links.get("case_study"),
-        action_label="اقرأ قصة نجاح",
     )
 
 
@@ -189,8 +179,6 @@ def _meeting_reschedule(ctx: SalesEmailContext) -> Message:
             "ردّ على هذه الرسالة بوقت جديد يناسبك، ونرسل لك تفاصيل الموعد.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.reply_url,
-        action_label=REPLY_LABEL,
     )
 
 
@@ -226,8 +214,6 @@ def _objection_content(ctx: SalesEmailContext) -> Message:
         ],
         steps_title="أهم النقاط",
         details=_rep_details(ctx),
-        action_url=ctx.links.get("case_study"),
-        action_label="اقرأ قصة نجاح",
     )
 
 
@@ -240,8 +226,6 @@ def _hesitant_articles(ctx: SalesEmailContext) -> Message:
             "خذ وقتك، ونحن هنا متى أردت المتابعة.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.links.get("articles"),
-        action_label="اقرأ المقالات",
     )
 
 
@@ -253,8 +237,6 @@ def _hesitant_free_product(ctx: SalesEmailContext) -> Message:
             "أتحنا لفريقك محتوى مجانيًا من أكاديمية المبيعات ليجربوا المنهجية بأنفسهم.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.links.get("free_product"),
-        action_label="احصل على المحتوى المجاني",
     )
 
 
@@ -266,8 +248,6 @@ def _hesitant_case_study(ctx: SalesEmailContext) -> Message:
             "اطّلع على تجربة إحدى الشركات التي درّبت فريق مبيعاتها معنا: التحديات، وما تغيّر بعد البرنامج.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.links.get("case_study"),
-        action_label="اقرأ القصة",
     )
 
 
@@ -280,8 +260,6 @@ def _hesitant_offer(ctx: SalesEmailContext) -> Message:
             "ردّ على هذه الرسالة لترتيب مكالمة قصيرة مع مستشارك قبل انتهاء العرض.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.links.get("offer") or ctx.reply_url,
-        action_label="اعرف تفاصيل العرض",
     )
 
 
@@ -294,8 +272,6 @@ def _review_request(ctx: SalesEmailContext) -> Message:
             "نسعد بتقييمكم للتجربة، وإن كانت مفيدة فرشّحونا لشركة تعرفونها.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.links.get("review"),
-        action_label="شاركنا رأيك",
     )
 
 
@@ -305,11 +281,9 @@ def _lost_recontact(ctx: SalesEmailContext) -> Message:
         heading="نعود إليك من جديد",
         lines=[
             f"تحدثنا قبل فترة عن تدريب فريق المبيعات في {ctx.company or 'شركتكم'}.",
-            "إن كان الوقت مناسبًا الآن، يسعدنا ترتيب جلسة قصيرة لمراجعة احتياجاتكم.",
+            "إن كان الوقت مناسبًا الآن، ردّ على هذه الرسالة باليوم والوقت المناسبين لك، ونرتب جلسة قصيرة لمراجعة احتياجاتكم.",
         ],
         details=_rep_details(ctx),
-        action_url=ctx.reply_url,
-        action_label=REPLY_LABEL,
     )
 
 
@@ -411,8 +385,10 @@ def _text(*lines: str | None, tone: str = "body") -> dict[str, Any]:
     return {"type": "text", "lines": [line for line in lines if line], "tone": tone}
 
 
-def _button(label: str, url: str | None, style: str = "coral") -> dict[str, Any]:
-    return {"type": "button", "label": label, "url": url, "style": style}
+def _link(label: str, url: str | None) -> dict[str, Any] | None:
+    """A plain text link. Customer emails carry no buttons; only a page the customer cannot reach
+    otherwise (offer, onboarding, webinar seat) keeps a link."""
+    return {"type": "links", "items": [(label, url)]} if url else None
 
 
 def _sign(*lines: str) -> dict[str, Any]:
@@ -463,7 +439,6 @@ def _lead_welcome(ctx: SalesEmailContext) -> Message:  # row 1
                 "٣٠ دقيقة، نسمع فيها عن وضع فريقكم ونرشّح لكم الأنسب.",
                 "وإذا حبيتوا توفّرون الوقت، ردّوا علينا باليوم والوقت اللي يناسبكم، ونرتب الجلسة ونرسل لكم تفاصيلها.",
             ),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign(),
         ),
     )
@@ -534,7 +509,6 @@ def _meeting_cancelled(ctx: SalesEmailContext) -> Message:  # staff cancelled th
             _hi(ctx),
             _text(f"نعتذر منكم، تم إلغاء جلستنا اللي كانت {_when(ctx)}.".replace("  ", " "),
                   "وإذا حبيتوا نرتب موعد ثاني، ردّوا علينا باليوم والوقت اللي يناسبكم ونرسل لكم التفاصيل."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign("مع التقدير،", TEAM),
         ),
     )
@@ -583,7 +557,7 @@ def _proposal_sent(ctx: SalesEmailContext) -> Message:  # row 14
             ]},
             _text("وفي صفحة العرض تقدرون تغيّرون عدد المستخدمين ومدة الاشتراك وتشوفون السعر مباشرة.", tone="muted")
             if ctx.extra.get("offer_quote") else None,
-            _button("استعراض العرض", ctx.proposal_url, style="black"),
+            _link("رابط العرض", ctx.proposal_url),
             _text("وإذا ودّكم نراجعه معكم في جلسة قصيرة ونجاوب على أي سؤال، نحدد لكم الوقت اللي يناسبكم.", tone="muted"),
             _sign(REGARDS, _expert(ctx), BRAND),
         ),
@@ -648,7 +622,6 @@ def _nobooking_d1(ctx: SalesEmailContext) -> Message:  # A · day 1
             _text("نعرف إن الأيام مزدحمة وإن الوقت ثمين. عشان كذا خلّينا الجلسة قصيرة: ٣٠ دقيقة نسمع فيها عن "
                   "فريق المبيعات عندكم ونقترح اللي يناسبه، وبدون أي التزام.",
                   "ردّوا علينا بالوقت الأنسب لكم، ونحن نتكيّف معكم."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign(TEAM),
         ),
     )
@@ -669,7 +642,6 @@ def _nobooking_video_d5(ctx: SalesEmailContext) -> Message:  # A · day 5
             _text("ما نبغى نطوّل عليكم: في الجلسة التعريفية بتاخذون فكرة سريعة عن طريقة تفكيرنا في تطوير فرق المبيعات."),
             video,
             _text("وإذا حسّيتوا إن الموضوع يخص فريقكم، الجلسة التعريفية بانتظاركم. ردّوا علينا بالوقت اللي يناسبكم."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign(TEAM),
         ),
     )
@@ -685,7 +657,6 @@ def _nobooking_close_d10(ctx: SalesEmailContext) -> Message:  # A · day 10
             _hi(ctx),
             _text("ما وصلنا منكم رد، وأكيد عندكم أولويات أهم الحين، وما في أي إشكال.",
                   "بنخلّي الباب مفتوح، ومتى ما حبيتوا نبدأ الحديث عن فريق المبيعات، ردّوا على هذا الإيميل بالوقت اللي يناسبكم."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _text("وفي الأثناء بنرسل لكم من وقت لوقت أفكار ونصائح مبيعات تفيدكم.", tone="muted"),
             _sign(TEAM),
         ),
@@ -702,7 +673,6 @@ def _noshow_reschedule(ctx: SalesEmailContext) -> Message:  # B · +24h
             _hi(ctx),
             _text("ما قدرنا نلتقي في موعد جلستنا، ونتفهم إن الجداول تتغير. يسعدنا نرتب لكم موعد ثاني. "
                   "ردّوا علينا بالوقت اللي يناسبكم ونرسل لكم التفاصيل."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign(TEAM),
         ),
     )
@@ -722,7 +692,6 @@ def _noshow_video_w1(ctx: SalesEmailContext) -> Message:  # B · +1 week
             _text("ما حبينا نمر عليكم بدون فايدة: تحفيز فريق البيع من أكثر ما يصنع الفارق في نجاح الصفقات."),
             video,
             _text("ومتى ما حبيتوا نعيد ترتيب الجلسة، ردّوا علينا بالوقت اللي يناسبكم."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign(TEAM),
         ),
     )
@@ -781,7 +750,6 @@ def _proposal_followup(ctx: SalesEmailContext) -> Message:  # D · +5 days
             _hi(ctx),
             _text(f"نتابع معكم بخصوص عرض {_company(ctx)}. ولو في بنود تحبون نعدّلها أو نوضّحها، نرتب لكم "
                   "مراجعة سريعة مدتها ١٥ دقيقة، بدون التزام. ردّوا علينا بالوقت اللي يناسبكم."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign(TEAM),
         ),
     )
@@ -822,7 +790,6 @@ def _nurture_1(ctx: SalesEmailContext) -> Message:
                 ("هل يتدرب البائعون على الرد على اعتراض السعر؟", "icon-check-3"),
             ]},
             _text("وإذا ودّكم نتكلم عن فريقكم في جلسة تعريفية مجانية، ردّوا علينا بالوقت اللي يناسبكم."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign(TEAM),
         ),
     )
@@ -850,7 +817,6 @@ def _nurture_2(ctx: SalesEmailContext) -> Message:
              ],
              "note": "أرقام توضيحية لشكل اللوحة، وفي الجلسة نحسبها معكم من بيانات فريقكم."},
             _text("وفي الجلسة التعريفية نساعدكم تحددون وين أكبر فجوة في أداء فريقكم. ردّوا علينا بالوقت اللي يناسبكم."),
-            _button(REPLY_BUTTON, ctx.reply_url, style="black"),
             _sign(TEAM),
         ),
     )
@@ -868,7 +834,6 @@ def _nurture_3(ctx: SalesEmailContext) -> Message:
             blocks=_blocks(
                 _hi(ctx),
                 _text(*[str(line) for line in content.get("lines") or []]),
-                _button(str(content.get("link_label") or "اعرف المزيد"), content.get("link") or ctx.reply_url),
                 _sign(TEAM),
             ),
         )
@@ -883,7 +848,6 @@ def _nurture_3(ctx: SalesEmailContext) -> Message:
                   "مع فريقكم من اليوم."),
             _video(ctx, "nurture"),
             _text("وإذا حبيتوا نتكلم عن فريقكم، بابنا مفتوح. ردّوا علينا بالوقت اللي يناسبكم."),
-            _button(REPLY_BUTTON, ctx.reply_url),
             _sign(TEAM),
         ),
     )
@@ -914,7 +878,6 @@ def _marketing_copy(ctx: SalesEmailContext) -> Message:
     """Marketing automation email (``mkt_*``): copy from crm.marketing_templates (ctx.extra["content"])."""
     content = ctx.extra.get("content") or {}
     subject = _fill(str(content.get("subject") or ""), ctx)
-    button_url = content.get("button_url") or ctx.reply_url
     return Message(
         subject=subject,
         eyebrow=ACADEMY,
@@ -923,7 +886,7 @@ def _marketing_copy(ctx: SalesEmailContext) -> Message:
         blocks=_blocks(
             _hi(ctx),
             _text(*[_fill(str(line), ctx) for line in content.get("lines") or []]),
-            _button(_fill(str(content.get("button_label") or "اطلبوا جلسة تعريفية"), ctx), button_url) if button_url else None,
+            _link(_fill(str(content["button_label"]), ctx), content.get("button_url")) if content.get("button_label") else None,
             _sign(TEAM),
         ),
     )
@@ -957,7 +920,7 @@ def _webinar_invite(ctx: SalesEmailContext) -> Message:
             _text(*lines, tone="muted"),
             {"type": "info", "items": info} if info else None,
             {"type": "numbered", "title": "وش بتستفيدون منه:", "items": points} if points else None,
-            _button(str(webinar.get("link_label") or "سجلوا مقعدكم"), webinar.get("link")),
+            _link(str(webinar.get("link_label") or "سجلوا مقعدكم"), webinar.get("link")),
             _text("المقاعد محدودة، ونتمنى نشوفكم معنا.", tone="muted"),
             _sign(TEAM),
         ),
@@ -982,7 +945,7 @@ def blocks_text(message: "Message") -> list[str]:
             if b.get("expert"):
                 out.append(f"الخبير: {b['expert']}")
             if b.get("join_url"):
-                out.append(f"الانضمام للاجتماع: {b['join_url']}")
+                out.append(f"رابط الاجتماع: {b['join_url']}")
         elif kind == "links":
             out += [f"{label}: {url}" for label, url in b["items"]]
         elif kind in ("numbered", "icon_list", "dark_steps"):
@@ -1116,7 +1079,7 @@ def build_sales_email(
         text_lines += ["", *message.closing_lines]
     if signature:
         text_lines += ["", signature]
-    reply_to = settings.crm_email_reply_to or (None if message.internal else ctx.rep_email) or settings.notifications_reply_to
+    reply_to = settings.crm_email_reply_to or (None if message.internal else ctx.rep_email) or _team_inbox(settings)
     return OutboundEmail(
         to=to_email,
         subject=message.subject,
@@ -1149,6 +1112,11 @@ def add_utm(url: str | None, campaign: str) -> str | None:
         return url
     query.update({"utm_source": "crm", "utm_medium": "email", "utm_campaign": campaign})
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+def _team_inbox(settings: Settings) -> str | None:
+    """Replies without a rep (marketing emails). The sending domain receives no mail, so never leave it empty."""
+    return settings.notifications_reply_to or getattr(settings, "crm_email_contact", None)
 
 
 def _with_utm(message: Message, key: str) -> Message:
@@ -1200,7 +1168,7 @@ def _build_academy_email(
             "List-Unsubscribe": f"<{ctx.unsubscribe_url}>",
             "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
         }
-    reply_to = settings.crm_email_reply_to or ctx.rep_email or settings.notifications_reply_to
+    reply_to = settings.crm_email_reply_to or ctx.rep_email or _team_inbox(settings)
     return OutboundEmail(
         headers=headers,
         to=to_email,

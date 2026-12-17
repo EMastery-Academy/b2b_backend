@@ -101,7 +101,7 @@ continue-as-new. `tests/unit/sales/test_replay.py` replays histories recorded fr
   meeting is confirmed and reminded like the first one.
 - *Meeting Postponed* only stops the reminders.
 - Nurture stops when a future meeting is booked, or when the lead is converted, attended or junk.
-- No Meet link means no placeholder text: the email drops the join button, and the rep gets a
+- No Meet link means no placeholder text: the email drops the join link, and the rep gets a
   Bitrix comment asking for the link.
 
 **Marketing email and unsubscribe.** The track-2 emails, nurture and the webinar are marketing
@@ -148,6 +148,8 @@ The copy follows `automation_scripts.docx.md` in a Saudi register: «هلا {ا�
 - The dark variant switches through `prefers-color-scheme` (Apple Mail, iOS, Outlook.com). Gmail always shows the light one.
 - Images are PNGs cropped from the design: logo, expert photo, glass icons and dashboards. They live in `b2b_sales_academy/demo1/public/email/` and are served from `CRM_EMAIL_ASSETS_BASE_URL` (default `https://business.sales.emasteryacademy.com/email`). If that setting is empty, the emails render without images.
 - The welcome-partner email shows the customer's logo when `CRM_PARTNER_LOGO_FIELD` (a deal field with an https URL) is filled.
+- **No buttons in customer emails** (2026-12-17). The text asks for a reply. The Meet, offer, onboarding and webinar links are plain text links (`links` block), as is a marketing email's optional link (`button_label` + `button_url`; both needed).
+- Replies go to the rep, else to `NOTIFICATIONS_REPLY_TO` / `CRM_EMAIL_CONTACT`: the sending domain receives no mail.
 - Meeting dates are written in Arabic, for example "الخميس 10 ديسمبر 2026 · 11:00 ص".
 - The webinar campaign takes `speaker_name`, `speaker_title` and `platform`.
 
@@ -1035,8 +1037,8 @@ The edit operations (`set`, `insert_after`, `remove`, `link`) are in `domain/jou
 | `CRM_ADOPT_BITRIX_LEADS` | `true` | Adopt fallback leads born in Bitrix |
 | `CRM_LEAD_MEETING_FIELD` | `UF_CRM_1762073468990` | Lead appointment time |
 | `CRM_MEETING_FIELD` | `UF_CRM_691394946718C` | Deal appointment time |
-| `CRM_LANDING_FORM_URL` | `https://business.sales.emasteryacademy.com/#booking` | Our request form: button of marketing emails without a link of their own |
-| `CRM_CONTENT_LINKS` | `{}` | `{"articles", "free_product", "case_study", "offer", "getting_started", "review"}` → URLs used as buttons; a missing link drops the button |
+| `CRM_LANDING_FORM_URL` | `https://business.sales.emasteryacademy.com/#booking` | Our request form: `{reply_url}` of marketing emails edited in the studio |
+| `CRM_CONTENT_LINKS` | `{}` | `{"articles", "free_product", "case_study", "offer", "getting_started", "review"}` → URLs for WhatsApp messages (`{links.*}` in studio emails) |
 | `CRM_PROPOSAL_URL_FIELD` / `CRM_LOSS_REASON_FIELD` | — | Optional deal fields |
 | `SEND_PULSE_API_KEY` | secret | SendPulse API key (Settings → API → API keys); IP-restrict it to the servers |
 | `CRM_SENDPULSE_BOT_ID` | `6a871cededd881baba0c51e2` | WhatsApp bot *Mastery Academy Business* |

@@ -153,12 +153,12 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
     name = contact.get("full_name") or ""
     secret = settings.crm_unsubscribe_secret
     landing = with_utm(settings.crm_landing_form_url, source="crm_automation", medium="email", campaign=key)
-    button = template.get("button_url") or landing
+    link = template.get("button_url")
     # The contact's own company page (sales.company_page_linked), for {offer_url} / {onboarding_url}.
     page_links = {k: str(fields[k]) for k in ("offer_url", "onboarding_url") if fields.get(k)}
-    if button and "{" in str(button):
-        filled = _fill_link(str(button), page_links)
-        button = filled if filled.startswith("https://") else landing
+    if link and "{" in str(link):
+        filled = _fill_link(str(link), page_links)
+        link = filled if filled.startswith("https://") else None
     ctx = SalesEmailContext(
         recipient_name=str(name).split()[0] if str(name).split() else "عميلنا العزيز",
         company=contact.get("company"),
@@ -169,7 +169,7 @@ async def _marketing_email(settings: Settings, params: dict[str, Any]) -> str:
                 "heading": template.get("heading"),
                 "lines": template.get("lines") or [],
                 "button_label": template.get("button_label"),
-                "button_url": click_url(settings.api_public_base_url, secret, params["email_key"], button, key),
+                "button_url": click_url(settings.api_public_base_url, secret, params["email_key"], link, key),
             },
             "invited_by": fields.get("invited_by"),
             "meeting_at_text": fields.get("meeting_at"),

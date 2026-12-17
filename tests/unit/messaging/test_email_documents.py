@@ -154,7 +154,8 @@ def test_image_block_renders_and_links() -> None:
 
 
 def test_marketing_seed_uses_the_copy_or_a_brief() -> None:
-    doc = studio.marketing_seed({"subject": "س", "heading": "ع", "lines": ["سطر"], "button_label": "زر", "button_url": None}, "mkt_x")
+    doc = studio.marketing_seed({"subject": "س", "heading": "ع", "lines": ["سطر"], "button_label": "صفحة", "button_url": "{onboarding_url}"}, "mkt_x")
     assert doc["meta"]["subject"] == "س" and doc["blocks"][1]["lines"] == ["سطر"]
+    assert doc["blocks"][2]["type"] == "links"
     blank = studio.marketing_seed(None, "mkt_y")
-    assert blank["meta"]["subject"] == "mkt_y" and blank["blocks"][2]["url"] == "{reply_url}"
+    assert blank["meta"]["subject"] == "mkt_y" and [b["type"] for b in blank["blocks"]] == ["salutation", "text", "signature"]
