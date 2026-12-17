@@ -97,22 +97,6 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
     "title": "نموذج تحليل الاحتياج",
     "steps": [
         {
-            "id": "s00",
-            "section": "00",
-            "section_title": "بيانات المرسل",
-            "title": "بيانات المرسل",
-            "subtitle": "من يعبّئ هذه النسخة؟ لكل موظف نسخته الخاصة من الإجابات",
-            "questions": [
-                {"id": "company", "type": "text", "label": "اسم الشركة", "columns": 2},
-                {"id": "sector", "type": "text", "label": "القطاع / النشاط", "columns": 2},
-                {"id": "name", "type": "text", "label": "الاسم", "columns": 2},
-                {"id": "job_title", "type": "text", "label": "المسمى الوظيفي", "columns": 2},
-                {"id": "email", "type": "email", "label": "البريد الإلكتروني", "columns": 2},
-                {"id": "phone", "type": "phone", "label": "رقم الجوال", "columns": 2},
-                {"id": "city", "type": "text", "label": "المدينة / المقر", "columns": 2},
-            ],
-        },
-        {
             "id": "s01a",
             "section": "01",
             "section_title": "الوضع الحالي للشركة ومنظومة التدريب",
@@ -389,6 +373,22 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
                                ("shl", "SHL"), ("ac", "مركز تقييم متكامل"), ("none", "لم نستخدم أي أداة"))},
                 {"id": "q4_10", "code": "4.8", "type": "textarea", "label": "ملاحظات إضافية حول التقييم",
                  "hint": "اكتبوا «لا يوجد» إن لم تكن لديكم ملاحظات"},
+            ],
+        },
+        {
+            "id": "s00",
+            "section": "05",
+            "section_title": "معلومات ختامية",
+            "title": "بيانات المرسل",
+            "subtitle": "من يعبّئ هذه النسخة؟ لكل موظف نسخته الخاصة من الإجابات",
+            "questions": [
+                {"id": "company", "type": "text", "label": "اسم الشركة", "columns": 2},
+                {"id": "sector", "type": "text", "label": "القطاع / النشاط", "columns": 2},
+                {"id": "name", "type": "text", "label": "الاسم", "columns": 2},
+                {"id": "job_title", "type": "text", "label": "المسمى الوظيفي", "columns": 2},
+                {"id": "email", "type": "email", "label": "البريد الإلكتروني", "columns": 2},
+                {"id": "phone", "type": "phone", "label": "رقم الجوال", "columns": 2},
+                {"id": "city", "type": "text", "label": "المدينة / المقر", "columns": 2},
             ],
         },
         {

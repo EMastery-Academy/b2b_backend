@@ -425,8 +425,8 @@ def _reference() -> str:
             "schema_version": needs_form.SCHEMA_VERSION,
             "shape": '{"schema_version":1,"title":str,"steps":[{"id","section","section_title","title","subtitle"?,'
                      '"hidden"?,"questions":[question,...]}]}',
-            "sections": {"00": "بيانات المرسل", "01": "الوضع الحالي", "02": "منصة التعلم", "03": "المحتوى",
-                         "04": "مركز التقييم", "05": "معلومات ختامية"},
+            "sections": {"00": "مقدمة (غير مستخدم في النموذج الافتراضي)", "01": "الوضع الحالي", "02": "منصة التعلم", "03": "المحتوى",
+                         "04": "مركز التقييم", "05": "بيانات المرسل ومعلومات ختامية"},
             "ids": "step and question ids: a-z, 0-9, _ (start with a letter, ≤ 40). Option values may start with "
                    "a digit. Answers are stored under the question id: never rename one that has answers.",
             "limits": {"steps": needs_form.MAX_STEPS, "questions_per_step": needs_form.MAX_QUESTIONS,

@@ -32,8 +32,8 @@ def anyio_backend() -> str:
 def test_default_template_is_valid_and_follows_the_pdf() -> None:
     doc = needs_form.default_template()
     assert needs_form.validate_doc(doc) == []
-    assert [s["section"] for s in doc["steps"]] == ["00", "01", "01", "01", "01", "02", "03", "03", "04", "04", "05"]
-    assert doc["steps"][0]["id"] == "s00"  # who is filling it comes first
+    assert [s["section"] for s in doc["steps"]] == ["01", "01", "01", "01", "02", "03", "03", "04", "04", "05", "05"]
+    assert [s["id"] for s in doc["steps"]][-2:] == ["s00", "s05"]  # who is filling it: in the closing section
     codes = [q.get("code") for q in needs_form.questions(doc) if q.get("code")]
     assert codes[:4] == ["1.1", "1.2", "1.3", "1.4"] and codes[-1] == "5.5" and len(codes) == len(set(codes))
     matrix = needs_form.question_map(doc)["q2_2"]
@@ -396,9 +396,9 @@ async def test_every_send_is_a_numbered_version_of_that_person() -> None:
     assert [v["version"] for v in mine["versions"]] == [2, 1]
 
     # the form changes later: what was sent still shows the old wording
-    repo.pages[h]["config"]["needs"]["form"]["steps"][1]["questions"][0]["label"] = "سؤال جديد"
+    repo.pages[h]["config"]["needs"]["form"]["steps"][0]["questions"][0]["label"] = "سؤال جديد"
     view = await service.answers_view(h, version_id=first["version_id"])
-    assert view["sections"][1]["items"][0]["label"] == "إجمالي عدد الموظفين"
+    assert view["sections"][0]["items"][0]["label"] == "إجمالي عدد الموظفين"
 
 
 async def test_dashboard_groups_versions_by_sender_and_marks_changes() -> None:
@@ -531,8 +531,9 @@ def test_stored_forms_get_the_same_changes_and_keep_edited_wording() -> None:
     current = needs_form.default_template()
     assert upgrade_form(current) == current
     old = needs_form.default_template()
-    sender = old["steps"].pop(0)
-    old["steps"].insert(-1, {**sender, "section": "05", "title": "بيانات المستفيد"})
+    sender = old["steps"].pop(-2)
+    # the sender's details were the first step for a day (Dec 16)
+    old["steps"].insert(0, {**sender, "section": "00", "section_title": "بيانات المرسل"})
     practices = next(s for s in old["steps"] if s["id"] == "s01b")
     practices["questions"].insert(0, {"id": "q1_5", "code": "1.5", "type": "text", "label": "لغة التدريب المفضلة"})
     qmap = needs_form.question_map(old)

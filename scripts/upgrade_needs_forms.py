@@ -5,7 +5,8 @@ not reach them. This applies the same changes to those copies and leaves wording
 in the dashboard alone:
 
   - remove q1_5, q1_16 and q4_4 (each repeated another question);
-  - every question required; the sender's details first; codes renumbered;
+  - every question required; codes renumbered;
+  - the sender's details in the closing section, before «معلومات ختامية» (they were first for a day);
   - q2_4 only when a system is chosen; q2_go gets «3 – 6 أشهر»; a few hints.
 
 Run it AFTER migrations/20270224_crm_needs_versions.sql, which first keeps a copy of the old form
@@ -33,7 +34,7 @@ if "__file__" in globals():  # fed on stdin by infra/ansible/run-script.yml: PYT
 from app.modules.sales.domain import needs_form  # noqa: E402
 
 REMOVED = {"q1_5", "q1_16", "q4_4"}
-SENDER = "s00"
+SENDER, CLOSING = "s00", "s05"
 # What the old built-in form said; a stored value that differs was edited by someone and stays.
 OLD_QUESTION: dict[str, dict[str, Any]] = {
     "q2_go": {"columns": 3},
@@ -43,7 +44,7 @@ OLD_QUESTION: dict[str, dict[str, Any]] = {
     "q4_10": {"hint": None},
 }
 OLD_STEP: dict[str, dict[str, Any]] = {
-    "s00": {"section_title": ("معلومات ختامية", "بيانات المستفيد"), "title": ("بيانات المستفيد",),
+    "s00": {"section_title": ("بيانات المرسل", "بيانات المستفيد"), "title": ("بيانات المستفيد",),
             "subtitle": ("معلومات التواصل مع الشخص المسؤول عن تعبئة النموذج",)},
     "s01b": {"title": ("لغة التدريب والممارسات",)},
 }
@@ -78,9 +79,11 @@ def upgrade_form(doc: dict[str, Any]) -> dict[str, Any]:
                 q["required"] = True
     out["steps"] = [s for s in out["steps"] if s["questions"]]
     sender = [s for s in out["steps"] if s["id"] == SENDER]
+    rest = [s for s in out["steps"] if s["id"] != SENDER]
     for step in sender:
-        step["section"] = "00"
-    out["steps"] = sender + [s for s in out["steps"] if s["id"] != SENDER]
+        step["section"] = new_steps[SENDER]["section"]
+    at = next((i for i, s in enumerate(rest) if s["id"] == CLOSING), len(rest))
+    out["steps"] = rest[:at] + sender + rest[at:]
     counters: dict[str, int] = {}
     for step in out["steps"]:
         for q in step["questions"]:

@@ -47,7 +47,7 @@ def test_report_sections_list_every_visible_question() -> None:
     doc = _doc()
     sections = needs_form.report_sections(doc, ANSWERS)
     first = next(b for b in sections if b["step_id"] == "s00")  # the sender
-    assert first["section"] == "00" and first["total"] == len(first["items"])
+    assert first["section"] == "05" and first["total"] == len(first["items"])
     by_label = {i["label"]: i for i in first["items"]}
     assert any(i["value"] == "ساسكو" for i in by_label.values())
     assert first["answered"] == sum(1 for i in first["items"] if i["value"] is not None)
@@ -112,7 +112,7 @@ async def test_export_is_of_one_version_or_one_draft() -> None:
     await service.save_draft(h, SARA, patch={"q1_2": "2_5"}, cleared=None, current_step="s01a", source_ip=None)
     row = (await needs.list_responses(h))[0]
     draft = await service.export_report(h, response_id=row["response_id"])
-    assert draft["version"] is None and draft["status"] == "draft" and draft["step"]["index"] == 2
+    assert draft["version"] is None and draft["status"] == "draft" and draft["step"]["index"] == 1
 
 
 async def _no_logo(_):
