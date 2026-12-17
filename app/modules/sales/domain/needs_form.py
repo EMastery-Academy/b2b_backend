@@ -9,7 +9,7 @@ multi-step wizard (b2b_sites/sales_academy src/company/needs/*):
              "show_if"?: {"q": <question id>, "in": [<option value>, ...]},
              "options"?: [{"value", "label"}], "other"?: bool, "columns"?: 1..4,
              "rows"?: [{"id", "label", "hint"?, "group"?, "star"?}],
-             "max_essential"?: int, "pick"?: int, "min_label"?, "max_label"?, "placeholder"?,
+             "max_essential"?: int (no limit without it), "pick"?: int, "min_label"?, "max_label"?, "placeholder"?,
              "body"?: str, "table"?: {"head": [...], "rows": [[...], ...]}, "note"?: str}]}]}
 
 Answers are ``{question_id: value}``:
@@ -216,7 +216,7 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
                  "options": _o(("1m", "خلال شهر"), ("1_3m", "1 – 3 أشهر"), ("3_6m", "3 – 6 أشهر"),
                                ("gt6m", "أكثر من 6 أشهر"))},
                 {"id": "q2_2", "code": "2.3", "type": "importance_matrix", "label": "حدّد أهمية كل ميزة بالنسبة لكم",
-                 "hint": "اختر «أساسي» لخمس مزايا فقط كحد أقصى، حتى تتضح أولوياتكم الفعلية", "max_essential": 5,
+                 "hint": "اختر لكل ميزة: أساسي أو مرغوب أو غير مطلوب، دون حد أقصى لعدد المزايا",
                  "rows": _r(
                      ("upload", "رفع الدورات الداخلية الخاصة بالشركة",
                       {"hint": "فيديو، ملفات، اختبارات بمحتواكم", "group": "إدارة التدريب الداخلي"}),

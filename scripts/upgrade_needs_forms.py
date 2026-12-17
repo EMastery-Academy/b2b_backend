@@ -7,7 +7,8 @@ in the dashboard alone:
   - remove q1_5, q1_16 and q4_4 (each repeated another question);
   - every question required; codes renumbered;
   - the sender's details in the closing section, before «معلومات ختامية» (they were first for a day);
-  - q2_4 only when a system is chosen; q2_go gets «3 – 6 أشهر»; a few hints.
+  - q2_4 only when a system is chosen; q2_go gets «3 – 6 أشهر»; a few hints;
+  - q2_2: no limit on how many features are «أساسي».
 
 Run it AFTER migrations/20270224_crm_needs_versions.sql, which first keeps a copy of the old form
 with the answers already sent. Safe to run again.
@@ -37,6 +38,7 @@ REMOVED = {"q1_5", "q1_16", "q4_4"}
 SENDER, CLOSING = "s00", "s05"
 # What the old built-in form said; a stored value that differs was edited by someone and stays.
 OLD_QUESTION: dict[str, dict[str, Any]] = {
+    "q2_2": {"hint": "اختر «أساسي» لخمس مزايا فقط كحد أقصى، حتى تتضح أولوياتكم الفعلية", "max_essential": 5},
     "q2_go": {"columns": 3},
     "q2_4": {"label": "اسم النظام ومزوّده إن وُجد", "show_if": None},
     "q2_7": {"hint": None},

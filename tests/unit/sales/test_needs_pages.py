@@ -37,12 +37,21 @@ def test_default_template_is_valid_and_follows_the_pdf() -> None:
     codes = [q.get("code") for q in needs_form.questions(doc) if q.get("code")]
     assert codes[:4] == ["1.1", "1.2", "1.3", "1.4"] and codes[-1] == "5.5" and len(codes) == len(set(codes))
     matrix = needs_form.question_map(doc)["q2_2"]
-    assert matrix["max_essential"] == 5 and matrix["code"] == "2.3" and not any(r.get("star") for r in matrix["rows"])
+    assert "max_essential" not in matrix and matrix["code"] == "2.3" and not any(r.get("star") for r in matrix["rows"])
     qmap = needs_form.question_map(doc)
     assert qmap["q2_go"]["code"] == "2.2" and "q2_5" not in qmap and "q2_6" not in qmap
     assert qmap["q4_3"]["pick"] == 5
     assert all(q.get("required") and not q.get("optional") for q in qmap.values() if q["type"] != "info")
     assert not {"q1_5", "q1_16", "q4_4"} & set(qmap)  # repeated 3.5, 1.10 and 4.4
+
+
+def test_features_have_no_limit_unless_a_form_sets_one() -> None:
+    doc = needs_form.default_template()
+    matrix = needs_form.question_map(doc)["q2_2"]
+    every = {"q2_2": {r["id"]: "essential" for r in matrix["rows"]}}
+    assert needs_form.validate_answers(doc, every, final=False)[1] == []
+    matrix["max_essential"] = 5
+    assert [i.path for i in needs_form.validate_answers(doc, every, final=False)[1]] == ["/answers/q2_2"]
 
 
 def test_shared_vectors_match() -> None:
@@ -538,6 +547,7 @@ def test_stored_forms_get_the_same_changes_and_keep_edited_wording() -> None:
     practices["questions"].insert(0, {"id": "q1_5", "code": "1.5", "type": "text", "label": "لغة التدريب المفضلة"})
     qmap = needs_form.question_map(old)
     qmap["q1_2"].pop("required")
+    qmap["q2_2"].update(max_essential=5, hint="اختر «أساسي» لخمس مزايا فقط كحد أقصى، حتى تتضح أولوياتكم الفعلية")
     qmap["q3_9"]["label"] = "صياغة عدّلها الفريق"
     new = upgrade_form(old)
     assert needs_form.question_map(new)["q3_9"]["label"] == "صياغة عدّلها الفريق"

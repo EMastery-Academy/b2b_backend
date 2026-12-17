@@ -626,8 +626,7 @@
       "code": "2.3",
       "type": "importance_matrix",
       "label": "حدّد أهمية كل ميزة بالنسبة لكم",
-      "hint": "اختر «أساسي» لخمس مزايا فقط كحد أقصى، حتى تتضح أولوياتكم الفعلية",
-      "max_essential": 5,
+      "hint": "اختر لكل ميزة: أساسي أو مرغوب أو غير مطلوب، دون حد أقصى لعدد المزايا",
       "rows": [
        {
         "id": "upload",
@@ -3235,7 +3234,7 @@
    }
   },
   {
-   "name": "six essentials are too many",
+   "name": "every feature can be essential",
    "final": true,
    "answers": {
     "q1_1": "gt3000",
@@ -3275,23 +3274,23 @@
      "paths": "essential",
      "tests": "essential",
      "question_bank": "essential",
-     "blended": "no",
-     "ai_assistant": "no",
-     "ai_paths": "no",
-     "ai_generate": "no",
-     "ai_mcp": "no",
-     "dashboards": "no",
-     "disclosure": "no",
-     "scheduled": "no",
-     "rtl": "no",
-     "mobile": "no",
-     "white_label": "no",
-     "gamification": "no",
-     "api": "no",
-     "sso": "no",
-     "meetings": "no",
-     "scorm": "no",
-     "ksa_hosting": "no"
+     "blended": "essential",
+     "ai_assistant": "essential",
+     "ai_paths": "essential",
+     "ai_generate": "essential",
+     "ai_mcp": "essential",
+     "dashboards": "essential",
+     "disclosure": "essential",
+     "scheduled": "essential",
+     "rtl": "essential",
+     "mobile": "essential",
+     "white_label": "essential",
+     "gamification": "essential",
+     "api": "essential",
+     "sso": "essential",
+     "meetings": "essential",
+     "scorm": "essential",
+     "ksa_hosting": "essential"
     },
     "q2_3": [
      "none"
@@ -3388,263 +3387,23 @@
       "paths": "essential",
       "tests": "essential",
       "question_bank": "essential",
-      "blended": "no",
-      "ai_assistant": "no",
-      "ai_paths": "no",
-      "ai_generate": "no",
-      "ai_mcp": "no",
-      "dashboards": "no",
-      "disclosure": "no",
-      "scheduled": "no",
-      "rtl": "no",
-      "mobile": "no",
-      "white_label": "no",
-      "gamification": "no",
-      "api": "no",
-      "sso": "no",
-      "meetings": "no",
-      "scorm": "no",
-      "ksa_hosting": "no"
-     },
-     "q2_3": [
-      "none"
-     ],
-     "q2_7": "لا يوجد",
-     "q3_1": [
-      "library"
-     ],
-     "q3_2": [
-      "leadership"
-     ],
-     "q3_3": [
-      "micro"
-     ],
-     "q3_4": "5_10",
-     "q3_5": [
-      "fusha"
-     ],
-     "q3_6": "general",
-     "q3_7": [
-      "completion"
-     ],
-     "q3_8": "no",
-     "q3_10": "لا يوجد",
-     "q4_1": [
-      "top"
-     ],
-     "q4_2": "lt20",
-     "q4_3": {
-      "gaps": 1,
-      "impact": 2,
-      "behavior": 3,
-      "idp": 4,
-      "talent": 5
-     },
-     "q4_5": [
-      "annual_plan"
-     ],
-     "q4_6": "yes",
-     "q4_7": "weeks",
-     "q4_8": [
-      "disc"
-     ],
-     "q4_10": "لا يوجد",
-     "company": "ساسكو",
-     "sector": "خدمات السيارات والمحطات",
-     "name": "سارة",
-     "job_title": "مديرة التدريب",
-     "email": "sara@client.co",
-     "phone": "+966551234567",
-     "city": "الرياض",
-     "q5_1": "ceo",
-     "q5_2": "2w",
-     "q5_3": "لا يوجد",
-     "q5_4": "لا يوجد",
-     "q5_5": "الأحد 10 صباحاً"
-    },
-    "issues": [
-     "/answers/q2_2"
-    ],
-    "progress_pct": 100,
-    "visible": {
-     "q1_13": false,
-     "q1_19": false,
-     "q2_4": false,
-     "q3_9": false
-    }
-   }
-  },
-  {
-   "name": "five essentials are fine",
-   "final": true,
-   "answers": {
-    "q1_1": "gt3000",
-    "q1_2": "one",
-    "q1_3": [
-     "exec"
-    ],
-    "q1_4": {
-     "top": 10,
-     "middle": 10,
-     "supervisory": 10,
-     "specialist": 10,
-     "frontline": 10
-    },
-    "q1_6n": {
-     "trainees": 10,
-     "non_arabic": 10
-    },
-    "q1_7": "local",
-    "q1_8": [
-     "td_dept"
-    ],
-    "q1_9": [
-     "inhouse"
-    ],
-    "q1_10": "lt10",
-    "q1_11": [
-     "satisfaction"
-    ],
-    "q1_12": "no",
-    "q2_1": "lt100",
-    "q2_go": "1m",
-    "q2_2": {
-     "upload": "essential",
-     "internal_reports": "essential",
-     "certificates": "essential",
-     "paths": "essential",
-     "tests": "essential",
-     "question_bank": "no",
-     "blended": "no",
-     "ai_assistant": "no",
-     "ai_paths": "no",
-     "ai_generate": "no",
-     "ai_mcp": "no",
-     "dashboards": "no",
-     "disclosure": "no",
-     "scheduled": "no",
-     "rtl": "no",
-     "mobile": "no",
-     "white_label": "no",
-     "gamification": "no",
-     "api": "no",
-     "sso": "no",
-     "meetings": "no",
-     "scorm": "no",
-     "ksa_hosting": "no"
-    },
-    "q2_3": [
-     "none"
-    ],
-    "q2_7": "لا يوجد",
-    "q3_1": [
-     "library"
-    ],
-    "q3_2": [
-     "leadership"
-    ],
-    "q3_3": [
-     "micro"
-    ],
-    "q3_4": "5_10",
-    "q3_5": [
-     "fusha"
-    ],
-    "q3_6": "general",
-    "q3_7": [
-     "completion"
-    ],
-    "q3_8": "no",
-    "q3_10": "لا يوجد",
-    "q4_1": [
-     "top"
-    ],
-    "q4_2": "lt20",
-    "q4_3": {
-     "gaps": 1,
-     "impact": 2,
-     "behavior": 3,
-     "idp": 4,
-     "talent": 5
-    },
-    "q4_5": [
-     "annual_plan"
-    ],
-    "q4_6": "yes",
-    "q4_7": "weeks",
-    "q4_8": [
-     "disc"
-    ],
-    "q4_10": "لا يوجد",
-    "company": "ساسكو",
-    "sector": "خدمات السيارات والمحطات",
-    "name": "سارة",
-    "job_title": "مديرة التدريب",
-    "email": "sara@client.co",
-    "phone": "+966551234567",
-    "city": "الرياض",
-    "q5_1": "ceo",
-    "q5_2": "2w",
-    "q5_3": "لا يوجد",
-    "q5_4": "لا يوجد",
-    "q5_5": "الأحد 10 صباحاً"
-   },
-   "expected": {
-    "cleaned": {
-     "q1_1": "gt3000",
-     "q1_2": "one",
-     "q1_3": [
-      "exec"
-     ],
-     "q1_4": {
-      "top": 10,
-      "middle": 10,
-      "supervisory": 10,
-      "specialist": 10,
-      "frontline": 10
-     },
-     "q1_6n": {
-      "trainees": 10,
-      "non_arabic": 10
-     },
-     "q1_7": "local",
-     "q1_8": [
-      "td_dept"
-     ],
-     "q1_9": [
-      "inhouse"
-     ],
-     "q1_10": "lt10",
-     "q1_11": [
-      "satisfaction"
-     ],
-     "q1_12": "no",
-     "q2_1": "lt100",
-     "q2_go": "1m",
-     "q2_2": {
-      "upload": "essential",
-      "internal_reports": "essential",
-      "certificates": "essential",
-      "paths": "essential",
-      "tests": "essential",
-      "question_bank": "no",
-      "blended": "no",
-      "ai_assistant": "no",
-      "ai_paths": "no",
-      "ai_generate": "no",
-      "ai_mcp": "no",
-      "dashboards": "no",
-      "disclosure": "no",
-      "scheduled": "no",
-      "rtl": "no",
-      "mobile": "no",
-      "white_label": "no",
-      "gamification": "no",
-      "api": "no",
-      "sso": "no",
-      "meetings": "no",
-      "scorm": "no",
-      "ksa_hosting": "no"
+      "blended": "essential",
+      "ai_assistant": "essential",
+      "ai_paths": "essential",
+      "ai_generate": "essential",
+      "ai_mcp": "essential",
+      "dashboards": "essential",
+      "disclosure": "essential",
+      "scheduled": "essential",
+      "rtl": "essential",
+      "mobile": "essential",
+      "white_label": "essential",
+      "gamification": "essential",
+      "api": "essential",
+      "sso": "essential",
+      "meetings": "essential",
+      "scorm": "essential",
+      "ksa_hosting": "essential"
      },
      "q2_3": [
       "none"

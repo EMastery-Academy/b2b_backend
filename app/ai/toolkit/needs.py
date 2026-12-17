@@ -447,7 +447,7 @@ def _reference() -> str:
                           "answer = option value",
                 "multi": "same as single; answer = [option value, ...]",
                 "count_table": "rows [{id,label,hint?}]; answer = {row_id: int}",
-                "importance_matrix": "rows [{id,label,group?,star? (★ available in Mastery; default form uses none)}], max_essential; "
+                "importance_matrix": "rows [{id,label,group?,star? (★ available in Mastery; default form uses none)}], max_essential (optional; no limit without it); "
                                      "answer = {row_id: essential|desired|no}",
                 "scale": "min_label, max_label; answer = 1..5",
                 "rank": "rows [{id,label}], pick (top N); answer = {row_id: 1..pick}, no repeats",
