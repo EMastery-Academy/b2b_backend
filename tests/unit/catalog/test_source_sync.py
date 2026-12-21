@@ -189,3 +189,69 @@ def test_catalog_is_a_worker_module_and_sync_is_on_by_default() -> None:
 
 def test_source_table_names() -> None:
     assert SourceTable("legacy", "X").qualified == "legacy.X"
+
+
+def test_postgres_types_become_the_closest_sql_server_type() -> None:
+    pg = source_sync.from_postgres
+    assert pg("Id", "integer", None, 32, 0).ddl() == "[Id] int NULL"
+    assert pg("name", "text", None, None, None).ddl() == "[name] nvarchar(MAX) NULL"
+    assert pg("code", "character varying", 50, None, None).ddl() == "[code] nvarchar(50) NULL"
+    assert pg("long", "character varying", 8000, None, None).ddl() == "[long] nvarchar(MAX) NULL"
+    assert pg("active", "boolean", None, None, None).ddl() == "[active] bit NULL"
+    assert pg("hours", "double precision", None, 53, None).ddl() == "[hours] float NULL"
+    assert pg("price", "numeric", None, 18, 2).ddl() == "[price] decimal(18,2) NULL"
+    assert pg("any", "numeric", None, None, None).ddl() == "[any] decimal(38,10) NULL"
+    assert pg("at", "timestamp without time zone", None, 6, None).ddl() == "[at] datetime2(6) NULL"
+    assert pg("id", "uuid", None, None, None).ddl() == "[id] uniqueidentifier NULL"
+    assert pg("doc", "jsonb", None, None, None).ddl() == "[doc] nvarchar(MAX) NULL"
+
+
+class Dialect:
+    name = "postgresql"
+
+
+class Bind:
+    dialect = Dialect()
+
+
+PG_INFO = {
+    ("legacy", "MAS_DEF_Trainers"): [
+        ("Id", "integer", None, 32, 0), ("name", "text", None, None, None), ("email", "text", None, None, None),
+        ("profileImage", "text", None, None, None), ("active", "boolean", None, None, None),
+    ],
+    ("legacy", "B2B_DEF_Course"): [("Id", "integer", None, 32, 0), ("name", "text", None, None, None)],
+}
+
+
+class PostgresSource(Source):
+    """B2C's PostgreSQL: lower-case catalog, double-quoted names."""
+
+    bind = Bind()
+
+    async def execute(self, statement, params=None):
+        sql = " ".join(str(statement).split())
+        if "information_schema.columns" in sql:
+            assert "INFORMATION_SCHEMA" not in sql
+            return Result(PG_INFO.get((params["s"], params["t"]), []))
+        match = re.match(r'SELECT (.+) FROM "(\w+)"\."(\w+)"$', sql)
+        assert match, sql
+        assert "[" not in match.group(1)
+        self.selects.append(sql)
+        return Result(ROWS[match.group(3)])
+
+
+async def test_sync_reads_a_postgres_source() -> None:
+    source, target = PostgresSource(), Target()
+    result = await source_sync.sync_once(target, source)
+
+    assert result.rows == {"legacy.B2B_DEF_Course": 2, "legacy.MAS_DEF_Trainers": 1}
+    trainer_select = next(s for s in source.selects if "MAS_DEF_Trainers" in s)
+    assert trainer_select == 'SELECT "Id", "name", "profileImage", "active" FROM "legacy"."MAS_DEF_Trainers"'
+    create = next(sql for sql, _ in target.writes if sql.startswith("CREATE TABLE [legacy].[MAS_DEF_Trainers]"))
+    assert create.endswith("([Id] int NULL, [name] nvarchar(MAX) NULL, [profileImage] nvarchar(MAX) NULL, [active] bit NULL)")
+
+
+def test_postgres_source_urls_use_psycopg() -> None:
+    assert database._async_url("postgresql://r@h:6432/db") == "postgresql+psycopg://r@h:6432/db"
+    assert database._async_url("postgresql+psycopg://r@h/db") == "postgresql+psycopg://r@h/db"
+    assert database._async_url("mssql+pyodbc://r@h/db") == "mssql+aioodbc://r@h/db"
