@@ -7,6 +7,8 @@
   sync off, they read ``LEGACY_DATABASE_URL`` (a read-only login on B2C's database).
   No source URL at all = the main database (a dev mirror).
 - sync source: ``CATALOG_SOURCE_URL`` or else ``LEGACY_DATABASE_URL``, read by the sync only.
+  Since 2026-12-21 that is B2C's PostgreSQL standby (``postgresql+psycopg://`` with the read-only
+  ``b2b_catalog_reader`` login through PgBouncer); a SQL Server URL still works.
 """
 
 from __future__ import annotations
@@ -31,8 +33,13 @@ _copy_state: dict[str, float | bool] = {"ready": False, "checked_at": float("-in
 
 
 def _async_url(url: str) -> str:
-    if url.startswith("mssql+pyodbc://"):
-        return url.replace("mssql+pyodbc://", "mssql+aioodbc://", 1)
+    for plain, driver in (
+        ("mssql+pyodbc://", "mssql+aioodbc://"),
+        ("postgresql://", "postgresql+psycopg://"),
+        ("postgres://", "postgresql+psycopg://"),
+    ):
+        if url.startswith(plain):
+            return url.replace(plain, driver, 1)
     return url
 
 

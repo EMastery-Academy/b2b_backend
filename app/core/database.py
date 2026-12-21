@@ -216,6 +216,9 @@ def _connect_args(
 ) -> dict[str, Any]:
     """Driver arguments: login timeout, and the dedicated thread pool for aioodbc."""
     parsed = make_url(url)
+    if parsed.get_backend_name() == "postgresql":
+        # PgBouncer in transaction mode: no server-side prepared statements.
+        return {"prepare_threshold": None}
     if parsed.get_backend_name() != "mssql":
         return {}
     args: dict[str, Any] = {}

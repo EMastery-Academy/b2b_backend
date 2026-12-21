@@ -9,6 +9,9 @@ and the library keeps serving the last copy when B2C is unreachable.
 Each pass reads every table from the source first, then, in one transaction here, (re)creates a
 table whose columns changed and replaces its rows. About 15k rows / 11 MB in 2026-12.
 Trainer and instructor tables copy only the columns the library shows (no email, phone, CV).
+
+The source is SQL Server (RDS, until 2026-12-21) or PostgreSQL (B2C's cluster since then): column
+types are read from the source's catalog and created here as the closest SQL Server type.
 """
 
 from __future__ import annotations
@@ -55,6 +58,25 @@ NOT_IN_SOURCE = "source table not found"
 _SIZED = {"char", "varchar", "nchar", "nvarchar", "binary", "varbinary"}
 _SCALED = {"decimal", "numeric"}
 _PRECISION = {"datetime2", "time", "datetimeoffset"}
+# PostgreSQL type (information_schema.columns.data_type) -> SQL Server type of the copy.
+_FROM_POSTGRES = {
+    "smallint": "smallint",
+    "integer": "int",
+    "bigint": "bigint",
+    "boolean": "bit",
+    "real": "real",
+    "double precision": "float",
+    "numeric": "decimal",
+    "text": "nvarchar",
+    "character varying": "nvarchar",
+    "character": "nchar",
+    "uuid": "uniqueidentifier",
+    "date": "date",
+    "time without time zone": "time",
+    "timestamp without time zone": "datetime2",
+    "timestamp with time zone": "datetimeoffset",
+    "bytea": "varbinary",
+}
 
 
 @dataclass(frozen=True)
@@ -84,7 +106,48 @@ class SyncResult:
     skipped: list[str] = field(default_factory=list)
 
 
+def _is_postgres(session: AsyncSession) -> bool:
+    bind = getattr(session, "bind", None)
+    return getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
+
+
+def _quote(name: str, *, postgres: bool) -> str:
+    return f'"{name}"' if postgres else f"[{name}]"
+
+
+def from_postgres(
+    name: str, data_type: str, max_length: int | None, precision: int | None, scale: int | None
+) -> Column:
+    """The SQL Server column that holds a PostgreSQL column's values. Unknown types become text."""
+    kind = _FROM_POSTGRES.get(data_type.lower(), "nvarchar")
+    if kind in {"nvarchar", "nchar", "varbinary"}:
+        # nvarchar(n) holds at most 4000 characters; longer or unbounded text is MAX.
+        size = max_length if max_length and max_length <= 4000 else -1
+        return Column(name, "nvarchar" if kind == "nchar" and size == -1 else kind, size)
+    if kind == "decimal":
+        # numeric without a declared precision holds anything: the widest decimal SQL Server has.
+        return Column(name, kind, None, precision or 38, scale if precision else 10)
+    if kind in _PRECISION:
+        return Column(name, kind, None, min(precision if precision is not None else 6, 7))
+    return Column(name, kind)
+
+
 async def source_columns(source: AsyncSession, table: SourceTable) -> list[Column]:
+    if _is_postgres(source):
+        result = await source.execute(
+            text(
+                """
+                SELECT column_name, data_type, character_maximum_length,
+                       COALESCE(numeric_precision, datetime_precision), numeric_scale
+                FROM information_schema.columns
+                WHERE table_schema = :s AND table_name = :t
+                ORDER BY ordinal_position
+                """
+            ),
+            {"s": table.schema, "t": table.name},
+        )
+        columns = [from_postgres(*r) for r in result.all()]
+        return _wanted(table, columns)
     result = await source.execute(
         text(
             """
@@ -98,6 +161,10 @@ async def source_columns(source: AsyncSession, table: SourceTable) -> list[Colum
         {"s": table.schema, "t": table.name},
     )
     columns = [Column(r[0], r[1], r[2], r[3], r[4]) for r in result.all()]
+    return _wanted(table, columns)
+
+
+def _wanted(table: SourceTable, columns: list[Column]) -> list[Column]:
     if table.columns is not None:
         wanted = {c.lower() for c in table.columns}
         columns = [c for c in columns if c.name.lower() in wanted]
@@ -161,13 +228,15 @@ async def sync_once(session: AsyncSession, source: AsyncSession) -> SyncResult:
     """Copy every source table here. All-or-nothing: on any error nothing changes but the status."""
     result = SyncResult()
     plans: list[tuple[SourceTable, list[Column], list[tuple]]] = []
+    postgres = _is_postgres(source)
     for table in SOURCE_TABLES:
         columns = await source_columns(source, table)
         if not columns:
             result.skipped.append(table.qualified)
             continue
-        cols = ", ".join(f"[{c.name}]" for c in columns)
-        rows = (await source.execute(text(f"SELECT {cols} FROM [{table.schema}].[{table.name}]"))).all()
+        cols = ", ".join(_quote(c.name, postgres=postgres) for c in columns)
+        source_name = f"{_quote(table.schema, postgres=postgres)}.{_quote(table.name, postgres=postgres)}"
+        rows = (await source.execute(text(f"SELECT {cols} FROM {source_name}"))).all()
         plans.append((table, columns, [tuple(r) for r in rows]))
     await source.rollback()  # read-only: end the implicit transaction
     await session.commit()
