@@ -195,6 +195,34 @@ async def run_form_notifier(settings: Settings, stop: asyncio.Event) -> None:
     logger.info("crm_form_notifier_stopped")
 
 
+async def run_assessment_deliveries(settings: Settings, stop: asyncio.Event) -> None:
+    """Every minute: finished assessments whose lead or result email is still missing."""
+    from app.modules.sales.application.assessments import EMAIL_ATTEMPTS, assessments_on
+    from app.modules.sales.infrastructure.assessment_repository import AssessmentRepository
+    from app.modules.sales.infrastructure.database import crm_session
+    from app.modules.sales.presentation.assessments_router import deliver_response
+
+    logger.info("crm_assessment_deliveries_started")
+    while not stop.is_set():
+        current = get_settings()
+        try:
+            if assessments_on(current):
+                async with crm_session() as session:
+                    pending = await AssessmentRepository(session).undelivered(max_attempts=EMAIL_ATTEMPTS)
+                for response_id in pending:
+                    try:
+                        await deliver_response(response_id, current)
+                    except Exception:  # one bad row never holds back the others
+                        logger.exception("crm_assessment_delivery_failed", extra={"response_id": response_id})
+        except Exception:
+            logger.exception("crm_assessment_delivery_pass_failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=60)
+        except TimeoutError:
+            pass
+    logger.info("crm_assessment_deliveries_stopped")
+
+
 async def main() -> None:
     settings = get_settings()
 

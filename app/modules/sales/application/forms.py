@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -23,10 +24,10 @@ from app.modules.integrations.domain.models import EntityKind
 from app.modules.sales.domain.forms import (
     FORMS_ORIGINATOR,
     FormConfig,
-    extract_contact,
     flatten,
     form_lead_draft,
     load_forms,
+    submission_view,
 )
 
 if TYPE_CHECKING:
@@ -51,7 +52,8 @@ def build_notification(settings: Settings, form: FormConfig, row: dict[str, Any]
     from app.modules.messaging.domain.models import OutboundEmail
     from app.modules.messaging.infrastructure.templates import render_email
 
-    payload = json.loads(row["payload_json"] or "{}")
+    view = submission_view(form, json.loads(row["payload_json"] or "{}"))
+    form, payload = view.form, view.payload
     who = row.get("full_name") or row.get("email") or row.get("phone") or "عميل جديد"
     created = row.get("created_at")
     details = flatten(payload)
@@ -119,16 +121,15 @@ class FormNotifier:
         if row.get("bitrix_lead_id"):
             return "exists"
         submission_id = str(row["submission_id"])
-        payload = json.loads(row["payload_json"] or "{}")
+        view = submission_view(form, json.loads(row["payload_json"] or "{}"))
         origin = f"form:{submission_id}".lower()
         try:
             crm = self._crm_port()
             lead_id = await crm.find_by_origin(EntityKind.LEAD, origin, originator=FORMS_ORIGINATOR)
             outcome = "exists"
             if lead_id is None:
-                lead_id = await crm.create_lead(
-                    form_lead_draft(form, submission_id.lower(), payload, extract_contact(payload))
-                )
+                draft = form_lead_draft(view.form, submission_id.lower(), view.payload, view.contact)
+                lead_id = await crm.create_lead(replace(draft, position=view.job_title) if view.job_title else draft)
                 outcome = "created"
         except Exception as exc:  # noqa: BLE001 - stored and notified already; the worker retries
             logger.warning("crm_form_bitrix_failed", extra={"form": form.key, "error": str(exc)[:200]})
@@ -146,7 +147,8 @@ class FormNotifier:
         """``sales.form_submitted`` for marketing (the ActiveCampaign contact: base tags,
         ``form:<key>``, list, lead_created). Returns queued | skipped | failed; never raises."""
         payload = json.loads(row.get("payload_json") or "{}")
-        contact = extract_contact(payload) if isinstance(payload, dict) else {}
+        view = submission_view(FormConfig(key=row["form_key"], title="", notify=()), payload if isinstance(payload, dict) else {})
+        contact = view.contact
         email = row.get("email") or contact.get("email")
         if not email:
             return "skipped"
@@ -162,6 +164,8 @@ class FormNotifier:
                 "full_name": row.get("full_name") or contact.get("full_name"),
                 "phone": row.get("phone") or contact.get("phone"),
                 "company": row.get("company") or contact.get("company"),
+                "tags": list(view.tags),
+                "lead_created": view.starts_marketing,
             },
         )
         try:
@@ -177,6 +181,7 @@ class FormNotifier:
         if form is None:
             await self._repo.mark_form_submission(submission_id, status="failed", last_error="unknown form")
             return "failed"
+        form = submission_view(form, json.loads(row["payload_json"] or "{}")).form
         await self._repo.bump_form_attempts(submission_id)
         errors: list[str] = []
         for group in (form.notify, form.fallback):
@@ -211,7 +216,8 @@ class FormNotifier:
 
         try:
             client = self._http or httpx.AsyncClient(timeout=10)
-            response = await client.post(form.forward_url, json=json.loads(row["payload_json"] or "{}"))
+            view = submission_view(form, json.loads(row["payload_json"] or "{}"))
+            response = await client.post(form.forward_url, json=view.payload)
             if self._http is None:
                 await client.aclose()
             response.raise_for_status()

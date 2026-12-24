@@ -25,6 +25,8 @@ from app.modules.sales.application.email_catalog import email_source as sales_em
 from app.modules.sales.domain.signals import SALES_SIGNALS
 from app.modules.sales.domain.whatsapp_catalog import CATALOG as WHATSAPP_CATALOG
 from app.modules.sales.presentation.admin_router import router as sales_admin_router
+from app.modules.sales.presentation.assessments_router import admin_router as sales_assessments_admin_router
+from app.modules.sales.presentation.assessments_router import router as sales_assessments_router
 from app.modules.sales.presentation.bitrix_router import router as sales_bitrix_router
 from app.modules.sales.presentation.dashboard_router import router as sales_dashboard_router
 from app.modules.sales.presentation.inbound_router import router as sales_inbound_router
@@ -57,6 +59,8 @@ api_router.include_router(sales_meetings_router)
 api_router.include_router(sales_journeys_router)
 api_router.include_router(whatsapp_editor_router)
 api_router.include_router(sales_needs_admin_router)
+api_router.include_router(sales_assessments_router)
+api_router.include_router(sales_assessments_admin_router)
 api_router.include_router(sales_outreach_router)
 api_router.include_router(sales_sim_router)
 api_router.include_router(marketing_router)

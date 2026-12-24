@@ -93,6 +93,8 @@ class LeadIntakeIn(BaseModel):
     invite_email: str | None = Field(default=None, alias="inviteEmail", max_length=254)
     behavior: list[str] = Field(default_factory=list, max_length=60)
     last_touch: AttributionIn | None = Field(default=None, alias="lastTouch")
+    # The result link's token, when the visitor booked from an assessment result.
+    assessment_token: str | None = Field(default=None, alias="assessmentToken", max_length=64)
 
     @field_validator("company", "full_name", "country_name", mode="before")
     @classmethod

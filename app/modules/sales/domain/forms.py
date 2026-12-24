@@ -10,7 +10,7 @@ import hashlib
 import hmac
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.modules.integrations.domain.models import LeadDraft
@@ -19,7 +19,18 @@ from app.modules.integrations.domain.models import LeadDraft
 # CRM_FORM_SECRETS ({"form_key": "<Framer webhook secret>"}).
 FORMS_ORIGINATOR = "mastery-backend-forms"  # not "mastery-backend": these leads run no journey
 
+# Finished assessments (application/assessments.py) are submissions of this form. Their payload has
+# a ``_meta`` part with what the assessment itself decides (title, recipients, owner, contact).
+ASSESSMENT_FORM = "sales-assessment"
+SUBMISSION_META = "_meta"
+
 DEFAULT_FORMS: dict[str, dict[str, Any]] = {
+    ASSESSMENT_FORM: {
+        "title": "تقييم",
+        "notify": ["ebrahim@emasteryacademy.com"],
+        "fallback": ["b.saleh@emasteryacademy.com"],
+        "bitrix": {"enabled": True, "assigned_by_id": 16},
+    },
     "integrated-marketing": {
         "title": "صفحة التسويق المتكامل",
         "notify": ["ebrahim@emasteryacademy.com"],
@@ -149,6 +160,39 @@ def extract_contact(payload: dict[str, Any]) -> dict[str, str | None]:
                 found[slot] = text[:320 if slot == "email" else 200]
                 break
     return found
+
+
+@dataclass(frozen=True)
+class SubmissionView:
+    """A stored submission as the team, the CRM and marketing should see it."""
+
+    form: FormConfig
+    payload: dict[str, Any]
+    contact: dict[str, str | None]
+    job_title: str | None = None
+    tags: tuple[str, ...] = ()
+    starts_marketing: bool = True
+
+
+def submission_view(form: FormConfig, payload: dict[str, Any]) -> SubmissionView:
+    """``_meta`` counts for the assessment form only: every other form's payload is written by the
+    visitor, who must not choose who gets emailed."""
+    meta = payload.get(SUBMISSION_META)
+    if form.key != ASSESSMENT_FORM or not isinstance(meta, dict):
+        return SubmissionView(form, payload, extract_contact(payload))
+    return SubmissionView(
+        form=replace(
+            form,
+            title=str(meta.get("title") or form.title),
+            notify=_emails(meta.get("notify")) or form.notify,
+            bitrix_assigned_by_id=meta.get("assigned_by_id") or form.bitrix_assigned_by_id,
+        ),
+        payload={k: v for k, v in payload.items() if k != SUBMISSION_META},
+        contact=meta.get("contact") or {},
+        job_title=meta.get("job_title"),
+        tags=tuple(meta.get("tags") or ()),
+        starts_marketing=False,
+    )
 
 
 def flatten(payload: dict[str, Any]) -> list[tuple[str, str]]:

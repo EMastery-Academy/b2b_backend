@@ -32,6 +32,18 @@ logger = logging.getLogger("app.crm.router")
 router = APIRouter(prefix="/crm", tags=["CRM"])
 
 
+async def _booking_assessment(token: str, session: AsyncSession, settings: Settings) -> dict | None:
+    from app.modules.sales.application.assessments import AssessmentService
+    from app.modules.sales.infrastructure.assessment_repository import AssessmentRepository
+
+    try:
+        return await AssessmentService(AssessmentRepository(session), settings).booking_context(token)
+    except Exception:  # noqa: BLE001 - a booking is never lost over its extras
+        logger.exception("crm_booking_assessment_failed")
+        await session.rollback()
+        return None
+
+
 @router.post(
     "/leads",
     response_model=LeadIntakeOut,
@@ -49,10 +61,13 @@ async def submit_lead(
     if body.hp:  # honeypot: accept silently, store nothing
         return LeadIntakeOut(lead_id=None, status="skipped")
     service = LeadIntakeService(CrmRepository(session), LazyCrmStarter(settings), settings)
+    payload = body.model_dump(mode="json", by_alias=True, exclude={"hp", "assessment_token"})
+    if body.assessment_token:
+        payload["assessment"] = await _booking_assessment(body.assessment_token, session, settings)
     result = await service.submit(
         body.to_domain(),
         idempotency_key=idempotency_key,
-        payload=body.model_dump(mode="json", by_alias=True, exclude={"hp"}),
+        payload=payload,
     )
     logger.info(
         "crm_lead_intake",

@@ -124,6 +124,10 @@ class SalesSettings(BaseSettings):
     crm_needs_url_field: str | None = "UF_CRM_SA_NEEDS_URL"
     crm_needs_notify_email: str | None = None
     crm_needs_manager_email: str | None = "ebrahim@emasteryacademy.com"
+    # Assessments (public quizzes on the Sales Academy site, sales/application/assessments.py). On by
+    # default; set false as a kill switch. The result link in emails is {base}/assessments/{slug}/r/{token}.
+    crm_assessments_enabled: bool = True
+    crm_assessments_base_url: str = "https://business.sales.emasteryacademy.com"
     crm_dashboard_base_url: str = "https://mastery-b2b-admin.pages.dev"
     # Public base URL of this API (signed click redirects /crm/r, unsubscribe links).
     api_public_base_url: str = "http://localhost:8000"

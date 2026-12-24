@@ -21,6 +21,7 @@ scripts/*
 !scripts/temporal_workflows.py
 !scripts/cutover_admin.py
 !scripts/run_retention.py
+!scripts/seed_assessments.py
 !scripts/seed_live_diplomas.py
 !scripts/seed_search_lexicon.py
 !scripts/provision_admin.py
