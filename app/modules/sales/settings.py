@@ -116,11 +116,15 @@ class SalesSettings(BaseSettings):
     # Company needs-analysis pages /{slug}/{hash}/needs («نموذج تحليل الاحتياج», made from the
     # dashboard; sales/application/needs_pages.py). On by default (needs the company pages on
     # too); set false as a kill switch. The link goes into this deal field; submitted answers are
-    # emailed to the rep and to CRM_NEEDS_NOTIFY_EMAIL (empty = CRM_EMAIL_CONTACT).
+    # emailed to the rep, to CRM_NEEDS_NOTIFY_EMAIL (empty = CRM_EMAIL_CONTACT) and always to the
+    # manager, CRM_NEEDS_MANAGER_EMAIL (several: comma-separated; empty = no manager copy). The
+    # team's email opens the page's analytics in the dashboard (CRM_DASHBOARD_BASE_URL).
     crm_needs_pages_enabled: bool = True
     crm_needs_pages_base_url: str = "https://business.emasteryacademy.com"  # b2b_sites/business
     crm_needs_url_field: str | None = "UF_CRM_SA_NEEDS_URL"
     crm_needs_notify_email: str | None = None
+    crm_needs_manager_email: str | None = "ebrahim@emasteryacademy.com"
+    crm_dashboard_base_url: str = "https://mastery-b2b-admin.pages.dev"
     # Public base URL of this API (signed click redirects /crm/r, unsubscribe links).
     api_public_base_url: str = "http://localhost:8000"
     # One-off email campaigns to a lead segment (POST /admin/crm/campaigns/email, AI emails.send_to_segment).

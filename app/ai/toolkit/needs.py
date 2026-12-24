@@ -94,6 +94,22 @@ async def needs_get(ctx: ToolContext, data: PageIn) -> dict[str, Any]:
     return out
 
 
+class AnalyticsIn(Input):
+    page_hash: str = HASH
+    days: int = Field(default=30, ge=1, le=90, description="How many days of daily opens / sent versions")
+
+
+@tool("pages.needs_analytics", title="A needs-analysis page in numbers: opens, who started, who sent, versions",
+      scopes=READ)
+async def needs_analytics(ctx: ToolContext, data: AnalyticsIn) -> dict[str, Any]:
+    """How many times the page was opened (total, first, last, per day), how many employees started
+    and how many sent, each person's details and versions, every sent version, and who is emailed
+    when someone sends (``notify``)."""
+    async with _session() as session:
+        return await call(_n().get_page_analytics(page_hash=data.page_hash, days=data.days, _=None, session=session,
+                                                  settings=get_settings()))
+
+
 class FormIn(Input):
     page_hash: str | None = Field(default=None, min_length=12, max_length=12, description="A page's own form")
     template: bool = Field(default=False, description="The default template that new needs pages copy")

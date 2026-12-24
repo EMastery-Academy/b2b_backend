@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from app.core.config import Settings
@@ -434,6 +434,25 @@ class NeedsPageService:
             self._mailer = NotificationService(ResendEmailSender(self._settings))
         return self._mailer
 
+    def team_recipients(self, page: dict[str, Any]) -> list[str]:
+        """Who is emailed every sent version: the page's rep, the team address and the manager."""
+        settings = self._settings
+        rep = (page.get("config") or {}).get("rep") or {}
+        raw = [rep.get("email"),
+               getattr(settings, "crm_needs_notify_email", None) or getattr(settings, "crm_email_contact", None),
+               *str(getattr(settings, "crm_needs_manager_email", None) or "").split(",")]
+        seen: dict[str, str] = {}
+        for addr in raw:
+            addr = str(addr or "").strip()
+            if "@" in addr:
+                seen.setdefault(addr.lower(), addr)
+        return list(seen.values())
+
+    def dashboard_url(self, page: dict[str, Any]) -> str:
+        """The page's analytics in the admin dashboard (opening it is not counted as a customer open)."""
+        base = str(getattr(self._settings, "crm_dashboard_base_url", "") or "").rstrip("/")
+        return f"{base}/pages/{page['page_hash']}?tab=analytics" if base else self.url(page)
+
     def personal_url(self, page: dict[str, Any], respondent_key: str) -> str:
         """The page with one person's own answers, on any device."""
         return f"{self.url(page)}?r={respondent_key}"
@@ -443,14 +462,10 @@ class NeedsPageService:
 
         settings = self._settings
         answers, no = version["answers"], int(version["version_no"])
-        rep = (page.get("config") or {}).get("rep") or {}
-        team = [addr for addr in dict.fromkeys([
-            rep.get("email"),
-            getattr(settings, "crm_needs_notify_email", None) or getattr(settings, "crm_email_contact", None),
-        ]) if addr]
         from app.modules.messaging.application import b2b_email
 
-        outbound = [team_email(settings, page, answers, doc, to, self.url(page), version=no) for to in team]
+        outbound = [team_email(settings, page, answers, doc, to, self.dashboard_url(page), version=no)
+                    for to in self.team_recipients(page)]
         # Outside production the customer copy goes only to CRM_TEST_RECIPIENTS (like every customer email).
         if no == 1 and answers.get("email") and b2b_email.recipient_allowed(settings, answers["email"]):
             mine = next((r for r in await self._needs.list_responses(page["page_hash"])
@@ -581,6 +596,70 @@ class NeedsPageService:
             "steps": needs_form.step_progress(needs_form.live_form(doc), answers),
             "sections": sections,
             "answers": answers,
+        }
+
+    async def analytics(self, page_hash: str, *, days: int = 30) -> dict[str, Any]:
+        """The page in numbers: opens (total and per day), who started, who sent, every version and
+        who is emailed when someone sends."""
+        page = await self._needs_page(page_hash)
+        responses, versions = await self._needs.list_responses(page_hash), await self._needs.list_versions(page_hash)
+        people = self._people(page, responses, versions)
+        tz = self._calendar.tz
+        today = datetime.now(UTC).astimezone(tz).date()
+        days = max(1, min(int(days), 90))
+        calendar = [today - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
+        start = datetime(calendar[0].year, calendar[0].month, calendar[0].day, tzinfo=tz).astimezone(UTC)
+
+        def local_day(value: Any):
+            if value is None:
+                return None
+            value = value if value.tzinfo else value.replace(tzinfo=UTC)
+            return value.astimezone(tz).date()
+
+        opens = dict.fromkeys(calendar, 0)
+        for at in await self._repo.company_page_view_times(page_hash, since=start.replace(tzinfo=None)):
+            if local_day(at) in opens:
+                opens[local_day(at)] += 1
+        sends = dict.fromkeys(calendar, 0)
+        for v in versions:
+            if local_day(v["submitted_at"]) in sends:
+                sends[local_day(v["submitted_at"])] += 1
+        names = {v["version_id"]: p for p in people for v in p["versions"]}
+        sent_people = [p for p in people if p["versions"]]
+        total_opens = int(page.get("views") or 0)
+        return {
+            "hash": page_hash,
+            "company": page["company"],
+            "url": self.url(page),
+            "created_at": page.get("created_at"),
+            "revoked_at": page.get("revoked_at"),
+            "opens": {
+                "total": total_opens,
+                "first_at": page.get("first_viewed_at"),
+                "last_at": page.get("last_viewed_at"),
+                # Opens are logged one by one since this date; older ones are only in the total.
+                "daily_since": await self._repo.company_page_views_logged_since(page_hash),
+            },
+            "totals": {
+                "opens": total_opens,
+                "started": len(people),
+                "sent": len(sent_people),
+                "not_sent": len(people) - len(sent_people),
+                "versions": len(versions),
+                "drafts": sum(len(p["drafts"]) for p in people),
+                "last_sent_at": versions[0]["submitted_at"] if versions else None,
+            },
+            "days": [d.isoformat() for d in calendar],
+            "series": [{"key": "opens", "total": sum(opens.values()), "points": list(opens.values())},
+                       {"key": "versions", "total": sum(sends.values()), "points": list(sends.values())}],
+            "people": people,
+            "versions": [{"version_id": v["version_id"], "version": int(v["version_no"]),
+                          "submitted_at": v["submitted_at"], "progress_pct": int(v.get("progress_pct") or 0),
+                          "name": (names.get(v["version_id"]) or {}).get("name") or v.get("respondent_name"),
+                          "email": (names.get(v["version_id"]) or {}).get("email") or v.get("respondent_email"),
+                          "job_title": (names.get(v["version_id"]) or {}).get("job_title"),
+                          "team_notified": v.get("notified_at") is not None} for v in versions],
+            "notify": self.team_recipients(page),
         }
 
     @staticmethod
