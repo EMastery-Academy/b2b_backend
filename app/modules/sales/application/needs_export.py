@@ -60,7 +60,7 @@ def _cell(ref: str, value: Any, style: int) -> str:
     return f'<c r="{ref}" s="{style}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>'
 
 
-def _sheet(rows: list[tuple[list[Any], int]], widths: list[int]) -> str:
+def sheet_xml(rows: list[tuple[list[Any], int]], widths: list[int]) -> str:
     cols = "".join(f'<col min="{i + 1}" max="{i + 1}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths))
     body = []
     for r, (values, style) in enumerate(rows, start=1):
@@ -98,6 +98,39 @@ _STYLES = (
 )
 
 
+def workbook(sheets: list[tuple[str, str]]) -> bytes:
+    """An .xlsx from (name, ``sheet_xml``) pairs."""
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    package = "http://schemas.openxmlformats.org/package/2006"
+    ctype = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    numbers = range(1, len(sheets) + 1)
+    parts = {
+        "[Content_Types].xml": f'{head}<Types xmlns="{package}/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        f'<Override PartName="/xl/workbook.xml" ContentType="{ctype}.sheet.main+xml"/>'
+        + "".join(f'<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="{ctype}.worksheet+xml"/>' for n in numbers)
+        + f'<Override PartName="/xl/styles.xml" ContentType="{ctype}.styles+xml"/></Types>',
+        "_rels/.rels": f'{head}<Relationships xmlns="{package}/relationships">'
+        f'<Relationship Id="rId1" Type="{office}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'{head}<workbook xmlns="{main}" xmlns:r="{office}"><sheets>'
+        + "".join(f'<sheet name="{escape(name)}" sheetId="{n}" r:id="rId{n}"/>' for n, (name, _) in zip(numbers, sheets, strict=True))
+        + "</sheets></workbook>",
+        "xl/_rels/workbook.xml.rels": f'{head}<Relationships xmlns="{package}/relationships">'
+        + "".join(f'<Relationship Id="rId{n}" Type="{office}/worksheet" Target="worksheets/sheet{n}.xml"/>' for n in numbers)
+        + f'<Relationship Id="rId{len(sheets) + 1}" Type="{office}/styles" Target="styles.xml"/></Relationships>',
+        "xl/styles.xml": _STYLES,
+        **{f"xl/worksheets/sheet{n}.xml": xml for n, (_, xml) in zip(numbers, sheets, strict=True)},
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, content in parts.items():
+            z.writestr(name, content)
+    return buffer.getvalue()
+
+
 def xlsx_bytes(report: dict[str, Any]) -> bytes:
     head: list[tuple[list[Any], int]] = [
         ([f"نموذج تحليل الاحتياج — {report.get('company') or ''}"], 2),
@@ -117,48 +150,15 @@ def xlsx_bytes(report: dict[str, Any]) -> bytes:
             label = item["label"] + (" *" if item["required"] else "")
             rows.append(([f"{block['section']} {block['title']}", item["code"], label,
                           item["value"] if item["value"] is not None else NOT_ANSWERED], 0))
-    answers = _sheet(rows, [30, 8, 60, 60])
+    answers = sheet_xml(rows, [30, 8, 60, 60])
 
     progress_rows: list[tuple[list[Any], int]] = [(["الخطوة", "القسم", "المُجاب", "الإجمالي", "الحالة"], 1)]
     for block in report["sections"]:
         state = "مكتملة" if block["answered"] == block["total"] else ("بدأت" if block["answered"] else "لم تبدأ")
         progress_rows.append(([block["title"], block["section"], block["answered"], block["total"], state], 0))
-    progress = _sheet(progress_rows, [40, 8, 10, 10, 14])
+    progress = sheet_xml(progress_rows, [40, 8, 10, 10, 14])
 
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml",
-                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-                   '<Default Extension="xml" ContentType="application/xml"/>'
-                   '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-                   '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
-                   '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
-                   '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
-                   "</Types>")
-        z.writestr("_rels/.rels",
-                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
-                   "</Relationships>")
-        z.writestr("xl/workbook.xml",
-                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                   '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
-                   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-                   '<sheets><sheet name="الإجابات" sheetId="1" r:id="rId1"/><sheet name="التقدم" sheetId="2" r:id="rId2"/></sheets>'
-                   "</workbook>")
-        z.writestr("xl/_rels/workbook.xml.rels",
-                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
-                   '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
-                   '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
-                   "</Relationships>")
-        z.writestr("xl/styles.xml", _STYLES)
-        z.writestr("xl/worksheets/sheet1.xml", answers)
-        z.writestr("xl/worksheets/sheet2.xml", progress)
-    return buffer.getvalue()
+    return workbook([("الإجابات", answers), ("التقدم", progress)])
 
 
 # --------------------------------------------------------------------------- pdf
@@ -210,4 +210,4 @@ async def render(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str]:
     return xlsx_bytes(report), XLSX_TYPE, filename(report, "xlsx")
 
 
-__all__ = ["XLSX_TYPE", "filename", "pdf_bytes", "render", "report_html", "xlsx_bytes"]
+__all__ = ["XLSX_TYPE", "filename", "pdf_bytes", "render", "report_html", "sheet_xml", "workbook", "xlsx_bytes"]

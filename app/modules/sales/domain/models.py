@@ -227,6 +227,7 @@ def build_lead_draft(
     assigned_user_id: int | None,
     segment: Any = None,
     codes: LeadFieldCodes | None = None,
+    assessment: dict[str, Any] | None = None,
 ) -> LeadDraft:
     """The CRM lead for a booking; same mapping as demo1's ``buildLeadFields`` plus origin + UTM.
 
@@ -253,6 +254,9 @@ def build_lead_draft(
         for key, code in codes.segment.items():
             if code and values.get(key):
                 extra[code] = values[key][:1000]
+    if assessment:  # they booked from an assessment result (LeadIntakeIn.assessment_token)
+        comments = (f"نتيجة التقييم «{assessment.get('title')}»: {assessment.get('score')} من 100 — {assessment.get('level')}\n"
+                    f"{assessment.get('url')}\n\n{comments}")
     attribution = lead.attribution
     utm = {
         key: value[:200]

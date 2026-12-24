@@ -192,7 +192,7 @@ class SqlSimStore:
             DECLARE @id BIGINT;
             SELECT @id = ISNULL(MAX(id), :start - 1) + 1 FROM crm.sim_records WITH (UPDLOCK, HOLDLOCK) WHERE entity = :e;
             INSERT INTO crm.sim_records (entity, id, fields_json)
-            VALUES (:e, @id, JSON_MODIFY(:f, '$.ID', CAST(@id AS NVARCHAR(20))));
+            VALUES (:e, @id, JSON_MODIFY(CAST(:f AS NVARCHAR(MAX)), '$.ID', CAST(@id AS NVARCHAR(20))));
             SELECT @id AS id;
             """,
             {"e": entity, "start": SIM_ID_START, "f": json.dumps(fields, ensure_ascii=False)},

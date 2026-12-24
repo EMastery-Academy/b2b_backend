@@ -333,6 +333,25 @@ Framer form ──POST (signed)──► /api/v1/crm/forms/{form_key}
   - Secret: the same value as in `CRM_FORM_SECRETS`.
 - **Migration:** `migrations/20270109_crm_form_submissions.sql`.
 
+### Assessments
+
+Public quizzes on the Sales Academy site (`/assessments/{slug}`), edited in the dashboard. Rules and
+scoring: `domain/assessments.py`. Service: `application/assessments.py`. Routes: `presentation/assessments_router.py`.
+
+- **Public:** `GET /crm/assessments`, `GET /crm/assessments/{slug}` (no points), `GET /crm/assessments/results/{token}`.
+  `PUT …/{slug}/progress` and `POST …/{slug}/submit` need `X-Intake-Key`; the site also sends `X-Visitor-IP`.
+- **Dashboard:** `/admin/crm/assessments` (list, draft, publish, status, analytics, responses, export).
+- **New assessment:** `POST /admin/crm/assessments` makes a blank draft, or a copy with `copy_from`.
+- **Versions:** publishing locks a copy. A result is always shown with the version the person answered.
+- **Lead:** a finished quiz becomes one `sales-assessment` form submission, so the team email, Bitrix lead and
+  retries are the ones above. **It starts no journey:** the source description never starts with "B2B Sales
+  Academy", and ActiveCampaign gets tags only (no `lead_created` event, no list).
+- **Booking after a quiz:** `POST /crm/leads` takes `assessmentToken`; the score and result link go into the
+  booking lead's comments.
+- **Retries:** `run_assessment_deliveries` (worker, every minute) sends what is missing.
+- **Setup:** `migrations/20270227_crm_assessments.sql`, then `scripts/seed_assessments.py` (loads the first one as a
+  draft). Kill switch: `CRM_ASSESSMENTS_ENABLED` (default true).
+
 ---
 
 ## 0c. Bitrix fallback layers (webhook → Bitrix24 app proxy)

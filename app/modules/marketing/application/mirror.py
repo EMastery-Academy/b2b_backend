@@ -105,7 +105,10 @@ async def on_sales_milestone(event: IntegrationEvent, *, sync=None) -> None:  # 
 
 async def on_form_submitted(event: IntegrationEvent, *, sync=None) -> None:  # noqa: ANN001
     """``sales.form_submitted`` {form_key, email, full_name, phone, company}: the AC contact
-    (base tags + ``form:<key>`` + list + lead_created). Best effort, like the milestone mirror."""
+    (base tags + ``form:<key>`` + list + lead_created). Best effort, like the milestone mirror.
+
+    ``lead_created`` false (assessments): tags only. No event, stage or list, so nothing that is
+    written for people who asked for a consultation starts."""
     settings = get_settings()
     p = event.payload
     email = str(p.get("email") or "").strip()
@@ -115,16 +118,19 @@ async def on_form_submitted(event: IntegrationEvent, *, sync=None) -> None:  # n
 
     source = f"form:{p.get('form_key')}"
     company = p.get("company")
+    is_lead = p.get("lead_created", True)
+    stage = MarketingEvent.LEAD_CREATED if is_lead else None
     try:
         await (sync or _sync_b2b_contact)(
             settings,
             email=email,
             full_name=p.get("full_name"),
             phone=p.get("phone"),
-            tags=[*parse_tags(settings.activecampaign_b2b_base_tags), source, event_tag(MarketingEvent.LEAD_CREATED)],
-            subscribe=True,
-            fields=contact_fields(lead_row=None, company=company, stage=MarketingEvent.LEAD_CREATED, source=source),
-            event=MarketingEvent.LEAD_CREATED.value,
+            tags=[*parse_tags(settings.activecampaign_b2b_base_tags), source, *(p.get("tags") or []),
+                  *([event_tag(stage)] if stage else [])],
+            subscribe=is_lead,
+            fields=contact_fields(lead_row=None, company=company, stage=stage, source=source),
+            event=stage.value if stage else None,
             event_data=event_data(source=source, company=company),
         )
     except Exception as exc:  # noqa: BLE001 - marketing mirror; never blocks the submission

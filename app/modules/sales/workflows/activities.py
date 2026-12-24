@@ -262,6 +262,7 @@ async def crm_load_lead(lead_id: str) -> dict:
                             assigned_user_id=assignee,
                             segment=segment,
                             codes=lead_field_codes(settings),
+                            assessment=json.loads(row.get("payload_json") or "{}").get("assessment"),
                         )
                     )
                 )
