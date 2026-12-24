@@ -63,6 +63,7 @@
   delay: 5
 
 # Passwords travel as environment variables (sqlcmd scripting variables), never in the command line.
+# Express creates databases with AUTO_CLOSE ON: the database shut down and reopened about 1,500 times an hour.
 - name: Create the database and the application login
   community.docker.docker_container_exec:
     container: "{{ mssql_container }}"
@@ -84,6 +85,8 @@
         SET NOCOUNT ON;
         IF DB_ID(N'$(DB_NAME)') IS NULL BEGIN CREATE DATABASE [$(DB_NAME)]; PRINT 'created database'; END;
         ALTER DATABASE [$(DB_NAME)] SET RECOVERY SIMPLE;
+        IF DATABASEPROPERTYEX(N'$(DB_NAME)', 'IsAutoClose') = 1
+          BEGIN ALTER DATABASE [$(DB_NAME)] SET AUTO_CLOSE OFF; PRINT 'changed auto_close to OFF'; END;
         IF SUSER_ID(N'$(APP_USER)') IS NULL
           BEGIN CREATE LOGIN [$(APP_USER)] WITH PASSWORD = N'$(APP_PASSWORD)', DEFAULT_DATABASE = [$(DB_NAME)], CHECK_POLICY = ON; PRINT 'created login'; END
         ELSE ALTER LOGIN [$(APP_USER)] WITH PASSWORD = N'$(APP_PASSWORD)';
@@ -91,9 +94,9 @@
           IF USER_ID(N''$(APP_USER)'') IS NULL CREATE USER [$(APP_USER)] FOR LOGIN [$(APP_USER)];
           ALTER ROLE db_owner ADD MEMBER [$(APP_USER)];');
   register: db_init
-  changed_when: "'created' in db_init.stdout"
+  changed_when: "'created' in db_init.stdout or 'changed' in db_init.stdout"
   no_log: true
 
 - name: Show the database setup result
   ansible.builtin.debug:
-    msg: "{{ db_init.stdout_lines | default([]) | select('match', '^created') | list or ['database and login already present'] }}"
+    msg: "{{ db_init.stdout_lines | default([]) | select('match', '^(created|changed)') | list or ['database and login already present'] }}"
