@@ -115,7 +115,14 @@ def test_needs_url_and_brand_helpers() -> None:
 class _Repo:
     def __init__(self) -> None:
         self.pages: dict[str, dict] = {}
+        self.view_times: dict[str, list] = {}
         self.leads = {"L1": {"lead_id": "L1", "company": "ساسكو", "full_name": "سارة", "email": "lead@x.co"}}
+
+    async def company_page_view_times(self, page_hash, *, since):
+        return [at for at in self.view_times.get(page_hash, []) if at >= since]
+
+    async def company_page_views_logged_since(self, page_hash):
+        return min(self.view_times.get(page_hash, []), default=None)
 
     async def get_lead_by_deal(self, deal_id):
         return self.leads["L1"] if deal_id == 90 else None
@@ -464,6 +471,45 @@ async def test_every_version_reaches_the_team_and_the_first_also_the_sender() ->
     omar = await _send(service, h, OMAR, OMARS)
     assert await service.notify(h, omar["version_id"]) == {"status": "sent", "crm": True, "emails": 3, "signal": False}
     assert len(crm.tasks) == 1 and len(events) == 1
+
+
+async def test_the_manager_gets_every_version_once() -> None:
+    mailer = _Mailer()
+    settings = _settings(crm_needs_manager_email="Manager@x.co, team@x.co", crm_dashboard_base_url="https://dash.x/")
+    service, _, _ = _service(_Bitrix(), settings=settings, mailer=mailer)
+    h = (await service.create(bitrix_deal_id=90, company=None, created_by="admin:a"))["page_hash"]
+    sent = await _send(service, h)
+    await service.notify(h, sent["version_id"])
+    assert sorted(e.to for e in mailer.sent) == ["Manager@x.co", "rep@x.y", "sara@client.co", "team@x.co"]
+    manager = next(e for e in mailer.sent if e.to == "Manager@x.co")
+    assert f"https://dash.x/pages/{h}?tab=analytics" in manager.html
+    # the rep is also the manager: one email, not two
+    page = await service._repo.get_company_page(h)
+    page["config"]["rep"]["email"] = "manager@x.co"
+    assert service.team_recipients(page) == ["manager@x.co", "team@x.co"]
+
+
+async def test_analytics_counts_opens_people_and_versions() -> None:
+    from app.modules.sales.application.needs_pages import NeedsError
+
+    service, repo, _ = _service(settings=_settings(crm_needs_manager_email="manager@x.co"))
+    h = (await service.create(bitrix_deal_id=None, company="ساسكو", created_by="admin:a"))["page_hash"]
+    now = datetime.now(UTC).replace(tzinfo=None)
+    repo.pages[h].update(views=5, first_viewed_at=now, last_viewed_at=now)
+    repo.view_times[h] = [now, now]
+    first = await _send(service, h)
+    await _send(service, h, answers={**ANSWERS, "q1_2": "gt15"})
+    await service.save_draft(h, OMAR, patch={"q1_1": "100"}, cleared=[], current_step="s01", source_ip=None)
+    out = await service.analytics(h, days=7)
+    assert out["totals"] == {"opens": 5, "started": 2, "sent": 1, "not_sent": 1, "versions": 2, "drafts": 1,
+                             "last_sent_at": out["versions"][0]["submitted_at"]}
+    assert len(out["days"]) == 7 and out["series"][0] == {"key": "opens", "total": 2, "points": [0, 0, 0, 0, 0, 0, 2]}
+    assert [v["version"] for v in out["versions"]] == [2, 1] and out["versions"][1]["version_id"] == first["version_id"]
+    assert out["versions"][0]["name"] == "سارة" and out["versions"][0]["team_notified"] is False
+    assert out["opens"]["daily_since"] == now and out["notify"] == ["business@x.co", "team@x.co", "manager@x.co"]
+    assert [len(p["versions"]) for p in out["people"]] in ([0, 2], [2, 0])
+    with pytest.raises(NeedsError):
+        await service.analytics("nope")
 
 
 async def test_customer_copy_respects_test_recipients_outside_production() -> None:

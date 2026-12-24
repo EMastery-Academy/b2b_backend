@@ -1012,8 +1012,26 @@ class CrmRepository:
             {"h": page_hash},
         )
         row = result.mappings().first()
+        if row is not None:  # the log behind "opens per day" (migrations/20270226)
+            await self._execute("INSERT INTO crm.company_page_views (page_hash) VALUES (:h)", {"h": page_hash})
         await self._session.commit()
         return row is not None and row["previous"] is None
+
+    async def company_page_view_times(self, page_hash: str, *, since: Any) -> list[Any]:
+        """When the page was opened (UTC), oldest first, from ``since`` on."""
+        result = await self._execute(
+            "SELECT viewed_at FROM crm.company_page_views WHERE page_hash = :h AND viewed_at >= :s ORDER BY viewed_at",
+            {"h": page_hash, "s": since},
+        )
+        return [row["viewed_at"] for row in result.mappings().all()]
+
+    async def company_page_views_logged_since(self, page_hash: str) -> Any:
+        """The first logged open of the page (None: none yet)."""
+        result = await self._execute(
+            "SELECT MIN(viewed_at) AS first_at FROM crm.company_page_views WHERE page_hash = :h", {"h": page_hash}
+        )
+        row = result.mappings().first()
+        return row["first_at"] if row else None
 
     async def list_company_pages(self, *, limit: int = 100) -> list[dict[str, Any]]:
         result = await self._execute(

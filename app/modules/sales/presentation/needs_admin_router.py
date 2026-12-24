@@ -158,6 +158,23 @@ async def get_page_answers(
         raise _http(exc) from exc
 
 
+@router.get("/pages/{page_hash}/analytics")
+async def get_page_analytics(
+    page_hash: str,
+    days: int = 30,
+    _: AdminUser = Depends(_read),
+    session: AsyncSession = Depends(get_crm_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """A needs page in numbers: ``opens`` (total, first, last), ``totals`` (who started, who sent,
+    versions), ``days`` + ``series`` (opens and sent versions per day, KSA days), ``people`` with
+    their details and versions, every sent ``versions`` row and ``notify`` (who is emailed on a send)."""
+    try:
+        return await _service(session, settings).analytics(page_hash, days=days)
+    except NeedsError as exc:
+        raise _http(exc) from exc
+
+
 @router.get("/pages/{page_hash}/needs/export")
 async def export_page_answers(
     page_hash: str,

@@ -128,7 +128,7 @@ def router(monkeypatch):
 
 def test_tools_have_scopes_risks_and_the_pages_group() -> None:
     names = [n for n in TOOLKIT if n.startswith(("pages.needs_", "pages.brand"))]
-    assert len(names) == 11
+    assert len(names) == 12
     for name in names:
         assert TOOLKIT[name].group == "pages"
         expected = (SALES_READ, SALES_WRITE) if TOOLKIT[name].risk is Risk.READ else (SALES_WRITE,)

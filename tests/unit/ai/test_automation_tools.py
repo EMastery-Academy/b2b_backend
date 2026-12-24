@@ -52,7 +52,7 @@ def _ctx(scopes=frozenset({"*"}), capabilities=frozenset({"publish", "destructiv
 
 def test_tools_registered_with_scopes_and_risks() -> None:
     ours = {name: item for name, item in TOOLKIT.items() if name.startswith(GROUPS)}
-    assert len(ours) == 79  # incl. 10 needs-analysis page tools, 4 WhatsApp text and template tools and 9 journey tools
+    assert len(ours) == 80  # incl. 10 needs-analysis page tools, 4 WhatsApp text and template tools and 9 journey tools
     for name, item in ours.items():
         assert item.scopes, name
         assert item.description, name

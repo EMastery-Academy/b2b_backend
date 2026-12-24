@@ -51,7 +51,7 @@ def team_email(settings: Settings, page: dict[str, Any], answers: dict[str, Any]
         "b2b_sales_email.html.j2",
         _context(settings, subject=subject, eyebrow="نموذج تحليل الاحتياج", heading=f"إجابات {page['company']}",
                  recipient_name="فريق المبيعات", lines=lines, details=details, action_url=url,
-                 action_label="فتح صفحة العميل"),
+                 action_label="فتح التحليلات في لوحة التحكم"),
     )
     text = "\n".join([f"‏{line}" for line in lines] + ["", needs_form.summary_text(doc, answers)])
     return OutboundEmail(
