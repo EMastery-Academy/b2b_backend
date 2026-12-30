@@ -181,6 +181,7 @@ _PLAIN: dict[str, tuple[str, ...]] = {
         "CRM_NEEDS_PAGES_ENABLED",
         "CRM_NEEDS_URL_FIELD",
         "CRM_NEEDS_NOTIFY_EMAIL",
+        "CRM_NEEDS_MANAGER_EMAIL",
         "CRM_SEGMENTATION_ENABLED",
         "CRM_SENIOR_USER_IDS",
         "CRM_LEAD_SEGMENT_FIELDS",
