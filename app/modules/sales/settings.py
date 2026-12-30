@@ -22,7 +22,7 @@ class SalesSettings(BaseSettings):
     # Empty = the main database. Set it to move the `crm` schema to its own database.
     crm_database_url: str | None = None
     # Bitrix user ids that receive new leads, rotated (comma list). 14 = sales lead.
-    crm_assignee_user_ids: str = "16"
+    crm_assignee_user_ids: str = "14"
     # Adopt Sales Academy leads born in Bitrix (form fallback). Off = only leads the backend created.
     crm_adopt_bitrix_leads: bool = True
     crm_manager_user_id: int | None = None
@@ -77,8 +77,8 @@ class SalesSettings(BaseSettings):
     # fixed sequences, for customers who start after the change.
     crm_journey_flows_enabled: bool = True
     crm_meeting_duration_minutes: int = Field(default=30, ge=5)
-    # CRM user who hosts a meeting when the lead's rep has no connected Google account (16 = Hossam Anwar).
-    crm_meeting_fallback_host_id: int | None = 16
+    # CRM user who hosts a meeting when the lead's rep has no connected Google account (14 = Ebrahim).
+    crm_meeting_fallback_host_id: int | None = 14
     # Non-production only: divide every journey delay by this (60 => 1 hour becomes 1 minute).
     crm_time_scale: float = Field(default=1.0, ge=1.0)
     # Bitrix field (lead and deal, string/multiple) that receives the SA-* tags; empty = skip.
@@ -123,7 +123,7 @@ class SalesSettings(BaseSettings):
     crm_needs_pages_base_url: str = "https://business.emasteryacademy.com"  # b2b_sites/business
     crm_needs_url_field: str | None = "UF_CRM_SA_NEEDS_URL"
     crm_needs_notify_email: str | None = None
-    crm_needs_manager_email: str | None = "hossam.anwar@emasteryacademy.com"
+    crm_needs_manager_email: str | None = "ebrahim@emasteryacademy.com"
     # Assessments (public quizzes on the Sales Academy site, sales/application/assessments.py). On by
     # default; set false as a kill switch. The result link in emails is {base}/assessments/{slug}/r/{token}.
     crm_assessments_enabled: bool = True

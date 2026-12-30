@@ -312,7 +312,7 @@ Use this for campaign pages whose form used to post to Bitrix through Zapier, fo
 ```
 Framer form ──POST (signed)──► /api/v1/crm/forms/{form_key}
    ├─ crm.form_submissions   (once per Framer-Webhook-Submission-Id; Framer retries until 2xx)
-   ├─ email "طلب جديد من …"  → notify list (hossam.anwar@), fallback list (b.saleh@) if that fails
+   ├─ email "طلب جديد من …"  → notify list (ebrahim@), fallback list (b.saleh@) if that fails
    └─ optional forward of the raw fields → forward_url (e.g. the old Zapier hook)
 ```
 
@@ -1079,7 +1079,7 @@ The edit operations (`set`, `insert_after`, `remove`, `link`) are in `domain/jou
 | `BITRIX24_OUTBOUND_TOKEN` | secret | Authenticates Bitrix → backend events |
 | `BITRIX24_DOMAIN` | `crm.emasteryacademy.com` | Events from other portals are rejected |
 | `CRM_INTAKE_KEY` | secret | Shared with the landing page (`X-Intake-Key`) |
-| `CRM_ASSIGNEE_USER_IDS` | `16` (Hossam Anwar) | Reps that receive new leads (rotated) |
+| `CRM_ASSIGNEE_USER_IDS` | `14` (Ebrahim) | Reps that receive new leads (rotated) |
 | `CRM_MANAGER_USER_ID` | — | Escalation tasks and emails |
 | `CRM_DEAL_CATEGORY_ID` | `0` (default) | Sales pipeline (Closing). A deal leaving it (e.g. Won → Customer Success) ends its sales journey; other pipelines never get sales meanings in the stage map |
 | `CRM_ADOPT_BITRIX_LEADS` | `true` | Adopt fallback leads born in Bitrix |
@@ -1112,7 +1112,7 @@ The edit operations (`set`, `insert_after`, `remove`, `link`) are in `domain/jou
 | `MEETING_PROVIDER` | `google` | `google` / `simulator` (refused in production) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_KEY` | secret | OAuth client, and the Fernet key that encrypts host tokens |
 | `GOOGLE_WORKSPACE_DOMAIN` | `emasteryacademy.com` | Only accounts of this domain may host |
-| `CRM_MEETING_FALLBACK_HOST_ID` | `16` | Host when the rep has not connected Google |
+| `CRM_MEETING_FALLBACK_HOST_ID` | `14` | Host when the rep has not connected Google |
 | `CRM_MEETING_DURATION_MINUTES` | `30` | Meeting end = start + this (attended / no-show timing) |
 | `CRM_TIME_SCALE` | `1` | Non-production: divide every delay (1440 = a day per minute) |
 | `CRM_TAGS_FIELD` | `UF_CRM_SA_TAGS` | Bitrix lead/deal field for SA-* tags |

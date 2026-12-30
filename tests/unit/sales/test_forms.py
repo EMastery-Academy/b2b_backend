@@ -34,7 +34,7 @@ def test_default_form_and_overrides() -> None:
                        json.dumps({"integrated-marketing": SECRET}))
     form = forms["integrated-marketing"]
     assert form.title == "صفحة التسويق المتكامل"
-    assert form.notify == ("hossam.anwar@emasteryacademy.com",) and form.fallback == ("b.saleh@emasteryacademy.com",)
+    assert form.notify == ("ebrahim@emasteryacademy.com",) and form.fallback == ("b.saleh@emasteryacademy.com",)
     assert form.forward_url == "https://hooks.zapier.com/x" and form.secret == SECRET
     assert load_forms(None, None)["integrated-marketing"].secret is None
 
@@ -89,7 +89,7 @@ class Sender:
 
 def test_notification_lists_every_field_and_replies_to_the_customer() -> None:
     form = load_forms(None, None)["integrated-marketing"]
-    email = build_notification(SETTINGS, form, ROW, "hossam.anwar@emasteryacademy.com")
+    email = build_notification(SETTINGS, form, ROW, "ebrahim@emasteryacademy.com")
     assert email.subject == "طلب جديد من صفحة التسويق المتكامل: سارة"
     assert "sara@elite.sa" in email.html and "البريد الإلكتروني" in email.html
     assert email.reply_to == "sara@elite.sa"
@@ -98,20 +98,20 @@ def test_notification_lists_every_field_and_replies_to_the_customer() -> None:
 async def test_notify_goes_to_ebrahim() -> None:
     repo, sender = Repo(), Sender()
     assert await FormNotifier(repo, sender, SETTINGS).notify(ROW) == "notified"
-    assert [e.to for e in sender.sent] == ["hossam.anwar@emasteryacademy.com"]
-    assert repo.marks[-1]["status"] == "notified" and repo.marks[-1]["notified_to"] == "hossam.anwar@emasteryacademy.com"
+    assert [e.to for e in sender.sent] == ["ebrahim@emasteryacademy.com"]
+    assert repo.marks[-1]["status"] == "notified" and repo.marks[-1]["notified_to"] == "ebrahim@emasteryacademy.com"
 
 
 async def test_fallback_recipient_when_the_primary_send_fails() -> None:
-    repo, sender = Repo(), Sender(failing={"hossam.anwar@emasteryacademy.com"})
+    repo, sender = Repo(), Sender(failing={"ebrahim@emasteryacademy.com"})
     assert await FormNotifier(repo, sender, SETTINGS).notify(ROW) == "notified"
     assert [e.to for e in sender.sent] == ["b.saleh@emasteryacademy.com"]
-    assert "hossam.anwar@emasteryacademy.com: smtp down" in repo.marks[-1]["last_error"]
+    assert "ebrahim@emasteryacademy.com: smtp down" in repo.marks[-1]["last_error"]
 
 
 async def test_everything_failing_is_left_for_the_worker_retry() -> None:
     repo = Repo()
-    sender = Sender(failing={"hossam.anwar@emasteryacademy.com", "b.saleh@emasteryacademy.com"})
+    sender = Sender(failing={"ebrahim@emasteryacademy.com", "b.saleh@emasteryacademy.com"})
     assert await FormNotifier(repo, sender, SETTINGS).notify(ROW) == "failed"
     assert repo.marks[-1]["status"] == "failed" and repo.attempts == 1
 

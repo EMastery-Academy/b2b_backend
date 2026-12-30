@@ -27,13 +27,13 @@ SUBMISSION_META = "_meta"
 DEFAULT_FORMS: dict[str, dict[str, Any]] = {
     ASSESSMENT_FORM: {
         "title": "تقييم",
-        "notify": ["hossam.anwar@emasteryacademy.com"],
+        "notify": ["ebrahim@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
         "bitrix": {"enabled": True, "assigned_by_id": 16},
     },
     "integrated-marketing": {
         "title": "صفحة التسويق المتكامل",
-        "notify": ["hossam.anwar@emasteryacademy.com"],
+        "notify": ["ebrahim@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
         "forward_url": None,  # e.g. the old Zapier hook, once Bitrix behind it works again
         # Responsible: Hossam Anwar (Bitrix user 16, hossam.anwar@emasteryacademy.com).
@@ -43,7 +43,7 @@ DEFAULT_FORMS: dict[str, dict[str, Any]] = {
     # Same lead mapping as their Hostinger lead.php, plus a source so the leads can be told apart.
     "team-training-48h": {
         "title": "ابدأ تدريب فريقك خلال 48 ساعة",
-        "notify": ["hossam.anwar@emasteryacademy.com"],
+        "notify": ["ebrahim@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
         "public": True,
         "allowed_origins": ["https://business.emasteryacademy.com", "https://mastery-business.pages.dev"],
