@@ -123,7 +123,7 @@ class SalesSettings(BaseSettings):
     crm_needs_pages_base_url: str = "https://business.emasteryacademy.com"  # b2b_sites/business
     crm_needs_url_field: str | None = "UF_CRM_SA_NEEDS_URL"
     crm_needs_notify_email: str | None = None
-    crm_needs_manager_email: str | None = "ebrahim@emasteryacademy.com"
+    crm_needs_manager_email: str | None = "hossam.anwar@emasteryacademy.com"
     # Assessments (public quizzes on the Sales Academy site, sales/application/assessments.py). On by
     # default; set false as a kill switch. The result link in emails is {base}/assessments/{slug}/r/{token}.
     crm_assessments_enabled: bool = True
