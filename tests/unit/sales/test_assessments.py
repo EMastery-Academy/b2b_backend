@@ -335,6 +335,12 @@ async def test_team_email_uses_the_assessments_own_recipients(outbox) -> None:
     assert "النخبة" in email.html and "_meta" not in email.html
 
 
+def test_assessment_leads_go_to_ebrahim_by_default() -> None:
+    forms = load_forms(None, None)
+    assert submission_view(forms[ASSESSMENT_FORM], {"_meta": {"assigned_by_id": None}}).form.bitrix_assigned_by_id == 14
+    assert forms["team-training-48h"].bitrix_assigned_by_id == forms["integrated-marketing"].bitrix_assigned_by_id == 16
+
+
 def test_other_forms_cannot_choose_recipients_through_the_payload() -> None:
     form = load_forms(None, None)["team-training-48h"]
     view = submission_view(form, {"email": "a@b.co", "_meta": {"notify": ["evil@x.co"], "title": "x"}})

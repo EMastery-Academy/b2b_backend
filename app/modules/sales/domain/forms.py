@@ -25,11 +25,12 @@ ASSESSMENT_FORM = "sales-assessment"
 SUBMISSION_META = "_meta"
 
 DEFAULT_FORMS: dict[str, dict[str, Any]] = {
+    # Responsible: Ebrahim (Bitrix user 14), unless the assessment's own settings name someone.
     ASSESSMENT_FORM: {
         "title": "تقييم",
         "notify": ["ebrahim@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
-        "bitrix": {"enabled": True, "assigned_by_id": 16},
+        "bitrix": {"enabled": True, "assigned_by_id": 14},
     },
     "integrated-marketing": {
         "title": "صفحة التسويق المتكامل",
