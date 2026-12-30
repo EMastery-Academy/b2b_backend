@@ -312,7 +312,7 @@ Use this for campaign pages whose form used to post to Bitrix through Zapier, fo
 ```
 Framer form ──POST (signed)──► /api/v1/crm/forms/{form_key}
    ├─ crm.form_submissions   (once per Framer-Webhook-Submission-Id; Framer retries until 2xx)
-   ├─ email "طلب جديد من …"  → notify list (ebrahim@), fallback list (b.saleh@) if that fails
+   ├─ email "طلب جديد من …"  → notify list (hossam.anwar@), fallback list (b.saleh@) if that fails
    └─ optional forward of the raw fields → forward_url (e.g. the old Zapier hook)
 ```
 
@@ -345,7 +345,12 @@ scoring: `domain/assessments.py`. Service: `application/assessments.py`. Routes:
 - **Versions:** publishing locks a copy. A result is always shown with the version the person answered.
 - **Lead:** a finished quiz becomes one `sales-assessment` form submission, so the team email, Bitrix lead and
   retries are the ones above. **It starts no journey:** the source description never starts with "B2B Sales
-  Academy", and ActiveCampaign gets tags only (no `lead_created` event, no list).
+  Academy", and ActiveCampaign gets no `lead_created` event, stage or B2B list.
+- **ActiveCampaign:** the contact joins `ACTIVECAMPAIGN_B2B_ASSESSMENT_LIST_ID` (default 14, "Sales Team Assessment
+  - B2B"; empty = no list) with tags `form:sales-assessment`, `assessment:<slug>`, `assessment-level:<level id>` and
+  fields `B2B_JOB_TITLE`, `B2B_SALES_TEAM`, `B2B_UTM_*`, `B2B_ASSESSMENT`, `B2B_ASSESSMENT_{SCORE,LEVEL,PRIORITIES,URL,DATE}`.
+  The fields hold the latest attempt; level tags add up. New fields need one run of the ActiveCampaign setup
+  (dashboard → Integrations). People from before: `scripts/sync_assessment_contacts.py`.
 - **Booking after a quiz:** `POST /crm/leads` takes `assessmentToken`; the score and result link go into the
   booking lead's comments.
 - **Retries:** `run_assessment_deliveries` (worker, every minute) sends what is missing.
@@ -1074,7 +1079,7 @@ The edit operations (`set`, `insert_after`, `remove`, `link`) are in `domain/jou
 | `BITRIX24_OUTBOUND_TOKEN` | secret | Authenticates Bitrix → backend events |
 | `BITRIX24_DOMAIN` | `crm.emasteryacademy.com` | Events from other portals are rejected |
 | `CRM_INTAKE_KEY` | secret | Shared with the landing page (`X-Intake-Key`) |
-| `CRM_ASSIGNEE_USER_IDS` | `14` | Reps that receive new leads (rotated) |
+| `CRM_ASSIGNEE_USER_IDS` | `16` (Hossam Anwar) | Reps that receive new leads (rotated) |
 | `CRM_MANAGER_USER_ID` | — | Escalation tasks and emails |
 | `CRM_DEAL_CATEGORY_ID` | `0` (default) | Sales pipeline (Closing). A deal leaving it (e.g. Won → Customer Success) ends its sales journey; other pipelines never get sales meanings in the stage map |
 | `CRM_ADOPT_BITRIX_LEADS` | `true` | Adopt fallback leads born in Bitrix |
@@ -1107,7 +1112,7 @@ The edit operations (`set`, `insert_after`, `remove`, `link`) are in `domain/jou
 | `MEETING_PROVIDER` | `google` | `google` / `simulator` (refused in production) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_KEY` | secret | OAuth client, and the Fernet key that encrypts host tokens |
 | `GOOGLE_WORKSPACE_DOMAIN` | `emasteryacademy.com` | Only accounts of this domain may host |
-| `CRM_MEETING_FALLBACK_HOST_ID` | `14` | Host when the rep has not connected Google |
+| `CRM_MEETING_FALLBACK_HOST_ID` | `16` | Host when the rep has not connected Google |
 | `CRM_MEETING_DURATION_MINUTES` | `30` | Meeting end = start + this (attended / no-show timing) |
 | `CRM_TIME_SCALE` | `1` | Non-production: divide every delay (1440 = a day per minute) |
 | `CRM_TAGS_FIELD` | `UF_CRM_SA_TAGS` | Bitrix lead/deal field for SA-* tags |
@@ -1116,7 +1121,7 @@ The edit operations (`set`, `insert_after`, `remove`, `link`) are in `domain/jou
 | `CRM_PARTNER_LOGO_FIELD` | — | Deal field with the customer's logo URL (welcome-partner email) |
 | `BITRIX24_FALLBACK_WEBHOOK_URL` | secret | Bitrix24 app proxy used when the webhook refuses (§0c) |
 | `BITRIX24_FAILOVER_COOLDOWN_SECONDS` | `300` | How long a refusing endpoint is skipped |
-| `CRM_USERS` | Ebrahim (14) | Rep name/email when `user.get` is not allowed |
+| `CRM_USERS` | Ebrahim (14), Hossam Anwar (16) | Rep name/email when `user.get` is not allowed |
 | `CRM_FORMS` / `CRM_FORM_SECRETS` | `{}` | Landing-page form webhooks (§0b): overrides and Framer secrets |
 | `CRM_NURTURE_EMAIL3` | `{}` | Third nurture email (default: the د. ثابت video from `CRM_VIDEO_LINKS`): `{"subject","heading","lines":[…],"link","link_label"}` |
 | `CRM_REPLIED_FIELD` | `UF_CRM_SA_REPLIED` | Bitrix checkbox the rep ticks when the customer replied by email: stops every sequence |

@@ -146,6 +146,14 @@ CONTACT_FIELDS: tuple[ContactField, ...] = (
     ContactField("B2B_SEGMENT", "B2B Segments (S01..)", "text"),
     ContactField("B2B_MEETING_AT", "B2B Meeting time (Riyadh)", "text"),
     ContactField("B2B_INVITED_BY", "B2B Invited by", "text"),
+    # Assessments: the latest one the person finished
+    ContactField("B2B_JOB_TITLE", "B2B Job title (their words)", "text"),
+    ContactField("B2B_ASSESSMENT", "B2B Assessment", "text"),
+    ContactField("B2B_ASSESSMENT_SCORE", "B2B Assessment score (0-100)", "text"),
+    ContactField("B2B_ASSESSMENT_LEVEL", "B2B Assessment level", "text"),
+    ContactField("B2B_ASSESSMENT_PRIORITIES", "B2B Assessment priorities", "text"),
+    ContactField("B2B_ASSESSMENT_URL", "B2B Assessment result link", "text"),
+    ContactField("B2B_ASSESSMENT_DATE", "B2B Assessment date (Riyadh)", "text"),
 )
 FIELD_PERSTAGS = frozenset(f.perstag for f in CONTACT_FIELDS)
 
@@ -176,6 +184,25 @@ def contact_fields(
         "B2B_DEAL_VALUE": _number(deal_value),
         "B2B_LOSS_REASON": loss_reason,
         "B2B_MEETING_AT": meeting_at,
+    }
+    return {k: str(v)[:255] for k, v in values.items() if v not in (None, "")}
+
+
+def assessment_fields(assessment: dict[str, Any]) -> dict[str, str]:
+    """Contact fields of a finished assessment (``assessment`` of ``sales.form_submitted``, built by
+    sales/application/assessments.py). Empty values are left out; a score of 0 is a score."""
+    values = {
+        "B2B_JOB_TITLE": assessment.get("job_title"),
+        "B2B_SALES_TEAM": assessment.get("team_size"),
+        "B2B_UTM_SOURCE": assessment.get("utm_source"),
+        "B2B_UTM_MEDIUM": assessment.get("utm_medium"),
+        "B2B_UTM_CAMPAIGN": assessment.get("utm_campaign"),
+        "B2B_ASSESSMENT": assessment.get("title"),
+        "B2B_ASSESSMENT_SCORE": assessment.get("score"),
+        "B2B_ASSESSMENT_LEVEL": assessment.get("level"),
+        "B2B_ASSESSMENT_PRIORITIES": assessment.get("priorities"),
+        "B2B_ASSESSMENT_URL": assessment.get("result_url"),
+        "B2B_ASSESSMENT_DATE": assessment.get("completed_on"),
     }
     return {k: str(v)[:255] for k, v in values.items() if v not in (None, "")}
 

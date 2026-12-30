@@ -27,13 +27,13 @@ SUBMISSION_META = "_meta"
 DEFAULT_FORMS: dict[str, dict[str, Any]] = {
     ASSESSMENT_FORM: {
         "title": "تقييم",
-        "notify": ["ebrahim@emasteryacademy.com"],
+        "notify": ["hossam.anwar@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
         "bitrix": {"enabled": True, "assigned_by_id": 16},
     },
     "integrated-marketing": {
         "title": "صفحة التسويق المتكامل",
-        "notify": ["ebrahim@emasteryacademy.com"],
+        "notify": ["hossam.anwar@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
         "forward_url": None,  # e.g. the old Zapier hook, once Bitrix behind it works again
         # Responsible: Hossam Anwar (Bitrix user 16, hossam.anwar@emasteryacademy.com).
@@ -43,7 +43,7 @@ DEFAULT_FORMS: dict[str, dict[str, Any]] = {
     # Same lead mapping as their Hostinger lead.php, plus a source so the leads can be told apart.
     "team-training-48h": {
         "title": "ابدأ تدريب فريقك خلال 48 ساعة",
-        "notify": ["ebrahim@emasteryacademy.com"],
+        "notify": ["hossam.anwar@emasteryacademy.com"],
         "fallback": ["b.saleh@emasteryacademy.com"],
         "public": True,
         "allowed_origins": ["https://business.emasteryacademy.com", "https://mastery-business.pages.dev"],
@@ -172,6 +172,7 @@ class SubmissionView:
     job_title: str | None = None
     tags: tuple[str, ...] = ()
     starts_marketing: bool = True
+    assessment: dict[str, Any] = field(default_factory=dict)  # result and details for marketing
 
 
 def submission_view(form: FormConfig, payload: dict[str, Any]) -> SubmissionView:
@@ -192,6 +193,7 @@ def submission_view(form: FormConfig, payload: dict[str, Any]) -> SubmissionView
         job_title=meta.get("job_title"),
         tags=tuple(meta.get("tags") or ()),
         starts_marketing=False,
+        assessment=meta.get("assessment") or {},
     )
 
 

@@ -22,6 +22,7 @@ scripts/*
 !scripts/cutover_admin.py
 !scripts/run_retention.py
 !scripts/seed_assessments.py
+!scripts/sync_assessment_contacts.py
 !scripts/seed_live_diplomas.py
 !scripts/seed_search_lexicon.py
 !scripts/provision_admin.py

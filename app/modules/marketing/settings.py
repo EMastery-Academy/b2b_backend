@@ -35,6 +35,9 @@ class MarketingSettings(BaseSettings):
     activecampaign_b2b_enabled: bool = False
     # Optional list id every B2B contact is subscribed to; empty = tags only.
     activecampaign_b2b_list_id: str | None = None
+    # List for people who finish an assessment ("Sales Team Assessment - B2B"); kept apart from the list
+    # above, whose automations are written for people who asked for a consultation. Empty = tags only.
+    activecampaign_b2b_assessment_list_id: str | None = "14"
     # Tags every B2B contact gets on intake (comma list).
     activecampaign_b2b_base_tags: str = "B2B,B2B-Sales-Academy"
     # Event Tracking (custom events lead_created, demo_requested, ... deal_lost; see

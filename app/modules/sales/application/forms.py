@@ -145,7 +145,7 @@ class FormNotifier:
 
     async def publish_marketing(self, row: dict[str, Any]) -> str:
         """``sales.form_submitted`` for marketing (the ActiveCampaign contact: base tags,
-        ``form:<key>``, list, lead_created). Returns queued | skipped | failed; never raises."""
+        ``form:<key>``, list, lead_created; an assessment also carries its result). Returns queued | skipped | failed; never raises."""
         payload = json.loads(row.get("payload_json") or "{}")
         view = submission_view(FormConfig(key=row["form_key"], title="", notify=()), payload if isinstance(payload, dict) else {})
         contact = view.contact
@@ -166,6 +166,7 @@ class FormNotifier:
                 "company": row.get("company") or contact.get("company"),
                 "tags": list(view.tags),
                 "lead_created": view.starts_marketing,
+                **({"assessment": view.assessment} if view.assessment else {}),
             },
         )
         try:
