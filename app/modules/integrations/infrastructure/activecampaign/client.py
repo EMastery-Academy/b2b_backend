@@ -450,13 +450,14 @@ async def sync_b2b_contact(
     phone: str | None = None,
     tags: list[str],
     subscribe: bool = False,
+    list_id: str | None = None,
     fields: dict[str, str] | None = None,
     event: str | None = None,
     event_data: str = "",
     client: ActiveCampaignClient | None = None,
 ) -> str:
-    """Upsert the contact (with ``fields``) and apply ``tags`` (plus the list when ``subscribe``);
-    then send ``event`` when Event Tracking is configured (account id + event key).
+    """Upsert the contact (with ``fields``) and apply ``tags`` (plus the list when ``subscribe``:
+    ``list_id``, else the B2B list); then send ``event`` when Event Tracking is configured (account id + event key).
 
     Returns a short outcome for step logs. Raises ``ActiveCampaignError`` /
     ``ActiveCampaignNotConfigured``; callers treat those as best-effort warnings."""
@@ -468,8 +469,9 @@ async def sync_b2b_contact(
     first, last = split_full_name(full_name or "")
     contact_id = await client.sync_contact(email, first_name=first, last_name=last, phone=phone, fields=fields)
     applied = await client.add_tags(contact_id, tags)
-    if subscribe and settings.activecampaign_b2b_list_id:
-        await client.subscribe(contact_id, str(settings.activecampaign_b2b_list_id))
+    target_list = list_id or settings.activecampaign_b2b_list_id
+    if subscribe and target_list:
+        await client.subscribe(contact_id, str(target_list))
     outcome = f"contact:{contact_id};tags:{len(applied)}"
     account_id = getattr(settings, "activecampaign_b2b_account_id", None)
     event_key = getattr(settings, "activecampaign_b2b_event_key", None)

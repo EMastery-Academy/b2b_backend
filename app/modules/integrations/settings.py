@@ -24,7 +24,10 @@ class IntegrationsSettings(BaseSettings):
     bitrix24_failover_cooldown_seconds: float = Field(default=300.0, ge=0)
     # Bitrix users when user.get is not allowed (the app proxy has the crm scope only):
     # {"14": {"NAME": "Ebrahim", "LAST_NAME": "", "EMAIL": "ebrahim@emasteryacademy.com"}}.
-    crm_users: str = '{"14": {"NAME": "Ebrahim", "LAST_NAME": "", "EMAIL": "ebrahim@emasteryacademy.com"}}'
+    crm_users: str = (
+        '{"14": {"NAME": "Ebrahim", "LAST_NAME": "", "EMAIL": "ebrahim@emasteryacademy.com"},'
+        ' "16": {"NAME": "حسام أنور", "LAST_NAME": "", "EMAIL": "hossam.anwar@emasteryacademy.com"}}'
+    )
     bitrix24_domain: str = "crm.emasteryacademy.com"
     bitrix24_timeout_seconds: float = Field(default=20.0, gt=0)
     bitrix24_requests_per_second: float = Field(default=2.0, gt=0)

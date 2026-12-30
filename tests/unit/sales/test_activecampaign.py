@@ -278,6 +278,16 @@ async def test_form_submission_is_mirrored_with_form_tag(monkeypatch, outbox) ->
     assert fake.lists == [("77", "3")]
 
 
+async def test_a_finished_assessment_joins_only_its_own_list(monkeypatch) -> None:
+    from app.platform.events import IntegrationEvent
+
+    fake = FakeAC()
+    settings = _settings(activecampaign_b2b_assessment_list_id="14")
+    payload = {"form_key": "sales-assessment", "email": "a@b.co", "lead_created": False, "assessment": {"score": 55}}
+    await mirror.on_form_submitted(IntegrationEvent("sales.form_submitted", "k", payload), sync=_mirror_with(monkeypatch, settings, fake))
+    assert fake.lists == [("77", "14")]
+
+
 async def test_form_submission_skips_and_swallows_errors(monkeypatch, outbox) -> None:
     assert await FormNotifier(None, None, _settings()).publish_marketing(_row(email=None, payload_json="{}")) == "skipped"
     assert await FormNotifier(None, None, _settings()).publish_marketing(_row()) == "queued"

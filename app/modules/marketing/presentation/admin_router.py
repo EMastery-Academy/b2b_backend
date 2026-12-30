@@ -63,6 +63,7 @@ async def activecampaign_status(
         "enabled": settings.activecampaign_b2b_enabled,
         "marketing_emails": settings.crm_marketing_emails,
         "list_id": settings.activecampaign_b2b_list_id,
+        "assessment_list_id": settings.activecampaign_b2b_assessment_list_id,
         "event_tracking_enabled": bool(((tracking or {}).get("eventTracking") or {}).get("enabled")),
         "events_configured": bool(settings.activecampaign_b2b_account_id and settings.activecampaign_b2b_event_key),
         "webhook_configured": bool(settings.activecampaign_b2b_webhook_token),

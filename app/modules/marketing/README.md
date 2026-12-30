@@ -62,6 +62,7 @@ automations (welcome, nurture, onboarding sequences) can start from AC. Our `crm
 | Journey lead created (`SA-Registered`) | `workflows/activities.py` `_apply_tag` → `_tag_activecampaign` | `ACTIVECAMPAIGN_B2B_BASE_TAGS` (default `B2B`, `B2B-Sales-Academy`), `form:<source>` (`booking` / `direct` / `booking_fallback` / `bitrix`; was `src:<source>` before 0f), `SA-Registered`, + list `ACTIVECAMPAIGN_B2B_LIST_ID` |
 | Each later milestone | same | the SA-* tag (`SA-Booked`, `SA-Attended`, `SA-NoShow`, `SA-Nurture`, `SA-Quote`, `SA-Won`) |
 | Form submission (`/crm/forms/{key}`) | `application/forms.py` `FormNotifier.sync_activecampaign` | base tags + `form:<form_key>`, + list |
+| Finished assessment | same, `lead_created: false` | base tags + `form:sales-assessment`, `assessment:<slug>`, `assessment-level:<level>`, + list `ACTIVECAMPAIGN_B2B_ASSESSMENT_LIST_ID`; no `evt:*` tag |
 
 - Client: `infrastructure/activecampaign_client.py` (API v3, `Api-Token` header). Allowlist:
   `contact/sync` (create/update by email), `tags` (find/create), `contactTags`, `contactLists`,

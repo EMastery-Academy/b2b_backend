@@ -33,6 +33,7 @@ from app.modules.marketing.domain.events import (
     STAGE_TAG_FOR_EVENT,
     MarketingEvent,
     Tag,
+    assessment_fields,
     contact_fields,
     event_data,
     event_tag,
@@ -107,8 +108,9 @@ async def on_form_submitted(event: IntegrationEvent, *, sync=None) -> None:  # n
     """``sales.form_submitted`` {form_key, email, full_name, phone, company}: the AC contact
     (base tags + ``form:<key>`` + list + lead_created). Best effort, like the milestone mirror.
 
-    ``lead_created`` false (assessments): tags only. No event, stage or list, so nothing that is
-    written for people who asked for a consultation starts."""
+    ``lead_created`` false (assessments): no event or stage, and the assessments' own list instead of
+    the B2B one, so nothing that is written for people who asked for a consultation starts. The
+    result and the person's details (``assessment``) go into contact fields."""
     settings = get_settings()
     p = event.payload
     email = str(p.get("email") or "").strip()
@@ -120,6 +122,7 @@ async def on_form_submitted(event: IntegrationEvent, *, sync=None) -> None:  # n
     company = p.get("company")
     is_lead = p.get("lead_created", True)
     stage = MarketingEvent.LEAD_CREATED if is_lead else None
+    own_list = None if is_lead else settings.activecampaign_b2b_assessment_list_id
     try:
         await (sync or _sync_b2b_contact)(
             settings,
@@ -128,8 +131,10 @@ async def on_form_submitted(event: IntegrationEvent, *, sync=None) -> None:  # n
             phone=p.get("phone"),
             tags=[*parse_tags(settings.activecampaign_b2b_base_tags), source, *(p.get("tags") or []),
                   *([event_tag(stage)] if stage else [])],
-            subscribe=is_lead,
-            fields=contact_fields(lead_row=None, company=company, stage=stage, source=source),
+            subscribe=is_lead or bool(own_list),
+            list_id=own_list,
+            fields={**contact_fields(lead_row=None, company=company, stage=stage, source=source),
+                    **assessment_fields(p.get("assessment") or {})},
             event=stage.value if stage else None,
             event_data=event_data(source=source, company=company),
         )

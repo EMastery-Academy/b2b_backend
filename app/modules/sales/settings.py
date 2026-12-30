@@ -22,7 +22,7 @@ class SalesSettings(BaseSettings):
     # Empty = the main database. Set it to move the `crm` schema to its own database.
     crm_database_url: str | None = None
     # Bitrix user ids that receive new leads, rotated (comma list). 14 = sales lead.
-    crm_assignee_user_ids: str = "14"
+    crm_assignee_user_ids: str = "16"
     # Adopt Sales Academy leads born in Bitrix (form fallback). Off = only leads the backend created.
     crm_adopt_bitrix_leads: bool = True
     crm_manager_user_id: int | None = None
@@ -77,8 +77,8 @@ class SalesSettings(BaseSettings):
     # fixed sequences, for customers who start after the change.
     crm_journey_flows_enabled: bool = True
     crm_meeting_duration_minutes: int = Field(default=30, ge=5)
-    # CRM user who hosts a meeting when the lead's rep has no connected Google account (14 = Ebrahim).
-    crm_meeting_fallback_host_id: int | None = 14
+    # CRM user who hosts a meeting when the lead's rep has no connected Google account (16 = Hossam Anwar).
+    crm_meeting_fallback_host_id: int | None = 16
     # Non-production only: divide every journey delay by this (60 => 1 hour becomes 1 minute).
     crm_time_scale: float = Field(default=1.0, ge=1.0)
     # Bitrix field (lead and deal, string/multiple) that receives the SA-* tags; empty = skip.

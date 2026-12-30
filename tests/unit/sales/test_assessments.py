@@ -165,7 +165,8 @@ class Repo:
 
     async def complete(self, _, *, answers, contact, result):
         self.saved = {q: o for q, (o, _) in answers.items()}
-        self.row.update(contact, status="completed", result=result, level_id=result["level_id"], email_status="pending")
+        self.row.update(contact, status="completed", result=result, level_id=result["level_id"], email_status="pending",
+                        completed_at=datetime(2026, 12, 24, 22, 40))
         return True
 
     async def answers(self, _):
@@ -340,11 +341,12 @@ def test_other_forms_cannot_choose_recipients_through_the_payload() -> None:
     assert view.form is form and view.starts_marketing
 
 
-async def test_marketing_gets_tags_but_no_lead_created(monkeypatch) -> None:
+@pytest.mark.parametrize("list_id", ["14", None])
+async def test_marketing_gets_its_own_list_but_no_lead_created(monkeypatch, list_id) -> None:
     from app.modules.marketing.application import mirror
     from app.platform.events import IntegrationEvent
 
-    monkeypatch.setattr(mirror, "get_settings", lambda: SimpleNamespace(activecampaign_b2b_enabled=True, activecampaign_b2b_base_tags="B2B"))
+    monkeypatch.setattr(mirror, "get_settings", lambda: SimpleNamespace(activecampaign_b2b_enabled=True, activecampaign_b2b_base_tags="B2B", activecampaign_b2b_assessment_list_id=list_id))
     calls = []
 
     async def sync(_settings, **kwargs):
@@ -353,9 +355,29 @@ async def test_marketing_gets_tags_but_no_lead_created(monkeypatch) -> None:
     payload = {"form_key": ASSESSMENT_FORM, "email": "a@b.co", "tags": ["assessment:ready"], "lead_created": False}
     await mirror.on_form_submitted(IntegrationEvent("sales.form_submitted", "k", payload), sync=sync)
     assert calls[0]["tags"] == ["B2B", f"form:{ASSESSMENT_FORM}", "assessment:ready"]
-    assert calls[0]["event"] is None and calls[0]["subscribe"] is False and "B2B_STAGE" not in calls[0]["fields"]
+    assert calls[0]["event"] is None and calls[0]["subscribe"] is bool(list_id) and calls[0]["list_id"] == list_id and "B2B_STAGE" not in calls[0]["fields"]
     await mirror.on_form_submitted(IntegrationEvent("sales.form_submitted", "k", {"form_key": "f", "email": "a@b.co"}), sync=sync)
-    assert calls[1]["event"] == "lead_created" and calls[1]["subscribe"] is True
+    assert calls[1]["event"] == "lead_created" and calls[1]["subscribe"] is True and calls[1]["list_id"] is None
+
+
+async def test_the_result_and_details_reach_the_marketing_contact(outbox) -> None:
+    from app.modules.marketing.domain.events import CONTACT_FIELDS, assessment_fields
+
+    row = await _form_row()
+    assert await FormNotifier(None, None, SETTINGS).publish_marketing(row) == "queued"
+    (event,) = outbox.named("sales.form_submitted")
+    assert event.payload["tags"] == ["assessment:ready", f"assessment-level:{_level(55)}"] and event.payload["lead_created"] is False
+    fields = assessment_fields(event.payload["assessment"])
+    assert fields["B2B_ASSESSMENT_SCORE"] == "55" and fields["B2B_JOB_TITLE"] == "مديرة مبيعات"
+    assert fields["B2B_SALES_TEAM"] == rules.team_size_label(DOC, "6_15") and fields["B2B_ASSESSMENT_PRIORITIES"]
+    assert fields["B2B_ASSESSMENT_URL"].startswith("https://site.test/assessments/ready/r/")
+    assert fields["B2B_ASSESSMENT_DATE"] == "2026-12-25"  # 22:40 UTC is the next day in Riyadh
+    assert set(fields) <= {f.perstag for f in CONTACT_FIELDS}
+    assert assessment_fields({"score": 0}) == {"B2B_ASSESSMENT_SCORE": "0"}
+
+
+def _level(score: int) -> str:
+    return next(lv["id"] for lv in DOC["levels"] if lv["min"] <= score <= lv["max"])
 
 
 async def test_a_booking_from_a_result_tells_the_rep_the_score() -> None:

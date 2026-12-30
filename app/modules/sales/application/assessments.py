@@ -191,7 +191,26 @@ class AssessmentService:
                 "assigned_by_id": config.get("assigned_by_id"),
                 "contact": contact,
                 "job_title": row.get("job_title"),
-                "tags": [f"assessment:{assessment['slug']}", f"assessment-level:{row['level_id']}"],
+                **self.marketing_meta(assessment, doc, row),
+            },
+        }
+
+    def marketing_meta(self, assessment: dict[str, Any], doc: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+        """Tags and details of a finished attempt for the marketing contact."""
+        view = rules.result_view(doc, row["result"])
+        done = row.get("completed_at")
+        return {
+            "tags": [f"assessment:{assessment['slug']}", f"assessment-level:{row['level_id']}"],
+            "assessment": {
+                "title": doc["title"],
+                "score": view["score"],
+                "level": view["level"]["name"],
+                "priorities": "، ".join(a["label"] for a in view["axes"] if a["id"] in view["priorities"]),
+                "result_url": self.result_url(assessment["slug"], row["result_token"]),
+                "completed_on": done.replace(tzinfo=UTC).astimezone(self._tz).date().isoformat() if done else None,
+                "job_title": row.get("job_title"),
+                "team_size": rules.team_size_label(doc, row.get("team_size")),
+                **{key: row.get(key) for key in ("utm_source", "utm_medium", "utm_campaign")},
             },
         }
 
